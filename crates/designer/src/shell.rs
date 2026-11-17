@@ -1,6 +1,7 @@
 //! The application shell: navigation, the design workspace and its panels.
 
 mod inspector_view;
+mod path_view;
 mod timeline_view;
 
 use std::{
@@ -256,6 +257,8 @@ pub struct Shell {
     /// session document.
     preview: Option<Document>,
     drag: Option<Drag>,
+    pen: crate::path_edit::Draft,
+    path_edit: Option<path_view::Editing>,
     /// Last pointer position of the pan drag in progress, in window pixels.
     pan: Option<(f32, f32)>,
     space_held: bool,
@@ -380,6 +383,8 @@ impl Shell {
             field_target: None,
             preview: None,
             drag: None,
+            pen: crate::path_edit::Draft::default(),
+            path_edit: None,
             pan: None,
             space_held: false,
             prompt_pending: false,
@@ -466,6 +471,7 @@ impl Shell {
 
     /// Repaint after the canvas content or the selection changed.
     fn redraw(&mut self, cx: &mut Context<Self>) {
+        self.validate_path_edit();
         self.generation += 1;
         cx.notify();
     }
@@ -480,6 +486,7 @@ impl Shell {
     }
 
     fn replace_session(&mut self, session: Session, cx: &mut Context<Self>) {
+        self.discard_paths();
         self.request_recovery_clear();
         self.fields.clear();
         self.item_focus.borrow_mut().clear();
@@ -740,6 +747,7 @@ impl Shell {
         self.a11y_focus = A11yNodeId(A11Y_UNDO);
         if self.session.undo() {
             self.status = None;
+            self.refresh_path_edit();
         }
         self.settle(cx);
     }
@@ -748,11 +756,15 @@ impl Shell {
         self.a11y_focus = A11yNodeId(A11Y_REDO);
         if self.session.redo() {
             self.status = None;
+            self.refresh_path_edit();
         }
         self.settle(cx);
     }
 
     fn delete_selection(&mut self, _: &DeleteSelection, _: &mut Window, cx: &mut Context<Self>) {
+        if self.path_delete(cx) {
+            return;
+        }
         self.a11y_focus = A11yNodeId(A11Y_DELETE);
         let Some(node) = self.selection else {
             return;
@@ -773,6 +785,11 @@ impl Shell {
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.path_edit.is_some() || !self.pen.anchors.is_empty() {
+            self.discard_paths();
+            self.redraw(cx);
+            return;
+        }
         if self.drag.take().is_none() {
             self.selection = None;
         }
@@ -1111,7 +1128,11 @@ impl Shell {
     }
 
     /// Space held down turns a left drag on the canvas into a pan.
-    fn track_space(&mut self, event: &KeyDownEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn track_space(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && event.keystroke.key == "enter" {
+            self.path_enter(cx);
+            return;
+        }
         self.space_held = event.keystroke.key == "space" && !event.keystroke.modifiers.modified();
     }
 
@@ -1339,6 +1360,9 @@ impl Shell {
         };
         self.status = None;
         self.preview = None;
+        if self.path_down(point, event.click_count, cx) {
+            return;
+        }
         self.drag = match self.tool {
             Tool::Move => {
                 let page = self.session.document().page(self.page);
@@ -1384,6 +1408,11 @@ impl Shell {
             }
             return;
         }
+        if let Some(point) = self.pointer(event.position)
+            && self.path_motion(point, cx)
+        {
+            return;
+        }
         if self.drag.is_none() || !event.dragging() {
             return;
         }
@@ -1415,6 +1444,12 @@ impl Shell {
             }
             return;
         }
+        if let Some(point) = self.pointer(event.position) {
+            self.path_motion(point, cx);
+        }
+        if self.path_up(cx) {
+            return;
+        }
         let Some(drag) = self.drag else {
             return;
         };
@@ -1438,6 +1473,7 @@ impl Shell {
     }
 
     fn select_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.discard_paths();
         self.a11y_focus = A11yNodeId(
             A11Y_NAV_BASE + Screen::ALL.iter().position(|s| *s == screen).unwrap_or(0) as u64,
         );
@@ -1450,6 +1486,7 @@ impl Shell {
         self.redraw(cx);
     }
     fn select_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.discard_paths();
         self.a11y_focus = A11yNodeId(
             A11Y_TOOL_BASE + Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0) as u64,
         );
@@ -2268,6 +2305,7 @@ impl Shell {
                 button(("page", id.0), page.name.clone(), palette, self.page == id)
                     .mx(px(metrics::SPACE_XS))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.discard_paths();
                         this.page = id;
                         this.animation = crate::timeline::Timeline::default();
                         this.selection = None;
@@ -2405,10 +2443,13 @@ impl Shell {
         } else {
             page
         };
+        let mut page = page;
+        self.show_path_edit(&mut page);
         let empty = page.nodes.is_empty();
         let selection = (self.screen != Screen::Preview)
             .then(|| self.shown_selection())
             .flatten();
+        let overlay = self.path_overlay(selection);
         let (generation, view_epoch) = (self.generation, self.view_epoch);
         let host = self.canvas.clone();
         let vello_canvas = canvas(
@@ -2429,7 +2470,7 @@ impl Shell {
                     width,
                     height,
                 );
-                match host.frame(&page, selection, generation, view_epoch, width, height) {
+                match host.frame(&page, &overlay, generation, view_epoch, width, height) {
                     Ok(result) => {
                         if let Some(frame) = result.frame {
                             window.paint_external_texture(bounds, to_external(frame));

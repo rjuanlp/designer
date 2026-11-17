@@ -14,7 +14,31 @@ use vello::{
 };
 
 /// Visual constants of the canvas overlay, in target pixels.
+/// Canvas adornments in document coordinates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CanvasOverlay {
+    /// Selected node.
+    pub selection: Option<NodeId>,
+    /// Editable anchors with incoming and outgoing handles.
+    pub anchors: Vec<(
+        designer_core::PathPoint,
+        Option<designer_core::PathPoint>,
+        Option<designer_core::PathPoint>,
+    )>,
+    /// Draft geometry and its document bounds.
+    pub pen: Option<(PathData, Rect)>,
+    /// Highlight the first anchor as a closing target.
+    pub closing: bool,
+}
+
+/// Fixed screen-pixel overlay dimensions.
 pub mod overlay_tokens {
+    /// Anchor half size in screen pixels.
+    pub const ANCHOR: f64 = 4.0;
+    /// Handle radius in screen pixels.
+    pub const HANDLE: f64 = 3.0;
+    /// Handle line width in screen pixels.
+    pub const HANDLE_WIDTH: f64 = 1.0;
     /// Selection outline color, in sRGB.
     pub const SELECTION: [u8; 3] = [64, 156, 255];
     /// Selection outline width.
@@ -480,7 +504,7 @@ fn color(color: Color) -> peniko::Color {
 
 /// Build the Vello scene of a page. The page background is not included; pass
 /// it as the render base color. `selection` adds an outline around one node.
-pub fn page_scene(page: &Page, view: ViewTransform, selection: Option<NodeId>) -> Scene {
+pub fn page_scene(page: &Page, view: ViewTransform, overlay: &CanvasOverlay) -> Scene {
     let mut scene = Scene::new();
     let transform = view.affine();
     for item in display_list(page) {
@@ -509,7 +533,7 @@ pub fn page_scene(page: &Page, view: ViewTransform, selection: Option<NodeId>) -
         }
     }
 
-    if let Some(bounds) = selection.and_then(|id| absolute_bounds(page, id)) {
+    if let Some(bounds) = overlay.selection.and_then(|id| absolute_bounds(page, id)) {
         // Drawn in target pixels so the outline keeps its width at any zoom.
         let [r, g, b] = overlay_tokens::SELECTION;
         let left = bounds.x * view.scale + view.offset_x;
@@ -525,6 +549,45 @@ pub fn page_scene(page: &Page, view: ViewTransform, selection: Option<NodeId>) -
                 left + bounds.width * view.scale,
                 top + bounds.height * view.scale,
             ),
+        );
+    }
+    let [r, g, b] = overlay_tokens::SELECTION;
+    let ink = peniko::Color::from_rgb8(r, g, b);
+    if let Some((path, bounds)) = &overlay.pen {
+        scene.stroke(
+            &Stroke::new(overlay_tokens::SELECTION_WIDTH / view.scale),
+            transform,
+            ink,
+            None,
+            &vello_path(path, *bounds),
+        );
+    }
+    for (i, (anchor, incoming, outgoing)) in overlay.anchors.iter().enumerate() {
+        let p = view.to_screen(anchor.x, anchor.y);
+        for h in [incoming, outgoing].into_iter().flatten() {
+            let h = view.to_screen(h.x, h.y);
+            scene.stroke(
+                &Stroke::new(overlay_tokens::HANDLE_WIDTH),
+                Affine::IDENTITY,
+                ink,
+                None,
+                &vello::kurbo::Line::new(p, h),
+            );
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                ink,
+                None,
+                &vello::kurbo::Circle::new(h, overlay_tokens::HANDLE),
+            );
+        }
+        let size = overlay_tokens::ANCHOR * if i == 0 && overlay.closing { 1.5 } else { 1.0 };
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            ink,
+            None,
+            &vello::kurbo::Rect::new(p.0 - size, p.1 - size, p.0 + size, p.1 + size),
         );
     }
     scene

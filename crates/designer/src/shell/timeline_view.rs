@@ -78,6 +78,7 @@ impl Shell {
             return;
         };
         self.animation.seek(time, page.animation.duration_ms);
+        self.refresh_path_edit();
         self.drag = None;
         self.preview = None;
         self.redraw(cx);

@@ -99,6 +99,7 @@ pub(crate) const A11Y_PROPERTY_EXTRA: u64 = 4020;
 pub(crate) const A11Y_EDIT_BASE: u64 = 5000;
 pub(crate) const A11Y_RESET_BASE: u64 = 5100;
 pub(crate) const A11Y_NO_FILL: u64 = 5200;
+pub(crate) const A11Y_STROKE: u64 = 5201;
 pub(crate) const A11Y_LAYER_CONTROL_BASE: u64 = 1 << 48;
 
 /// Prototype identity range.
@@ -567,6 +568,19 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 Some(effective.fill.is_none()),
             ));
             content_children.push(A11yNodeId(A11Y_NO_FILL));
+            if !matches!(n.kind, designer_core::NodeKind::Group) {
+                nodes.push(accessible_button(
+                    A11Y_STROKE,
+                    if n.stroke.is_some() {
+                        strings::REMOVE_STROKE
+                    } else {
+                        strings::ADD_STROKE
+                    },
+                    !n.locked,
+                    None,
+                ));
+                content_children.push(A11yNodeId(A11Y_STROKE));
+            }
         }
     }
     content.set_children(content_children);

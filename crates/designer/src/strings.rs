@@ -451,6 +451,16 @@ pub fn zoom_percent(zoom: Option<f64>) -> String {
     }
 }
 
+pub const STROKE_COLOR: &str = "Color del trazo";
+pub const STROKE_WIDTH: &str = "Grosor del trazo";
+pub const ADD_STROKE: &str = "A\u{00f1}adir trazo";
+pub const REMOVE_STROKE: &str = "Quitar trazo";
+pub const CONVERT_PATH: &str = "Convertir en trazado";
+
+pub const PEN_DISCARDED: &str = "Borrador de trazado descartado";
+pub const PATH_HINT: &str = "Arrastra puntos o controles. Supr elimina el punto; Esc sale.";
+pub const PATH_TOPOLOGY: &str = "No se pueden eliminar puntos de un trazado con morph.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

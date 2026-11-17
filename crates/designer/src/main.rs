@@ -15,6 +15,7 @@
 
 mod icons;
 mod inspector;
+mod path_edit;
 mod prototype_preview;
 mod strings;
 pub mod text_field;

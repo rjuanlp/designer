@@ -1,6 +1,7 @@
 //! Pure inspector values and transaction construction.
 use designer_core::{
     Color, FillOverride, Node, NodeId, NodeKind, NodeOverride, Operation, Page, PrototypeStateId,
+    Stroke,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,10 +17,12 @@ pub(crate) enum Field {
     Visible,
     Locked,
     Clips,
+    StrokeColor,
+    StrokeWidth,
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Name,
         Self::X,
         Self::Y,
@@ -31,9 +34,12 @@ impl Field {
         Self::Visible,
         Self::Locked,
         Self::Clips,
+        Self::StrokeColor,
+        Self::StrokeWidth,
     ];
     pub(crate) fn available(self, node: &Node) -> bool {
         match self {
+            Self::StrokeColor | Self::StrokeWidth => !matches!(node.kind, NodeKind::Group),
             Self::Radius => matches!(node.kind, NodeKind::Rectangle { .. }),
             Self::Clips => matches!(node.kind, NodeKind::Frame { .. }),
             _ => true,
@@ -41,6 +47,10 @@ impl Field {
     }
     pub(crate) fn value(self, node: &Node) -> String {
         match self {
+            Self::StrokeColor => node.stroke.map_or_else(String::new, |s| {
+                format!("{}{:02X}", s.color.hex(), s.color.a)
+            }),
+            Self::StrokeWidth => number(node.stroke.map_or(2.0, |s| s.width)),
             Self::Name => node.name.clone(),
             Self::X => number(node.bounds.x),
             Self::Y => number(node.bounds.y),
@@ -90,6 +100,11 @@ impl Field {
 }
 
 /// Fill given to a node when "add fill" is used on one without fill.
+pub(crate) const DEFAULT_STROKE: Stroke = Stroke {
+    color: Color::rgb(30, 30, 30),
+    width: 2.0,
+};
+
 pub(crate) const DEFAULT_FILL: &str = "#C4C4C4";
 
 /// A number with at most two decimals and no useless fraction, as shown in a
@@ -165,7 +180,21 @@ pub(crate) fn operation(
                 opacity,
             }
         }
-        Field::Fill => {
+        Field::StrokeWidth => {
+            let width = number()?;
+            if width <= 0.0 || width > 1000.0 {
+                return Err(());
+            }
+            Operation::SetStroke {
+                page,
+                node,
+                stroke: Some(Stroke {
+                    width,
+                    ..n.stroke.unwrap_or(DEFAULT_STROKE)
+                }),
+            }
+        }
+        Field::Fill | Field::StrokeColor => {
             let fill = if input.is_empty() {
                 None
             } else {
@@ -183,7 +212,18 @@ pub(crate) fn operation(
                     a: v as u8,
                 })
             };
-            Operation::SetFill { page, node, fill }
+            if field == Field::StrokeColor {
+                Operation::SetStroke {
+                    page,
+                    node,
+                    stroke: fill.map(|color| Stroke {
+                        color,
+                        ..n.stroke.unwrap_or(DEFAULT_STROKE)
+                    }),
+                }
+            } else {
+                Operation::SetFill { page, node, fill }
+            }
         }
         Field::Visible => Operation::SetVisible {
             page,
@@ -328,6 +368,34 @@ mod tests {
     use super::*;
     use designer_core::sample_document;
     use designer_engine::Session;
+    #[test]
+    fn stroke_parsing_and_operations() {
+        let mut doc = sample_document();
+        let page = &mut doc.pages[0];
+        page.nodes[0].locked = false;
+        let id = page.nodes[0].id;
+        for input in ["123456", "#12345678", ""] {
+            assert!(matches!(
+                operation(page, id, Field::StrokeColor, input),
+                Ok(Operation::SetStroke { .. })
+            ));
+        }
+        for input in ["-1", "0", "NaN", "inf", "1001", ""] {
+            assert!(operation(page, id, Field::StrokeWidth, input).is_err());
+        }
+        assert!(matches!(
+            operation(page, id, Field::StrokeWidth, "2,5"),
+            Ok(Operation::SetStroke {
+                stroke: Some(Stroke { width: 2.5, .. }),
+                ..
+            })
+        ));
+        for input in ["xyzxyz", "#123", "#123456789"] {
+            assert!(operation(page, id, Field::StrokeColor, input).is_err());
+        }
+        page.nodes[0].kind = NodeKind::Group;
+        assert!(operation(page, id, Field::StrokeColor, "123456").is_err());
+    }
     #[test]
     fn locks_protect_nodes_and_descendants_but_allow_unlock() {
         let mut doc = sample_document();
