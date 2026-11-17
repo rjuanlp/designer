@@ -451,8 +451,8 @@ pub fn zoom_percent(zoom: Option<f64>) -> String {
     }
 }
 
-pub const STROKE_COLOR: &str = "Color del trazo";
-pub const STROKE_WIDTH: &str = "Grosor del trazo";
+pub const STROKE_COLOR: &str = "Trazo";
+pub const STROKE_WIDTH: &str = "Grosor";
 pub const ADD_STROKE: &str = "A\u{00f1}adir trazo";
 pub const REMOVE_STROKE: &str = "Quitar trazo";
 pub const CONVERT_PATH: &str = "Convertir en trazado";
@@ -460,6 +460,13 @@ pub const CONVERT_PATH: &str = "Convertir en trazado";
 pub const PEN_DISCARDED: &str = "Borrador de trazado descartado";
 pub const PATH_HINT: &str = "Arrastra puntos o controles. Supr elimina el punto; Esc sale.";
 pub const PATH_TOPOLOGY: &str = "No se pueden eliminar puntos de un trazado con morph.";
+
+pub(crate) const SHAPE_CHANNEL: &str = "Forma";
+pub(crate) const SET_SHAPE: &str = "Fijar forma aquí";
+pub(crate) const SHAPE_HINT: &str =
+    "En una clave de forma, doble clic o Intro sobre el trazado edita esa clave.";
+pub(crate) const CONSTANT_HINT: &str = "La interpolación constante no permite arrastrar controles.";
+pub(crate) const EASING_FIELDS: [&str; 4] = ["x1", "y1", "x2", "y2"];
 
 #[cfg(test)]
 mod tests {

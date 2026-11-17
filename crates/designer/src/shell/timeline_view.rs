@@ -3,6 +3,10 @@
 use designer_core::{Animation, Easing, MAX_DURATION_MS, Property, Sequence, SequenceId};
 
 use super::*;
+use crate::easing_editor as curve;
+use crate::timeline::Channel;
+
+pub(super) type EasingTarget = (PageId, Option<NodeId>, Channel, Option<SequenceId>, u32);
 
 const DURATION_STEP_MS: u32 = 500;
 
@@ -14,31 +18,32 @@ fn row() -> Div {
         .gap(px(metrics::SPACE_XS))
 }
 
-fn curve_preview(easing: Easing, palette: &Palette) -> Div {
-    let points = (0..=20_u32).map(|index| {
-        let progress = f64::from(index) / 20.0;
-        let x = index as f32 * 4.5;
-        let y = (1.0 - easing.progress(progress)) as f32 * 36.0;
-        div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .size(px(3.0))
-            .rounded(px(1.5))
-            .bg(rgb(palette.selected))
-    });
-    div()
-        .relative()
-        .flex_none()
-        .w(px(96.0))
-        .h(px(42.0))
-        .rounded(px(metrics::RADIUS))
-        .bg(rgb(palette.app))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .children(points)
+fn morph_operation(
+    page: PageId,
+    node: NodeId,
+    sequence: Option<SequenceId>,
+    time_ms: u32,
+    path: designer_core::PathData,
+    easing: Easing,
+) -> Operation {
+    match sequence {
+        Some(sequence) => Operation::SetSequenceMorphKeyframe {
+            page,
+            sequence,
+            node,
+            time_ms,
+            path,
+            easing,
+        },
+        None => Operation::SetMorphKeyframe {
+            page,
+            node,
+            time_ms,
+            path,
+            easing,
+        },
+    }
 }
-
 fn append_sequence_rows(
     sequences: &[Sequence],
     depth: usize,
@@ -73,6 +78,383 @@ fn larger_duration(duration: u32, maximum: u32) -> u32 {
 }
 
 impl Shell {
+    pub(super) fn timeline_accessibility(
+        &mut self,
+        request: &ActionRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let id = request.target_node.0;
+        if (6020..6024).contains(&id) {
+            let index = (id - 6020) as usize;
+            if request.action == A11yAction::Focus {
+                if let Some(field) = self.easing_fields.get(index) {
+                    window.focus(&field.read(cx).focus);
+                }
+            } else if let Some(accesskit::ActionData::Value(value)) = &request.data {
+                if let Some(easing) = curve::parse(self.current_easing(), index, value) {
+                    self.commit_easing(easing, cx);
+                } else {
+                    self.status = Some(strings::INVALID_PROPERTY.into());
+                    cx.notify();
+                }
+            }
+            return true;
+        }
+        if request.action != A11yAction::Click {
+            return false;
+        }
+        match id {
+            6000..=6004 => {
+                self.animation.channel = Channel::Property(Property::ALL[(id - 6000) as usize]);
+                self.redraw(cx);
+            }
+            6005 => {
+                self.animation.channel = Channel::Shape;
+                self.redraw(cx);
+            }
+            6010 => self.write_key(0.0, false, cx),
+            6011 => self.remove_channel_key(cx),
+            6012 => self.commit_easing(self.current_easing().next(), cx),
+            _ => return false,
+        }
+        true
+    }
+
+    fn remove_channel_key(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.current_page() else {
+            return;
+        };
+        let Some(node) = self.selection else {
+            return;
+        };
+        if page.node(node).is_none_or(|n| n.locked) {
+            return;
+        }
+        let sequence = self.animation.active_sequence;
+        let (offset, duration) = sequence
+            .and_then(|id| page.animation.sequence_timing(id))
+            .map_or((0, page.animation.duration_ms), |(o, d, _)| (o, d));
+        let time_ms = self.animation.time_ms.saturating_sub(offset).min(duration);
+        let operation = match (self.animation.channel, sequence) {
+            (Channel::Shape, Some(sequence)) => Operation::RemoveSequenceMorphKeyframe {
+                page: self.page,
+                sequence,
+                node,
+                time_ms,
+            },
+            (Channel::Shape, None) => Operation::RemoveMorphKeyframe {
+                page: self.page,
+                node,
+                time_ms,
+            },
+            (Channel::Property(property), Some(sequence)) => Operation::RemoveSequenceKeyframe {
+                page: self.page,
+                sequence,
+                node,
+                property,
+                time_ms,
+            },
+            (Channel::Property(property), None) => Operation::RemoveKeyframe {
+                page: self.page,
+                node,
+                property,
+                time_ms,
+            },
+        };
+        self.animation_command(operation, cx);
+    }
+    pub(super) fn current_easing(&self) -> Easing {
+        let Some(page) = self.current_page() else {
+            return self.animation.easing;
+        };
+        let Some(id) = self.selection else {
+            return self.animation.easing;
+        };
+        let seq = self
+            .animation
+            .active_sequence
+            .and_then(|id| page.animation.sequence(id));
+        let (offset, duration) = self
+            .animation
+            .active_sequence
+            .and_then(|id| page.animation.sequence_timing(id))
+            .map_or((0, page.animation.duration_ms), |(o, d, _)| (o, d));
+        let time = self.animation.time_ms.saturating_sub(offset).min(duration);
+        if self.animation.channel == Channel::Shape {
+            let track = seq.map_or_else(
+                || page.animation.morph_tracks.iter().find(|t| t.node == id),
+                |s| s.morph_tracks.iter().find(|t| t.node == id),
+            );
+            track
+                .and_then(|t| t.keys.iter().find(|k| k.time_ms == time))
+                .map_or(self.animation.easing, |k| k.easing)
+        } else {
+            let property = self.animation.channel.property();
+            let track = seq.map_or_else(
+                || page.animation.track(id, property),
+                |s| s.track(id, property),
+            );
+            track
+                .and_then(|t| t.keys.iter().find(|k| k.time_ms == time))
+                .map_or(self.animation.easing, |k| k.easing)
+        }
+    }
+
+    fn commit_easing(&mut self, easing: Easing, cx: &mut Context<Self>) {
+        let Some(page) = self.current_page() else {
+            return;
+        };
+        let Some(id) = self.selection else {
+            return;
+        };
+        if page.node(id).is_none_or(|n| n.locked) {
+            return;
+        }
+        let sequence = self.animation.active_sequence;
+        let seq = sequence.and_then(|id| page.animation.sequence(id));
+        let (offset, duration) = sequence
+            .and_then(|id| page.animation.sequence_timing(id))
+            .map_or((0, page.animation.duration_ms), |(o, d, _)| (o, d));
+        let time_ms = self.animation.time_ms.saturating_sub(offset).min(duration);
+        let operation = if self.animation.channel == Channel::Shape {
+            seq.map_or_else(
+                || page.animation.morph_tracks.iter().find(|t| t.node == id),
+                |s| s.morph_tracks.iter().find(|t| t.node == id),
+            )
+            .and_then(|t| t.keys.iter().find(|k| k.time_ms == time_ms))
+            .map(|k| morph_operation(self.page, id, sequence, time_ms, k.path.clone(), easing))
+        } else {
+            let property = self.animation.channel.property();
+            seq.map_or_else(
+                || page.animation.track(id, property),
+                |s| s.track(id, property),
+            )
+            .and_then(|t| t.keys.iter().find(|k| k.time_ms == time_ms))
+            .map(|k| match sequence {
+                Some(sequence) => Operation::SetSequenceKeyframe {
+                    page: self.page,
+                    sequence,
+                    node: id,
+                    property,
+                    time_ms,
+                    value: k.value,
+                    easing,
+                },
+                None => Operation::SetKeyframe {
+                    page: self.page,
+                    node: id,
+                    property,
+                    time_ms,
+                    value: k.value,
+                    easing,
+                },
+            })
+        };
+        self.animation.easing = easing;
+        if let Some(op) = operation {
+            self.animation_command(op, cx);
+        } else {
+            self.redraw(cx);
+        }
+    }
+
+    pub(super) fn sync_easing_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = (
+            self.page,
+            self.selection,
+            self.animation.channel,
+            self.animation.active_sequence,
+            self.animation.time_ms,
+        );
+        if self.easing_target != Some(target) {
+            self.easing_fields.clear();
+            self.easing_target = Some(target);
+        }
+        let easing = self.current_easing();
+        let Some(values) = curve::values(easing) else {
+            self.easing_fields.clear();
+            return;
+        };
+        let palette = self.palette();
+        for (index, value) in values.into_iter().enumerate() {
+            if let Some(field) = self.easing_fields.get(index) {
+                field.update(cx, |v, _| v.sync(value.to_string(), palette));
+            } else {
+                let shell = cx.weak_entity();
+                let target = (
+                    self.page,
+                    self.selection,
+                    self.animation.channel,
+                    self.animation.active_sequence,
+                    self.animation.time_ms,
+                );
+                self.easing_fields.push(cx.new(|cx| {
+                    crate::text_field::view::FieldView::new(
+                        value.to_string(),
+                        palette,
+                        window,
+                        cx,
+                        move |value, _, cx| {
+                            shell
+                                .update(cx, |this, cx| {
+                                    if target
+                                        != (
+                                            this.page,
+                                            this.selection,
+                                            this.animation.channel,
+                                            this.animation.active_sequence,
+                                            this.animation.time_ms,
+                                        )
+                                    {
+                                        return value.clone();
+                                    }
+                                    let easing = this.current_easing();
+                                    if let Some(next) = curve::parse(easing, index, &value) {
+                                        this.commit_easing(next, cx);
+                                    } else {
+                                        this.status = Some(strings::INVALID_PROPERTY.into());
+                                        cx.notify();
+                                    }
+                                    curve::values(this.current_easing())
+                                        .map_or(String::new(), |v| v[index].to_string())
+                                })
+                                .unwrap_or(value)
+                        },
+                    )
+                }));
+            }
+        }
+    }
+
+    fn curve_editor(
+        &self,
+        easing: Easing,
+        editable: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut dots = Vec::new();
+        let mut dot = |x: f64, y: f64, size: f32, color: u32| {
+            dots.push(
+                div()
+                    .absolute()
+                    .left(px(x as f32 - size / 2.0))
+                    .top(px(y as f32 - size / 2.0))
+                    .size(px(size))
+                    .rounded(px(size / 2.0))
+                    .bg(rgb(color)),
+            );
+        };
+        for i in 0..=120 {
+            let t = f64::from(i) / 120.0;
+            let (x, y) = curve::plot(t, easing.progress(t));
+            dot(x, y, 2.0, palette.selected);
+        }
+        if let Some(v) = curve::values(easing) {
+            for (i, start) in [(0, (0.0, 0.0)), (2, (1.0, 1.0))] {
+                let a = curve::plot(start.0, start.1);
+                let b = curve::plot(v[i], v[i + 1]);
+                for n in 0..=40 {
+                    let t = f64::from(n) / 40.0;
+                    dot(
+                        a.0 + (b.0 - a.0) * t,
+                        a.1 + (b.1 - a.1) * t,
+                        1.0,
+                        palette.border,
+                    );
+                }
+                dot(b.0, b.1, 9.0, palette.selected);
+            }
+        } else {
+            for n in 0..=60 {
+                let (x, y) = curve::plot(1.0, f64::from(n) / 60.0);
+                dot(x, y, 2.0, palette.selected);
+            }
+        }
+        // The canvas records the plot's window origin for pointer hit testing.
+        let origin = std::rc::Rc::new(std::cell::Cell::new(gpui::point(px(0.0), px(0.0))));
+        let paint_origin = origin.clone();
+        let plot = div()
+            .id("easing-plot")
+            .relative()
+            .flex_none()
+            .size(px(curve::OUTER as f32))
+            .bg(rgb(palette.app))
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        paint_origin.set(bounds.origin);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(dots)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if !editable {
+                        return;
+                    }
+                    let p = event.position - origin.get();
+                    if let Some(handle) =
+                        curve::hit(easing, f64::from(f32::from(p.x)), f64::from(f32::from(p.y)))
+                    {
+                        this.animation.pause();
+                        this.easing_draft = Some((handle, easing, origin.get()));
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if let Some((handle, easing, origin)) = this.easing_draft {
+                    let p = event.position - origin;
+                    if let Some(easing) = curve::drag(
+                        easing,
+                        handle,
+                        f64::from(f32::from(p.x)),
+                        f64::from(f32::from(p.y)),
+                    ) {
+                        this.easing_draft = Some((handle, easing, origin));
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if let Some((_, easing, _)) = this.easing_draft.take() {
+                        this.commit_easing(easing, cx);
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if let Some((_, easing, _)) = this.easing_draft.take() {
+                        this.commit_easing(easing, cx);
+                    }
+                }),
+            );
+        div().flex().gap(px(8.0)).child(plot).child(
+            div()
+                .flex()
+                .flex_col()
+                .when(easing == Easing::Constant, |d| {
+                    d.child(muted(strings::CONSTANT_HINT, palette))
+                })
+                .when(editable && easing != Easing::Constant, |d| {
+                    d.children(self.easing_fields.iter().enumerate().map(|(i, field)| {
+                        row()
+                            .child(muted(strings::EASING_FIELDS[i], palette))
+                            .child(div().w(px(64.0)).child(field.clone()))
+                    }))
+                }),
+        )
+    }
     pub(super) fn seek_animation(&mut self, time: u32, cx: &mut Context<Self>) {
         let Some(page) = self.session.document().page(self.page) else {
             return;
@@ -163,7 +545,7 @@ impl Shell {
         if node.locked {
             return;
         }
-        let property = self.animation.property;
+        let property = self.animation.channel.property();
         let time_ms = match self.animation.active_sequence {
             Some(sequence) => {
                 let Some((offset, duration, _)) = page.animation.sequence_timing(sequence) else {
@@ -173,6 +555,43 @@ impl Shell {
             }
             None => self.animation.time_ms.min(page.animation.duration_ms),
         };
+        if self.animation.channel == Channel::Shape {
+            let track = match self.animation.active_sequence {
+                Some(sequence) => page
+                    .animation
+                    .sequence(sequence)
+                    .and_then(|s| s.morph_tracks.iter().find(|t| t.node == id)),
+                None => page.animation.morph_tracks.iter().find(|t| t.node == id),
+            };
+            let existing = track.and_then(|t| t.keys.iter().find(|k| k.time_ms == time_ms));
+            let easing = existing.map_or(self.animation.easing, |k| k.easing);
+            let easing = if change_easing { easing.next() } else { easing };
+            self.animation.easing = easing;
+            if change_easing && existing.is_none() {
+                self.redraw(cx);
+                return;
+            }
+            let NodeKind::Path { path } = &node.kind else {
+                return;
+            };
+            let path = if change_easing {
+                existing.map_or(path, |k| &k.path)
+            } else {
+                path
+            }
+            .clone();
+            let operation = morph_operation(
+                self.page,
+                id,
+                self.animation.active_sequence,
+                time_ms,
+                path,
+                easing,
+            );
+            self.animation.preview = true;
+            self.animation_command(operation, cx);
+            return;
+        }
         let track = match self.animation.active_sequence {
             Some(sequence) => page
                 .animation
@@ -186,7 +605,14 @@ impl Shell {
             easing = easing.next();
         }
         self.animation.easing = easing;
-        let value = crate::timeline::value(node, property) + delta;
+        if change_easing && existing.is_none() {
+            self.redraw(cx);
+            return;
+        }
+        let value = existing
+            .filter(|_| change_easing)
+            .map_or_else(|| crate::timeline::value(node, property), |k| k.value)
+            + delta;
         let value = match property {
             Property::Opacity => value.clamp(0.0, 1.0),
             Property::Width | Property::Height => value.max(0.0),
@@ -240,12 +666,29 @@ impl Shell {
         let node = self.selection.and_then(|id| evaluated.node(id));
         let editable = node.is_some_and(|node| !node.locked);
         let track = self.selection.and_then(|id| match sequence {
-            Some(sequence) => sequence.track(id, self.animation.property),
-            None => page.animation.track(id, self.animation.property),
+            Some(sequence) => sequence.track(id, self.animation.channel.property()),
+            None => page.animation.track(id, self.animation.channel.property()),
         });
         let key = track.and_then(|track| track.keys.iter().find(|key| key.time_ms == time));
-        let easing = key.map_or(self.animation.easing, |key| key.easing);
-        let step = if self.animation.property == Property::Opacity {
+        let shape = self.animation.channel == Channel::Shape;
+        let morph_track = self.selection.and_then(|id| match sequence {
+            Some(s) => s.morph_tracks.iter().find(|t| t.node == id),
+            None => page.animation.morph_tracks.iter().find(|t| t.node == id),
+        });
+        let morph_key = morph_track.and_then(|t| t.keys.iter().find(|k| k.time_ms == time));
+        let has_key = if shape {
+            morph_key.is_some()
+        } else {
+            key.is_some()
+        };
+        let easing = self.easing_draft.map(|(_, e, _)| e).unwrap_or_else(|| {
+            if shape {
+                morph_key.map_or(self.animation.easing, |k| k.easing)
+            } else {
+                key.map_or(self.animation.easing, |k| k.easing)
+            }
+        });
+        let step = if self.animation.channel.property() == Property::Opacity {
             0.1
         } else {
             10.0
@@ -439,21 +882,35 @@ impl Shell {
                     ("animation-property", index),
                     strings::property_label(property),
                     palette,
-                    self.animation.property == property,
+                    self.animation.channel == Channel::Property(property),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.animation.property = property;
+                    this.animation.channel = Channel::Property(property);
                     this.animation.pause();
-                    cx.notify();
+                    this.redraw(cx);
                 }))
             },
         ));
+        let properties = properties.when(
+            node.is_some_and(|n| matches!(n.kind, NodeKind::Path { .. })),
+            |row| {
+                row.child(
+                    button("animation-shape", strings::SHAPE_CHANNEL, palette, shape).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.animation.channel = Channel::Shape;
+                            this.animation.pause();
+                            this.redraw(cx);
+                        }),
+                    ),
+                )
+            },
+        );
         let value_label = node.map_or_else(
             || strings::ANIMATION_SELECT.to_owned(),
             |node| {
                 strings::animation_value(
                     &node.name,
-                    crate::timeline::value(node, self.animation.property),
+                    crate::timeline::value(node, self.animation.channel.property()),
                 )
             },
         );
@@ -461,7 +918,9 @@ impl Shell {
             .child(command(
                 "key-write",
                 Icon::Key,
-                if key.is_some() {
+                if shape {
+                    strings::SET_SHAPE
+                } else if has_key {
                     strings::REPLACE_KEY
                 } else {
                     strings::ADD_KEY
@@ -474,7 +933,7 @@ impl Shell {
                 "key-less",
                 Icon::Minus,
                 strings::VALUE_LESS,
-                editable,
+                editable && !shape,
                 palette,
                 cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     this.write_key(
@@ -488,7 +947,7 @@ impl Shell {
                 "key-more",
                 Icon::Plus,
                 strings::VALUE_MORE,
-                editable,
+                editable && !shape,
                 palette,
                 cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     this.write_key(
@@ -505,64 +964,53 @@ impl Shell {
                 palette,
                 cx.listener(|this, _, _, cx| this.write_key(0.0, true, cx)),
             ))
-            .child(curve_preview(easing, palette))
+            .child(self.curve_editor(easing, editable, palette, cx))
             .child(command(
                 "key-remove",
                 Icon::KeyOff,
                 strings::REMOVE_KEY,
-                editable && key.is_some(),
+                editable && has_key,
                 palette,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some(node) = this.selection {
-                        let operation = match this.animation.active_sequence {
-                            Some(sequence) => Operation::RemoveSequenceKeyframe {
-                                page: this.page,
-                                sequence,
-                                node,
-                                property: this.animation.property,
-                                time_ms: time,
-                            },
-                            None => Operation::RemoveKeyframe {
-                                page: this.page,
-                                node,
-                                property: this.animation.property,
-                                time_ms: time,
-                            },
-                        };
-                        this.animation_command(operation, cx);
-                    }
-                }),
+                cx.listener(|this, _, _, cx| this.remove_channel_key(cx)),
             ));
-        let key_items = track
-            .into_iter()
-            .flat_map(|track| track.keys.iter())
-            .map(|key| FocusItem::Keyframe(sequence_offset.saturating_add(key.time_ms)))
-            .collect();
+        // Key buttons show their time (and value for numeric channels) as text.
+        let key_items: Vec<(u32, String)> = if shape {
+            morph_track
+                .into_iter()
+                .flat_map(|t| {
+                    t.keys
+                        .iter()
+                        .map(|k| (k.time_ms, strings::milliseconds(k.time_ms)))
+                })
+                .collect()
+        } else {
+            track
+                .into_iter()
+                .flat_map(|t| {
+                    t.keys
+                        .iter()
+                        .map(|k| (k.time_ms, strings::key_label(k.time_ms, k.value)))
+                })
+                .collect()
+        };
         let keys = self
-            .vertical_list(key_items, cx)
+            .vertical_list(
+                key_items
+                    .iter()
+                    .map(|(t, _)| FocusItem::Keyframe(sequence_offset.saturating_add(*t)))
+                    .collect(),
+                cx,
+            )
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(metrics::SPACE_XS))
-            .children(
-                track
-                    .into_iter()
-                    .flat_map(|track| track.keys.iter())
-                    .map(|key| {
-                        let local_at = key.time_ms;
-                        let at = sequence_offset.saturating_add(local_at);
-                        button(
-                            ("key-at", local_at),
-                            strings::key_label(local_at, key.value),
-                            palette,
-                            time == local_at,
-                        )
-                        .track_focus(&self.item_handle(FocusItem::Keyframe(at), cx))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.seek_animation(at, cx);
-                        }))
-                    }),
-            );
+            .children(key_items.into_iter().map(|(local_at, label)| {
+                let at = sequence_offset.saturating_add(local_at);
+                button(("key-at", local_at), label, palette, time == local_at)
+                    .track_focus(&self.item_handle(FocusItem::Keyframe(at), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.seek_animation(at, cx)))
+            }));
         div()
             .id("timeline-editor")
             .flex_1()
@@ -581,7 +1029,9 @@ impl Shell {
             .child(editor)
             .child(keys)
             .child(muted(
-                if !has_tracks(&page.animation) {
+                if shape {
+                    strings::SHAPE_HINT
+                } else if !has_tracks(&page.animation) {
                     strings::NO_ANIMATIONS
                 } else {
                     strings::ANIMATION_HINT
@@ -594,6 +1044,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use designer_core::{MorphKeyframe, MorphTrack, NodeId, PathData, PathPoint, PathSegment};
 
     fn morph_track() -> MorphTrack {

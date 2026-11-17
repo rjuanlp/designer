@@ -13,6 +13,7 @@
 //! `--page N` (zero-based), `--select NODE_ID`, `--panel layers|canvas|inspector`,
 //! `--timeline`, `--light`, `--open FILE.dsg`.
 
+mod easing_editor;
 mod icons;
 mod inspector;
 mod path_edit;

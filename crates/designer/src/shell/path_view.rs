@@ -12,12 +12,23 @@ pub(super) struct Editing {
     origin: (f64, f64),
 }
 impl Shell {
+    /// Leave path edit mode, dropping its status hint if it is still shown.
+    fn leave_path_edit(&mut self) {
+        if self.path_edit.take().is_some()
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|status| AsRef::<str>::as_ref(status) == strings::PATH_HINT)
+        {
+            self.status = None;
+        }
+    }
     pub(super) fn discard_paths(&mut self) {
+        self.leave_path_edit();
         if !self.pen.anchors.is_empty() {
             self.status = Some(strings::PEN_DISCARDED.into());
         }
         self.pen = Draft::default();
-        self.path_edit = None;
         self.preview = None;
     }
     pub(super) fn refresh_path_edit(&mut self) {
@@ -70,11 +81,40 @@ impl Shell {
         }
         self.redraw(cx);
     }
+    /// Whether `node` has a shape (morph) key exactly at the playhead, so its
+    /// path can be edited while the animation is being previewed.
+    fn shape_key_at_playhead(&self, node: NodeId) -> bool {
+        self.session.document().page(self.page).is_some_and(|page| {
+            crate::path_edit::morph_key(page, node, self.animation.time_ms).is_some()
+        })
+    }
+    /// While previewing, only shape keys at the playhead can be edited on the
+    /// canvas: an active path edit, or a double click on such a path.
+    pub(super) fn path_edit_allowed_in_preview(&self, point: (f64, f64), clicks: usize) -> bool {
+        if self.tool != Tool::Move {
+            return false;
+        }
+        if self.path_edit.is_some() {
+            return true;
+        }
+        clicks >= 2
+            && self
+                .session
+                .document()
+                .page(self.page)
+                .and_then(|page| hit_test(page, point.0, point.1))
+                .is_some_and(|node| self.shape_key_at_playhead(node))
+    }
     pub(super) fn path_enter(&mut self, cx: &mut Context<Self>) {
         if self.screen != Screen::Design {
             return;
         }
-        if self.animation.preview {
+        if self.animation.preview
+            && !(self.tool == Tool::Move
+                && self
+                    .selection
+                    .is_some_and(|node| self.shape_key_at_playhead(node)))
+        {
             self.status = Some(strings::ANIMATION_EDIT_HINT.into());
             return;
         }
@@ -156,7 +196,7 @@ impl Shell {
             {
                 return true;
             }
-            self.path_edit = None;
+            self.leave_path_edit();
         }
         if self.tool == Tool::Move && clicks >= 2 {
             self.selection = self
@@ -171,7 +211,7 @@ impl Shell {
         false
     }
     pub(super) fn path_motion(&mut self, point: (f64, f64), cx: &mut Context<Self>) -> bool {
-        if self.animation.preview {
+        if self.animation.preview && self.path_edit.is_none() {
             return false;
         }
         let p = PathPoint {
@@ -292,8 +332,10 @@ impl Shell {
                     .page(self.page)
                     .and_then(|p| p.node(e.node))
                     .is_none()
+                // Previewing shows the animated shape; only a key there is editable.
+                || (self.animation.preview && !self.shape_key_at_playhead(e.node))
         }) {
-            self.path_edit = None;
+            self.leave_path_edit();
         }
     }
 }

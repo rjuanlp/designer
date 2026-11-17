@@ -247,6 +247,9 @@ fn with_extension(path: PathBuf) -> PathBuf {
 
 /// Root view of the application.
 pub struct Shell {
+    easing_target: Option<timeline_view::EasingTarget>,
+    easing_fields: Vec<gpui::Entity<crate::text_field::view::FieldView>>,
+    easing_draft: Option<(usize, Easing, Point<Pixels>)>,
     fields: Vec<(
         crate::inspector::Field,
         gpui::Entity<crate::text_field::view::FieldView>,
@@ -379,6 +382,9 @@ impl Shell {
         .detach();
         let shell = Self {
             session,
+            easing_target: None,
+            easing_fields: Vec::new(),
+            easing_draft: None,
             fields: Vec::new(),
             field_target: None,
             preview: None,
@@ -471,6 +477,12 @@ impl Shell {
 
     /// Repaint after the canvas content or the selection changed.
     fn redraw(&mut self, cx: &mut Context<Self>) {
+        self.easing_draft = None;
+        let is_path = self
+            .selection
+            .and_then(|id| self.current_page()?.node(id))
+            .is_some_and(|n| matches!(n.kind, NodeKind::Path { .. }));
+        self.animation.channel = self.animation.channel.for_selection(is_path);
         self.validate_path_edit();
         self.generation += 1;
         cx.notify();
@@ -575,6 +587,9 @@ impl Shell {
             return;
         }
         self.a11y_focus = request.target_node;
+        if self.timeline_accessibility(&request, window, cx) {
+            return;
+        }
         if self.inspector_accessibility(&request, window, cx) {
             return;
         }
@@ -681,6 +696,11 @@ impl Shell {
         build_accessibility_tree(A11ySnapshot {
             dark: self.dark,
             timeline: self.timeline_open,
+            timeline_state: Some((
+                self.animation.channel,
+                self.animation.active_sequence,
+                self.current_easing(),
+            )),
             playing: self.animation.is_playing(),
             time_ms: self.animation.time_ms,
             can_play: self
@@ -1351,6 +1371,14 @@ impl Shell {
         }
         if self.animation.preview {
             self.animation.pause();
+            // Shape keys at the playhead stay editable on the canvas.
+            let point = self.pointer(event.position);
+            if let Some(point) = point
+                && self.path_edit_allowed_in_preview(point, event.click_count)
+                && self.path_down(point, event.click_count, cx)
+            {
+                return;
+            }
             self.status = Some(strings::ANIMATION_EDIT_HINT.into());
             cx.notify();
             return;
@@ -3154,6 +3182,7 @@ impl Render for Shell {
         let palette = self.palette();
         let mode = layout_mode(f32::from(window.viewport_size().width));
         self.sync_fields(window, cx);
+        self.sync_easing_fields(window, cx);
         let content = match self.screen {
             Screen::Documents => self.documents(&palette, cx),
             Screen::Design => self.workspace(mode, &palette, cx),

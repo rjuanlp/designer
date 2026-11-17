@@ -50,7 +50,7 @@ impl Field {
             Self::StrokeColor => node.stroke.map_or_else(String::new, |s| {
                 format!("{}{:02X}", s.color.hex(), s.color.a)
             }),
-            Self::StrokeWidth => number(node.stroke.map_or(2.0, |s| s.width)),
+            Self::StrokeWidth => node.stroke.map_or_else(String::new, |s| number(s.width)),
             Self::Name => node.name.clone(),
             Self::X => number(node.bounds.x),
             Self::Y => number(node.bounds.y),
@@ -99,11 +99,15 @@ impl Field {
     }
 }
 
-/// Fill given to a node when "add fill" is used on one without fill.
+/// Stroke given by the pen tool and by "add stroke". A mid gray stays
+/// visible on both the dark canvas and light frames.
 pub(crate) const DEFAULT_STROKE: Stroke = Stroke {
-    color: Color::rgb(30, 30, 30),
+    color: Color::rgb(140, 140, 140),
     width: 2.0,
 };
+
+/// [`DEFAULT_STROKE`] color as typed in the inspector.
+pub(crate) const DEFAULT_STROKE_HEX: &str = "#8C8C8C";
 
 pub(crate) const DEFAULT_FILL: &str = "#C4C4C4";
 
@@ -180,6 +184,12 @@ pub(crate) fn operation(
                 opacity,
             }
         }
+        // An empty width, like an empty color, means no stroke.
+        Field::StrokeWidth if input.is_empty() => Operation::SetStroke {
+            page,
+            node,
+            stroke: None,
+        },
         Field::StrokeWidth => {
             let width = number()?;
             if width <= 0.0 || width > 1000.0 {
@@ -380,9 +390,13 @@ mod tests {
                 Ok(Operation::SetStroke { .. })
             ));
         }
-        for input in ["-1", "0", "NaN", "inf", "1001", ""] {
+        for input in ["-1", "0", "NaN", "inf", "1001"] {
             assert!(operation(page, id, Field::StrokeWidth, input).is_err());
         }
+        assert!(matches!(
+            operation(page, id, Field::StrokeWidth, ""),
+            Ok(Operation::SetStroke { stroke: None, .. })
+        ));
         assert!(matches!(
             operation(page, id, Field::StrokeWidth, "2,5"),
             Ok(Operation::SetStroke {

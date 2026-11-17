@@ -120,6 +120,11 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) focus: A11yNodeId,
     pub(crate) dark: bool,
     pub(crate) timeline: bool,
+    pub(crate) timeline_state: Option<(
+        crate::timeline::Channel,
+        Option<designer_core::SequenceId>,
+        designer_core::Easing,
+    )>,
     pub(crate) playing: bool,
     pub(crate) time_ms: u32,
     pub(crate) can_play: bool,
@@ -146,6 +151,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         focus,
         dark,
         timeline,
+        timeline_state,
         playing,
         time_ms,
         can_play,
@@ -284,6 +290,78 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                     can_play,
                     Some(playing),
                 ));
+                let (channel, sequence, easing) = timeline_state.unwrap_or((
+                    crate::timeline::Channel::Property(designer_core::Property::X),
+                    None,
+                    designer_core::Easing::Linear,
+                ));
+                let selected = page.and_then(|p| selection.and_then(|id| p.node(id)));
+                let editable = selected.is_some_and(|n| !n.locked);
+                for (i, property) in designer_core::Property::ALL.into_iter().enumerate() {
+                    controls.push((
+                        6000 + i as u64,
+                        strings::property_label(property),
+                        true,
+                        Some(channel == crate::timeline::Channel::Property(property)),
+                    ));
+                }
+                if selected.is_some_and(|n| matches!(n.kind, designer_core::NodeKind::Path { .. }))
+                {
+                    controls.push((
+                        6005,
+                        strings::SHAPE_CHANNEL,
+                        true,
+                        Some(channel == crate::timeline::Channel::Shape),
+                    ));
+                }
+                let has_key = page.zip(selection).is_some_and(|(p, id)| {
+                    let seq = sequence.and_then(|s| p.animation.sequence(s));
+                    let (offset, duration) = sequence
+                        .and_then(|s| p.animation.sequence_timing(s))
+                        .map_or((0, p.animation.duration_ms), |(o, d, _)| (o, d));
+                    let local = time_ms.saturating_sub(offset).min(duration);
+                    if channel == crate::timeline::Channel::Shape {
+                        seq.map_or(&p.animation.morph_tracks, |s| &s.morph_tracks)
+                            .iter()
+                            .find(|t| t.node == id)
+                            .is_some_and(|t| t.keys.iter().any(|k| k.time_ms == local))
+                    } else {
+                        seq.map_or(&p.animation.tracks, |s| &s.tracks)
+                            .iter()
+                            .find(|t| t.node == id && t.property == channel.property())
+                            .is_some_and(|t| t.keys.iter().any(|k| k.time_ms == local))
+                    }
+                });
+                controls.extend([
+                    (
+                        6010,
+                        if channel == crate::timeline::Channel::Shape {
+                            strings::SET_SHAPE
+                        } else {
+                            strings::ADD_KEY
+                        },
+                        editable,
+                        None,
+                    ),
+                    (6011, strings::REMOVE_KEY, editable && has_key, None),
+                    (6012, strings::easing_label(easing), editable, None),
+                ]);
+                if let Some(values) = crate::easing_editor::values(easing) {
+                    for (i, value) in values.into_iter().enumerate() {
+                        let id = A11yNodeId(6020 + i as u64);
+                        let mut field = A11yNode::new(A11yRole::TextInput);
+                        field.set_label(strings::EASING_FIELDS[i]);
+                        field.set_value(value.to_string());
+                        if editable {
+                            field.add_action(A11yAction::Focus);
+                            field.add_action(A11yAction::SetValue);
+                        } else {
+                            field.set_disabled();
+                        }
+                        nodes.push((id, field));
+                        content_children.push(id);
+                    }
+                }
                 let mut time = A11yNode::new(A11yRole::Label);
                 time.set_value(if playing {
                     strings::PLAYING.to_owned()
@@ -958,6 +1036,7 @@ mod tests {
             focus: A11yNodeId(u64::MAX),
             dark: true,
             timeline: true,
+            timeline_state: None,
             playing: false,
             time_ms: 100,
             can_play: false,

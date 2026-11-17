@@ -72,7 +72,11 @@ impl Shell {
                 self.commit_field(
                     n.id,
                     Field::StrokeColor,
-                    if n.stroke.is_some() { "" } else { "#1E1E1E" },
+                    if n.stroke.is_some() {
+                        ""
+                    } else {
+                        inspector::DEFAULT_STROKE_HEX
+                    },
                     false,
                     cx,
                 );
@@ -357,7 +361,7 @@ impl Shell {
                                     } else if field == Field::Fill {
                                         inspector::DEFAULT_FILL
                                     } else {
-                                        "#1E1E1E"
+                                        inspector::DEFAULT_STROKE_HEX
                                     },
                                     false,
                                     cx,
