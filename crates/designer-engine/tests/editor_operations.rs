@@ -31,6 +31,18 @@ fn session() -> Session {
 #[test]
 fn editor_operations_apply_undo_redo_and_are_advertised() {
     for operation in [
+        Operation::SetStroke {
+            page: PageId(1),
+            node: NodeId(2),
+            stroke: Some(designer_core::Stroke {
+                color: designer_core::Color::rgb(20, 30, 40),
+                width: 3.0,
+            }),
+        },
+        Operation::ConvertToPath {
+            page: PageId(1),
+            node: NodeId(2),
+        },
         Operation::SetCornerRadius {
             page: PageId(1),
             node: NodeId(2),
@@ -155,4 +167,28 @@ fn reordering_is_clamped_and_never_reparents() {
         }])
         .unwrap();
     assert_eq!(session.document().pages[0].nodes[2].id, NodeId(1));
+}
+
+#[test]
+fn every_convertible_kind_undo_restores_exactly() {
+    for kind in [
+        NodeKind::Rectangle { corner_radius: 0.0 },
+        NodeKind::Rectangle {
+            corner_radius: 15.0,
+        },
+        NodeKind::Ellipse,
+    ] {
+        let mut session = session();
+        let mut doc = session.document().clone();
+        doc.pages[0].nodes[1].kind = kind;
+        session = Session::new(doc.clone());
+        session
+            .apply(&[Operation::ConvertToPath {
+                page: PageId(1),
+                node: NodeId(2),
+            }])
+            .unwrap();
+        assert!(session.undo());
+        assert_eq!(session.document(), &doc);
+    }
 }

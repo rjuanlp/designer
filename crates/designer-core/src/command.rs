@@ -112,7 +112,23 @@ pub enum Operation {
         /// New layer name.
         name: String,
     },
-    /// Replace or remove the fill of a node.
+    /// Replace or remove the centered stroke of a non-group node.
+    SetStroke {
+        /// Target page.
+        page: PageId,
+        /// Target node, excluding groups.
+        node: NodeId,
+        /// Replacement outline, or none.
+        stroke: Option<crate::Stroke>,
+    },
+    /// Convert a rectangle or ellipse to normalized path geometry.
+    ConvertToPath {
+        /// Target page.
+        page: PageId,
+        /// Target shape.
+        node: NodeId,
+    },
+    /// Replace or remove the fill.
     SetFill {
         /// Target page.
         page: PageId,
@@ -298,7 +314,7 @@ pub enum Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 25] = [
+    pub const NAMES: [&'static str; 27] = [
         "set_corner_radius",
         "set_visible",
         "set_locked",
@@ -309,6 +325,8 @@ impl Operation {
         "set_bounds",
         "set_name",
         "set_fill",
+        "set_stroke",
+        "convert_to_path",
         "set_path",
         "set_opacity",
         "set_keyframe",
@@ -332,6 +350,8 @@ impl Operation {
 pub enum CommandError {
     /// The operation does not support the target node kind.
     WrongNodeKind(NodeId),
+    /// A conversion or stroke request cannot be applied.
+    UnsupportedShape(String),
     /// The transaction has no operations or more than [`MAX_OPERATIONS`].
     BadOperationCount(usize),
     /// An operation names a page that does not exist.
@@ -355,6 +375,7 @@ pub enum CommandError {
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UnsupportedShape(reason) => write!(f, "{reason}"),
             Self::WrongNodeKind(id) => write!(f, "node {} has an unsupported kind", id.0),
             Self::BadOperationCount(count) => write!(
                 f,
@@ -417,6 +438,109 @@ fn check_text(name: &str, kind: Option<&NodeKind>) -> Result<(), CommandError> {
         return Err(CommandError::TextTooLong);
     }
     Ok(())
+}
+
+fn converted_path(node: &Node) -> Result<PathData, CommandError> {
+    use crate::{PathPoint, PathSegment};
+    let fail = |message: &str| CommandError::UnsupportedShape(message.into());
+    let (w, h) = (node.bounds.width, node.bounds.height);
+    let radius = match node.kind {
+        NodeKind::Rectangle { corner_radius } => corner_radius.min(w.min(h) / 2.0),
+        NodeKind::Ellipse => 0.0,
+        NodeKind::Path { .. } => return Err(fail("node is already a path")),
+        _ => {
+            return Err(fail(
+                "only rectangles and ellipses can be converted to paths",
+            ));
+        }
+    };
+    if w <= 0.0 || h <= 0.0 {
+        return Err(fail("cannot convert zero-width or zero-height bounds"));
+    }
+    let point = |x, y| PathPoint { x, y };
+    let mut segments = Vec::new();
+    let k = 0.5522847498;
+    let start;
+    if matches!(node.kind, NodeKind::Ellipse) {
+        start = point(0.5, 0.0);
+        for (a, b, c, d, e, f) in [
+            (0.5 + k / 2.0, 0.0, 1.0, 0.5 - k / 2.0, 1.0, 0.5),
+            (1.0, 0.5 + k / 2.0, 0.5 + k / 2.0, 1.0, 0.5, 1.0),
+            (0.5 - k / 2.0, 1.0, 0.0, 0.5 + k / 2.0, 0.0, 0.5),
+            (0.0, 0.5 - k / 2.0, 0.5 - k / 2.0, 0.0, 0.5, 0.0),
+        ] {
+            segments.push(PathSegment::CubicTo {
+                control1: point(a, b),
+                control2: point(c, d),
+                end: point(e, f),
+            });
+        }
+    } else if radius == 0.0 {
+        start = point(0.0, 0.0);
+        for (x, y) in [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)] {
+            segments.push(PathSegment::LineTo { end: point(x, y) });
+        }
+    } else {
+        let (rx, ry) = (radius / w, radius / h);
+        start = point(rx, 0.0);
+        // Clockwise from the top-left tangent. Omit only collapsed side lines.
+        for (line, a, b, c, d, e, f, has_line) in [
+            (
+                point(1.0 - rx, 0.0),
+                1.0 - rx + k * rx,
+                0.0,
+                1.0,
+                ry - k * ry,
+                1.0,
+                ry,
+                2.0 * radius < w,
+            ),
+            (
+                point(1.0, 1.0 - ry),
+                1.0,
+                1.0 - ry + k * ry,
+                1.0 - rx + k * rx,
+                1.0,
+                1.0 - rx,
+                1.0,
+                2.0 * radius < h,
+            ),
+            (
+                point(rx, 1.0),
+                rx - k * rx,
+                1.0,
+                0.0,
+                1.0 - ry + k * ry,
+                0.0,
+                1.0 - ry,
+                2.0 * radius < w,
+            ),
+            (
+                point(0.0, ry),
+                0.0,
+                ry - k * ry,
+                rx - k * rx,
+                0.0,
+                rx,
+                0.0,
+                2.0 * radius < h,
+            ),
+        ] {
+            if has_line {
+                segments.push(PathSegment::LineTo { end: line });
+            }
+            segments.push(PathSegment::CubicTo {
+                control1: point(a, b),
+                control2: point(c, d),
+                end: point(e, f),
+            });
+        }
+    }
+    Ok(PathData {
+        start,
+        segments,
+        closed: true,
+    })
 }
 
 impl Document {
@@ -493,6 +617,7 @@ impl Document {
                     None => &mut page.nodes,
                 };
                 siblings.push(Node {
+                    stroke: None,
                     id,
                     name: name.clone(),
                     kind: kind.clone(),
@@ -521,6 +646,26 @@ impl Document {
             Operation::SetName { page, node, name } => {
                 check_text(name, None)?;
                 self.node_mut(*page, *node)?.name = name.clone();
+                affected.push(*node);
+            }
+            Operation::SetStroke { page, node, stroke } => {
+                let target = self.node_mut(*page, *node)?;
+                if matches!(target.kind, NodeKind::Group) {
+                    return Err(CommandError::UnsupportedShape(
+                        "groups cannot have strokes".into(),
+                    ));
+                }
+                if stroke.is_some_and(|stroke| !stroke.is_valid()) {
+                    return Err(CommandError::Invalid(ModelError::InvalidStroke(*node)));
+                }
+                target.stroke = *stroke;
+                affected.push(*node);
+            }
+            Operation::ConvertToPath { page, node } => {
+                let target = self.node_mut(*page, *node)?;
+                target.kind = NodeKind::Path {
+                    path: converted_path(target)?,
+                };
                 affected.push(*node);
             }
             Operation::SetFill { page, node, fill } => {
@@ -817,6 +962,8 @@ impl Operation {
         "set_locked",
         "reorder_node",
         "set_clips_content",
+        "set_stroke",
+        "convert_to_path",
         "set_path",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
@@ -847,6 +994,8 @@ impl Operation {
             Self::SetSequenceMorphKeyframe { .. } => Self::DISCRIMINATORS[17],
             Self::RemoveSequenceMorphKeyframe { .. } => Self::DISCRIMINATORS[18],
             Self::SetPath { .. } => "set_path",
+            Self::SetStroke { .. } => "set_stroke",
+            Self::ConvertToPath { .. } => "convert_to_path",
         }
     }
 }
@@ -1430,6 +1579,15 @@ mod tests {
                 page: PAGE,
                 node: NodeId(1),
                 fill: None,
+            },
+            Operation::SetStroke {
+                page: PAGE,
+                node: NodeId(1),
+                stroke: None,
+            },
+            Operation::ConvertToPath {
+                page: PAGE,
+                node: NodeId(1),
             },
             Operation::SetPath {
                 page: PAGE,

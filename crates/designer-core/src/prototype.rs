@@ -213,6 +213,9 @@ impl Prototype {
             if self.state(transition.from).is_none() || self.state(transition.to).is_none() {
                 return Err("prototype transition references a missing state".to_owned());
             }
+            if !transition.easing.is_valid() {
+                return Err("prototype transition has invalid easing".to_owned());
+            }
             if transition.duration_ms == 0 || transition.duration_ms > MAX_DURATION_MS {
                 return Err(format!(
                     "prototype transition duration must be 1 to {MAX_DURATION_MS} ms"
@@ -414,6 +417,7 @@ mod tests {
             name: "page".to_owned(),
             background: Color::rgb(0, 0, 0),
             nodes: vec![Node {
+                stroke: None,
                 id: NodeId(1),
                 name: "button".to_owned(),
                 kind: NodeKind::Rectangle { corner_radius: 0.0 },
@@ -464,6 +468,7 @@ mod tests {
         let from = page();
         let mut to = from.clone();
         to.nodes.push(Node {
+            stroke: None,
             id: NodeId(2),
             name: "extra".to_owned(),
             kind: NodeKind::Group,

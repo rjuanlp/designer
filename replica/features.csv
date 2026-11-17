@@ -12,10 +12,10 @@ F005,S02,Vector editing and history,partial,Frame rectangle ellipse creation and
 F006,S02,Typography and images,no,Planned
 F007,S02,Auto layout and constraints,no,Planned
 F008,S03,Components variants and styles,no,Planned
-F009,S04,Keyframe timeline and curves,partial,Basic keyframes and playback with preset easing curves and a visual curve preview; direct curve editing remains pending
+F009,S04,Keyframe timeline and curves,partial,Basic keyframes and playback with preset easing curves and a visual curve preview; custom cubic-bezier curves supported in core; direct curve editing remains pending
 F010,S04,Morphing and nested sequences,partial,Nested sequences and same-topology path morph evaluation/rendering are supported in the model; SetPath preserves morph topology; morph-key authoring and path editing UI remain pending
 F011,S05,Interactive states,partial,Hover/click states and interruptible transitions persist and preview; wide/narrow captures and state creation/selection checked; detailed per-property editing remains pending
-F012,S06,Figma structured import,partial,Local structured JSON supports core geometry/text/solid fills with explicit loss report; binary .fig/assets/styles/layout unsupported; empty UI state captured wide/narrow
+F012,S06,Figma structured import,partial,Local structured JSON supports core geometry/text/solid fills and first visible solid stroke with explicit loss report; binary .fig/assets/styles/layout unsupported; empty UI state captured wide/narrow
 F013,S07,MCP live and headless,partial,Revision-checked live Windows pipe and headless stdio; capability discovery and real-binary pipe tests; live read/write/conflict/save and prompt-time rejection checked against the running GUI; drag-time rejection not exercised; Windows only
 F014,all,Open source documentation,partial,Live and headless MCP configuration plus locking and accessibility limitations documented; manual review pending
 F015,all,60 FPS benchmark,no,No measurement yet

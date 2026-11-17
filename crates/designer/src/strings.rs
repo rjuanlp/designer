@@ -186,6 +186,7 @@ pub const CONSTANT: &str = "Constante";
 pub const EASE_IN: &str = "Entrada suave";
 pub const EASE_OUT: &str = "Salida suave";
 pub const EASE_IN_OUT: &str = "Entrada/salida suave";
+pub const EASE_CUSTOM: &str = "Curva personalizada";
 pub const ANIMATION_SELECT: &str = "Selecciona una capa para crear claves.";
 pub const ANIMATION_HINT: &str =
     "Claves de la propiedad seleccionada. Mayús: ajuste fino del valor.";
@@ -272,6 +273,7 @@ pub fn easing_label(easing: designer_core::Easing) -> &'static str {
         Easing::EaseIn => EASE_IN,
         Easing::EaseOut => EASE_OUT,
         Easing::EaseInOut => EASE_IN_OUT,
+        Easing::CubicBezier { .. } => EASE_CUSTOM,
     }
 }
 

@@ -9,6 +9,7 @@ use designer_render::document::{
 
 fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
     Node {
+        stroke: None,
         id: NodeId(id),
         name: String::new(),
         kind,
@@ -392,4 +393,64 @@ fn a_view_maps_pixels_back_to_page_points() {
     };
     assert_eq!(view.to_page(20.0, -10.0), (0.0, 0.0));
     assert_eq!(view.to_page(70.0, 40.0), (100.0, 100.0));
+}
+
+#[test]
+fn open_stroke_hits_in_document_units_and_frame_border_follows_children() {
+    let mut path = node(
+        2,
+        NodeKind::Path {
+            path: PathData {
+                start: PathPoint { x: 0.0, y: 0.5 },
+                segments: vec![PathSegment::LineTo {
+                    end: PathPoint { x: 1.0, y: 0.5 },
+                }],
+                closed: false,
+            },
+        },
+        Rect::new(10.0, 10.0, 80.0, 20.0),
+        vec![],
+    );
+    path.fill = None;
+    path.stroke = Some(designer_core::Stroke {
+        color: Color::rgb(0, 0, 0),
+        width: 4.0,
+    });
+    let page_path = page(vec![path.clone()]);
+    assert_eq!(
+        designer_render::document::hit_test(&page_path, 50.0, 21.9),
+        Some(NodeId(2))
+    );
+    assert_eq!(
+        designer_render::document::hit_test(&page_path, 50.0, 22.1),
+        None
+    );
+    assert_eq!(
+        designer_render::document::hit_test(&page_path, 8.1, 20.0),
+        Some(NodeId(2))
+    );
+    let mut frame = node(
+        1,
+        NodeKind::Frame {
+            clips_content: true,
+        },
+        Rect::new(0.0, 0.0, 100.0, 100.0),
+        vec![path],
+    );
+    frame.stroke = Some(designer_core::Stroke {
+        color: Color::rgb(1, 2, 3),
+        width: 6.0,
+    });
+    frame.opacity = 0.5;
+    let page = page(vec![frame]);
+    let items = display_list(&page);
+    assert_eq!(items.last().unwrap().node, NodeId(1));
+    assert!(items.last().unwrap().clips.is_empty());
+    assert_eq!(items.last().unwrap().fill.a, 128);
+    assert_eq!(items[1].clips.len(), 1);
+    assert_eq!(
+        designer_render::document::hit_test(&page, -2.9, 50.0),
+        Some(NodeId(1))
+    );
+    let _ = page_scene(&page, ViewTransform::IDENTITY, None);
 }

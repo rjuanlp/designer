@@ -49,6 +49,22 @@ impl Color {
     }
 }
 
+/// A centered outline in document units.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stroke {
+    /// Outline color.
+    pub color: Color,
+    /// Finite width greater than zero and at most 1000.
+    pub width: f64,
+}
+
+impl Stroke {
+    /// Whether the stroke width is supported.
+    pub fn is_valid(self) -> bool {
+        self.width.is_finite() && self.width > 0.0 && self.width <= 1000.0
+    }
+}
+
 /// An axis-aligned rectangle in document units.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
@@ -270,6 +286,9 @@ pub struct Node {
     pub bounds: Rect,
     /// Fill, if the node paints one.
     pub fill: Option<Color>,
+    /// Centered outline, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<Stroke>,
     /// Opacity of the node and its descendants, 0 to 1.
     pub opacity: f64,
     /// Hidden nodes and their descendants are not drawn.
@@ -315,6 +334,8 @@ pub struct Document {
 pub enum ModelError {
     /// The document has no pages.
     NoPages,
+    /// A node has an invalid stroke width or a group has a stroke.
+    InvalidStroke(NodeId),
     /// Two pages share an identifier.
     DuplicatePage(PageId),
     /// Two nodes share an identifier.
@@ -332,6 +353,11 @@ pub enum ModelError {
 impl fmt::Display for ModelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidStroke(id) => write!(
+                f,
+                "node {} has an invalid stroke (width must be finite, greater than 0 and at most 1000; groups cannot have strokes)",
+                id.0
+            ),
             Self::NoPages => write!(f, "the document has no pages"),
             Self::DuplicatePage(id) => write!(f, "page id {} is used more than once", id.0),
             Self::DuplicateNode(id) => write!(f, "node id {} is used more than once", id.0),
@@ -378,6 +404,12 @@ impl Node {
     ) -> Result<(), ModelError> {
         if !seen.insert(self.id) {
             return Err(ModelError::DuplicateNode(self.id));
+        }
+        if self
+            .stroke
+            .is_some_and(|s| !s.is_valid() || matches!(self.kind, NodeKind::Group))
+        {
+            return Err(ModelError::InvalidStroke(self.id));
         }
         let radius_valid = match self.kind {
             NodeKind::Rectangle { corner_radius } => {
@@ -499,6 +531,7 @@ mod tests {
 
     fn node(id: u64, bounds: Rect, children: Vec<Node>) -> Node {
         Node {
+            stroke: None,
             id: NodeId(id),
             name: format!("n{id}"),
             kind: NodeKind::Group,
