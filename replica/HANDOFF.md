@@ -21,7 +21,7 @@ Instrucciones posteriores del usuario, todas vigentes:
 | # | Paquete | Estado |
 | --- | --- | --- |
 | 1 | Editor base: identidad, operaciones nuevas, recorte de marcos, inspector editable, iconos, zoom/pan, flechas, preferencias, recuperación | **hecho** (fusionado; ver abajo) |
-| 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **en curso** |
+| 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **implementado, pendiente de prueba real** (rama `codex/paths-and-strokes`) |
 | 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | sin empezar |
 | 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | sin empezar |
 | 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | sin empezar |
@@ -121,9 +121,45 @@ Paquete 1 terminado y fusionado en `main`. Quedan abiertos los puntos 1 y 3.
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify.ps1`:
   pasó; 142 pruebas, 3 pruebas GPU ignoradas por requerir hardware; fmt,
   clippy, doctests y rustdoc pasaron.
-- Sigue pendiente: herramienta pluma y edición en canvas, conversión de formas,
-  `Node.stroke` y renderizado de trazos, autoría UI de claves morph y edición
-  directa de curvas Bézier. No se ha hecho validación GUI de este paquete.
+## Paquete 2: estado (rama `codex/paths-and-strokes`, sin fusionar)
+
+Commits `53b2809` (A: trazo, `ConvertToPath`, `Easing::CubicBezier`, `.dsg`
+v5), `ca657d0` (B: pluma, modo de edición de trazados, trazo en el
+inspector) y `fe9d6bc` (C: canal "Forma" con claves de morph, editor de curva
+Bézier, y correcciones de la prueba en la app). Codex agotó la cuota a mitad
+de C (se renovaba hacia las 5:54 PM del 2026-11-17); Claude lo terminó.
+`verify.ps1` verde: 161 pruebas, 3 de GPU ignoradas.
+
+Probado en la app con entrada simulada (detalle en `build-log.md`): pluma
+(clic, arrastre, cerrar, Intro), edición de puntos y manejadores con Ctrl+Z,
+Supr, Escape, convertir rectángulo redondeado, claves de forma en 0/1000 ms
+con edición en el lienzo e interpolación a 500 ms, arrastre de la curva y
+campos x1..y2.
+
+Decisiones tomadas en la revisión:
+
+- Trazo por defecto gris medio `#8C8C8C` (visible en lienzo oscuro y marcos
+  claros). Grosor vacío = sin trazo, igual que el color vacío.
+- En previsualización de animación solo se edita en el lienzo un trazado con
+  clave de forma justo en el cabezal; mover el cabezal recarga o cierra la
+  edición.
+- Con pista de morph, editar no cambia los límites (se recorta a los límites
+  base) y no se pueden borrar puntos.
+- Botones de propiedad (X, Y, Ancho, Alto, Opacidad, Forma) y de claves siguen
+  siendo texto: son nombres y valores, no acciones.
+
+Pendiente antes de fusionar:
+
+1. Prueba con entrada real del usuario (lista corta en el informe del chat).
+2. Ningún botón del inspector muestra tooltip (ya pasaba antes; barra, capas y
+   línea de tiempo sí). Causa sin encontrar.
+3. La altura fija de la línea de tiempo (`TIMELINE_HEIGHT` 292) obliga a
+   desplazar para ver el editor de curva.
+4. Los identificadores de accesibilidad de la línea de tiempo (6000–6023)
+   están escritos a mano en `accessibility.rs`; convendría pasarlos a
+   constantes.
+5. La facilidad de las transiciones de prototipo no tiene editor (no había UI
+   previa).
 
 ## Decisiones de diseño para los paquetes siguientes
 
