@@ -47,13 +47,13 @@ previewing) and a draggable cubic-bezier plot with numeric fields. These were
 exercised in the running app with simulated input; a check with real input and
 the inspector tooltip problem remain open, so the related items stay partial.
 
-Package 3 (branch `codex/text-and-images`, in progress): text styles and
-rendering with system fonts, PNG/JPEG image assets inside `.dsg` (schema v6),
-text tool and image insertion. Requested by the user and planned as section D
-of package 3: an online font catalog (Google Fonts) whose families are
+Package 3 (branch `codex/text-and-images`, implemented, awaiting the user's
+real-input check): text styles and rendering with system fonts, PNG/JPEG image
+assets inside `.dsg` (schema v6), text tool and image insertion. Section D,
+requested by the user, adds an online font catalog (Google Fonts) whose families are
 downloaded on demand, cached per user and embedded in the `.dsg` when used,
-so files render the same on machines without those fonts. It is opt-in
-network access only when the user browses or picks a catalog font; the rest
+so files render the same on machines without those fonts. It uses network
+access only when the user browses or picks a catalog font; the rest
 of the app stays offline. Section C also adds drag-to-adjust on the
 inspector's numeric fields (drag right to increase, left to decrease).
 
