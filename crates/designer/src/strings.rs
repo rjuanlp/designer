@@ -487,6 +487,32 @@ pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
     }
 }
 
+pub const FONT_CATALOG: &str = "Buscar fuentes (equipo y Google Fonts)";
+pub const FONTS_LOCAL: &str = "En este equipo";
+pub const FONTS_ONLINE: &str = "Google Fonts";
+pub const CATALOG_LOADING: &str = "Cargando el catálogo…";
+pub const NO_FONTS_FOUND: &str = "Ninguna familia coincide.";
+
+/// The catalog could not be loaded and there is no cached copy.
+pub fn catalog_failed(error: &str) -> String {
+    format!("No se pudo cargar el catálogo: {error}")
+}
+
+/// A catalog family is being downloaded.
+pub fn font_downloading(family: &str) -> String {
+    format!("Descargando «{family}»…")
+}
+
+/// A catalog family was embedded in the document.
+pub fn font_embedded(family: &str) -> String {
+    format!("«{family}» se incrustó en el documento")
+}
+
+/// A catalog family could not be added.
+pub fn font_failed(family: &str, error: &str) -> String {
+    format!("No se pudo añadir «{family}»: {error}")
+}
+
 pub const ORIGINAL_SIZE: &str = "Tamaño original";
 pub const INSERT_IMAGE: &str = "Insertar imagen (Ctrl+Mayús+K)";
 /// Confirm button of the insert image dialog.

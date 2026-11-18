@@ -126,11 +126,14 @@ pub enum Icon {
     OriginalSize,
     /// Insert an image file.
     InsertImage,
+    /// Browse font families.
+    FontCatalog,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 59] = [
+        Self::FontCatalog,
         Self::AlignLeft,
         Self::AlignCenter,
         Self::AlignRight,
@@ -412,6 +415,10 @@ impl Icon {
             Self::OriginalSize => (
                 "icons/original-size.svg",
                 r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M4.5 6.5 6 5.5v5M10 6.5l1.5-1v5M8 7v.1M8 9.5v.1"/>"#,
+            ),
+            Self::FontCatalog => (
+                "icons/font-catalog.svg",
+                r#"<path d="M1.5 12.5 4.2 4l2.7 8.5M2.4 9.8h3.6"/><circle cx="10.8" cy="9" r="2.4"/><path d="M12.6 10.8 14.5 12.7"/>"#,
             ),
             Self::InsertImage => (
                 "icons/insert-image.svg",

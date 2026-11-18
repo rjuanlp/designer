@@ -5,19 +5,58 @@ use parley::{FontContext, Layout, LayoutContext, StyleProperty};
 /// Clear the layout cache before inserting entry 257. Font/shaping resources are reused.
 pub const MAX_LAYOUT_ENTRIES: usize = 256;
 
+/// Font files added at run time (downloaded or embedded in a document), in
+/// the order they were added. Every text context registers them before its
+/// next layout, so canvas, measurement and editing see the same families.
+static EXTRA_FONTS: std::sync::Mutex<Vec<(String, std::sync::Arc<[u8]>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Make a font file available to text layout. `id` identifies the file
+/// (its content hash); adding the same id again does nothing.
+pub fn register_font(id: &str, data: std::sync::Arc<[u8]>) {
+    let mut fonts = EXTRA_FONTS.lock().unwrap_or_else(|p| p.into_inner());
+    if !fonts.iter().any(|(known, _)| known == id) {
+        fonts.push((id.to_owned(), data));
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct TextContext {
     resources: Option<(FontContext, LayoutContext<()>)>,
     entries: Vec<(String, TextStyle, Option<f64>, Layout<()>)>,
+    /// How many of [`EXTRA_FONTS`] the font context has registered.
+    registered: usize,
 }
 
 impl TextContext {
+    /// Register fonts added since the last layout and forget layouts that
+    /// may have used a fallback for them.
+    fn sync_fonts(&mut self) {
+        let fonts = EXTRA_FONTS.lock().unwrap_or_else(|p| p.into_inner());
+        if fonts.len() == self.registered {
+            return;
+        }
+        if let Some((context, _)) = &mut self.resources {
+            for (_, data) in &fonts[self.registered..] {
+                let blob = parley::fontique::Blob::new(std::sync::Arc::new(data.clone()));
+                context.collection.register_fonts(blob, None);
+            }
+            self.entries.clear();
+        }
+        self.registered = fonts.len();
+    }
+
     pub(crate) fn layout(
         &mut self,
         content: &str,
         style: &TextStyle,
         width: Option<f64>,
     ) -> &Layout<()> {
+        if self.resources.is_none() {
+            self.resources = Some((FontContext::new(), LayoutContext::new()));
+            self.registered = 0;
+        }
+        self.sync_fonts();
         if let Some(index) = self
             .entries
             .iter()

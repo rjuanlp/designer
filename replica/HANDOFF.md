@@ -22,7 +22,7 @@ Instrucciones posteriores del usuario, todas vigentes:
 | --- | --- | --- |
 | 1 | Editor base: identidad, operaciones nuevas, recorte de marcos, inspector editable, iconos, zoom/pan, flechas, preferencias, recuperación | **hecho** (fusionado; ver abajo) |
 | 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **implementado, pendiente de prueba real** (rama `codex/paths-and-strokes`) |
-| 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **A, B y C implementadas, pendiente de prueba real**; D (fuentes en línea) sin empezar (rama `codex/text-and-images`) |
+| 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **A, B, C y D implementadas, pendiente de prueba real** (rama `codex/text-and-images`) |
 | 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | sin empezar |
 | 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | sin empezar |
 
@@ -184,9 +184,13 @@ Pendiente del paquete 3:
    las filas generadas por el bucle de campos (Visible, Bloqueada, Cursiva,
    sin relleno) no. Pista firme para encontrar la causa; buen encargo para
    Codex.
-3. Selector de fuentes con lista desplegable (hoy es un campo de texto con
-   aviso «No instalada»); encaja con la sección D.
-4. Sección D: catálogo de fuentes en línea.
+3. Sección D hecha (`af439a0` y el commit siguiente): catálogo público de
+   Google Fonts sin clave, descarga a `<datos>/fonts`, fuentes incrustadas
+   en `fonts/<sha256>.ttf` del `.dsg`, buscador en la fila «Fuente». El
+   catálogo no es una API documentada: si cambia, `parse_catalog` falla y se
+   usa la copia en caché.
+4. Las variantes descargadas se incrustan todas (Roboto ≈ 18 archivos); se
+   podría limitar a los pesos usados.
 5. Observaciones no reproducidas: una vez el primer clic con la herramienta
    de texto no mostró lo escrito; una vez el título siguió con «•» tras
    Guardar como.

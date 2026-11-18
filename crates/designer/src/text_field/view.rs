@@ -61,6 +61,10 @@ impl FieldView {
             self.state = EditState::new((self.commit)(value, window, cx));
         }
     }
+    /// The text currently in the field, including uncommitted typing.
+    pub(crate) fn text(&self) -> &str {
+        self.state.text()
+    }
     pub(crate) fn take_pending(&mut self) -> Option<String> {
         (self.state.text != self.state.original).then(|| self.state.commit())
     }

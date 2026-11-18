@@ -1,5 +1,6 @@
 //! The application shell: navigation, the design workspace and its panels.
 
+mod font_view;
 mod inspector_view;
 mod path_view;
 mod text_view;
@@ -270,6 +271,12 @@ pub struct Shell {
     text_press: Option<(f64, f64)>,
     /// Layout used for the caret, selection and live measurement.
     text_ctx: RefCell<designer_render::RenderContext>,
+    /// The open font picker.
+    font_picker: Option<font_view::FontPicker>,
+    /// The online font catalog, loaded on first use.
+    catalog: font_view::Catalog,
+    /// Catalog family being downloaded.
+    font_download: Option<String>,
     session: Session,
     /// The uncommitted result of the drag in progress, shown instead of the
     /// session document.
@@ -416,6 +423,9 @@ impl Shell {
             text_focus: cx.focus_handle(),
             text_press: None,
             text_ctx: RefCell::default(),
+            font_picker: None,
+            catalog: font_view::Catalog::default(),
+            font_download: None,
             preview: None,
             drag: None,
             pen: crate::path_edit::Draft::default(),
@@ -506,6 +516,7 @@ impl Shell {
 
     /// Repaint after the canvas content or the selection changed.
     fn redraw(&mut self, cx: &mut Context<Self>) {
+        self.register_document_fonts();
         self.easing_draft = None;
         let is_path = self
             .selection
@@ -3373,6 +3384,7 @@ impl Render for Shell {
         }
         let palette = self.palette();
         let mode = layout_mode(f32::from(window.viewport_size().width));
+        self.register_document_fonts();
         self.sync_fields(window, cx);
         self.sync_easing_fields(window, cx);
         let content = match self.screen {

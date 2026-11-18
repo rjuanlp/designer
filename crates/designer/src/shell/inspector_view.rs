@@ -327,9 +327,16 @@ impl Shell {
     /// Whether a family is installed. Unknown until the list is loaded, in
     /// which case it counts as installed so no false warning is shown.
     fn font_installed(&self, family: &str) -> bool {
-        self.font_families
-            .get()
-            .is_none_or(|families| families.iter().any(|f| f.eq_ignore_ascii_case(family)))
+        let family = family.trim();
+        self.session
+            .document()
+            .fonts
+            .values()
+            .any(|f| f.family.eq_ignore_ascii_case(family))
+            || self
+                .font_families
+                .get()
+                .is_none_or(|families| families.iter().any(|f| f.eq_ignore_ascii_case(family)))
     }
 
     fn edit_state(&self) -> Option<PrototypeStateId> {
@@ -588,6 +595,25 @@ impl Shell {
                         )
                     })
                     .into_any_element()
+            } else if field == Field::FontFamily {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(metrics::SPACE_XS))
+                    .child(div().flex_1().min_w_0().child(view.clone()))
+                    .child(
+                        icon_button(
+                            "font-catalog",
+                            Icon::FontCatalog,
+                            strings::FONT_CATALOG,
+                            palette,
+                            self.font_picker.is_some(),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_font_picker(window, cx)),
+                        ),
+                    )
+                    .into_any_element()
             } else {
                 view.clone().into_any_element()
             };
@@ -652,6 +678,12 @@ impl Shell {
                     "",
                     muted(strings::FONT_NOT_INSTALLED, palette).into_any_element(),
                 ));
+            }
+            if field == Field::FontFamily
+                && enabled
+                && let Some(panel) = self.font_picker_panel(id, palette, cx)
+            {
+                rows.push(panel);
             }
         }
         for (label, group) in [

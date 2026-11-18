@@ -102,3 +102,28 @@ app instance typing after a text-tool click showed nothing and the tool
 then would not switch to Text; not reproducible in a fresh instance.
 Once, after Save As, the title kept the unsaved bullet; not reproducible.
 The dialog's confirm button now reads "Insertar".
+
+## 2026-11-18 — Package 3 section D: online font catalog (branch `codex/text-and-images`)
+
+User decision: use the public Google Fonts catalog without an API key.
+Claude implemented (Codex out of quota): font files as document assets
+(`AddFontAsset`, `fonts/<sha256>.ttf` in the archive, only families some
+text uses are written, hash checked on read); `designer_engine::font_catalog`
+reading `fonts.google.com/metadata/fonts` (cached 7 days, stale copy used
+offline) and downloading TrueType files through the `css2` API from
+`fonts.gstatic.com` only, into `<data dir>/fonts`; `ureq 3.5.2` with Windows
+native TLS and the system root store. The renderer registers downloaded and
+embedded fonts in every text context. The inspector's "Fuente" row gained an
+icon button that opens a picker with "En este equipo" and "Google Fonts"
+groups filtered while typing.
+
+`scripts\verify.ps1`: exit 0, 195 tests (a first run hit a transient Windows
+"file in use" error in two existing session tests; rerun passed). The
+network test (`--ignored`) loaded the real catalog (>1000 families) and
+downloaded Lobster. Running app: opened the picker on "Nombre", typed
+"lobster", chose Lobster; the text rendered in Lobster, the box re-measured
+(87.14×18.4) and the status said it was embedded. Saved `lobster.dsg`
+(contains `fonts/dfdc…ec03.ttf`, 392 208 bytes). Reopened with a fresh
+`DESIGNER_DATA_DIR` (no cache): first try rendered the fallback because
+embedded fonts were only registered on redraw; fixed by registering them on
+every render; second try rendered Lobster from the embedded file.
