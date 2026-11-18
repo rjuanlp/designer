@@ -554,6 +554,7 @@ impl ImportContext {
             visible,
             locked,
             layout: Default::default(),
+            component: None,
             children,
         })
     }

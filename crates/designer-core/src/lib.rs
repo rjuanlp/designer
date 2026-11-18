@@ -8,6 +8,7 @@
 
 mod animation;
 mod command;
+pub mod components;
 pub mod fonts;
 pub mod images;
 pub mod layout;
@@ -15,6 +16,7 @@ mod model;
 mod prototype;
 mod sample;
 mod text;
+pub use components::{ComponentRole, Overridable};
 pub use fonts::{FontAsset, FontFormat, MAX_FONT_BYTES, MAX_FONTS};
 pub use images::{
     AssetId, ImageAsset, ImageFormat, ImageScaleMode, MAX_ASSETS, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE,

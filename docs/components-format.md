@@ -1,0 +1,36 @@
+# Components, variants and instances (schema 7)
+
+A node may carry `"component"`, tagged by `"role"`:
+
+| Role | Node | Meaning |
+| --- | --- | --- |
+| `main` | frame | A main component. `properties` holds variant values, e.g. `{"Estado": "Hover"}`. |
+| `set` | frame | Groups the variants (mains) of one component. Created by `add_variant`. |
+| `instance` | frame | Follows `main` (any page). `overridden` lists properties of the instance frame kept on sync. |
+| `copy` | any | A layer inside an instance. `source` is the main's layer it copies; `overridden` lists properties it keeps. |
+
+Overridable properties: `fill`, `stroke`, `opacity`, `visible`, `text`,
+`text_style`, `image`. Editing one of them on an instance or a copy (with
+the normal `set_*` operations) records the override automatically.
+
+Every transaction rebuilds every instance from its main before layout is
+resolved: the instance frame takes the main's kind, fill, stroke, opacity,
+visibility and auto layout (unless overridden) and keeps its own position,
+size, name and constraints; its children are rebuilt as copies of the
+main's children. A copy keeps its identifier as long as its source exists;
+after `set_instance_main` (a variant swap) layers are matched by name and
+kind, so their overrides carry over. Copies that disappear are removed
+from animation and prototype data. Instances inside main components settle
+over up to 8 passes.
+
+Inside an instance, structure follows the main: moving, resizing,
+renaming, reshaping, adding to or deleting copies is refused
+(`InsideInstance`). The instance frame itself can be moved, resized and
+deleted. An instance whose main no longer exists keeps its last content
+(a missing dependency) and stays valid. A main may contain instances of
+other mains but not other mains, and never an instance of itself.
+
+Operations: `create_component`, `add_instance`, `detach_instance`,
+`reset_overrides`, `set_variant_properties`, `set_instance_main`,
+`add_variant` (wraps a main outside a set in a new auto layout set and
+numbers the variants with a `Variante` property).

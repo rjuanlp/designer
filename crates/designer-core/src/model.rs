@@ -318,6 +318,9 @@ pub struct Node {
     /// Auto layout, constraints and auto layout child settings.
     #[serde(default, skip_serializing_if = "crate::NodeLayout::is_default")]
     pub layout: crate::NodeLayout,
+    /// Role in the component system, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<crate::ComponentRole>,
     /// Children, painted in order (later children on top).
     pub children: Vec<Node>,
 }
@@ -380,6 +383,9 @@ pub enum ModelError {
     InvalidAnimation(PageId, String),
     /// The prototype of a page is inconsistent.
     InvalidPrototype(PageId, String),
+    /// A component role is misplaced (a copy outside an instance, a main
+    /// inside another main, a role on a node that is not a frame).
+    InvalidComponent(NodeId),
 }
 
 impl fmt::Display for ModelError {
@@ -399,6 +405,7 @@ impl fmt::Display for ModelError {
             Self::InvalidAnimation(id, reason) => {
                 write!(f, "page {} has an invalid animation: {reason}", id.0)
             }
+            Self::InvalidComponent(id) => write!(f, "node {} has an invalid component role", id.0),
             Self::InvalidPrototype(id, reason) => {
                 write!(f, "page {} has an invalid prototype: {reason}", id.0)
             }
@@ -564,6 +571,8 @@ impl Document {
             page.nodes
                 .iter()
                 .try_for_each(|node| node.validate(&mut nodes, (0.0, 0.0)))?;
+            crate::components::validate_roles(&page.nodes, false, false)
+                .map_err(ModelError::InvalidComponent)?;
             let on_page = |id: NodeId| nodes.contains(&id) && !before.contains(&id);
             let path_of = |id: NodeId| match &page.node(id)?.kind {
                 NodeKind::Path { path } => Some(path.clone()),
@@ -652,6 +661,7 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            component: None,
             layout: Default::default(),
             children,
         }

@@ -151,6 +151,7 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            component: None,
             layout: Default::default(),
             children: vec![],
         };

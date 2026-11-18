@@ -10,8 +10,8 @@ use std::{error::Error, fmt};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Color, Document, Easing, Keyframe, ModelError, MorphKeyframe, Node, NodeId, NodeKind, PageId,
-    PathData, Property, Prototype, Rect, Sequence, SequenceId,
+    Color, ComponentRole, Document, Easing, Keyframe, ModelError, MorphKeyframe, Node, NodeId,
+    NodeKind, PageId, PathData, Property, Prototype, Rect, Sequence, SequenceId,
 };
 
 /// Most operations one transaction may contain.
@@ -66,6 +66,69 @@ pub enum Operation {
         node: NodeId,
         /// New style.
         style: crate::TextStyle,
+    },
+    /// Make a frame a main component.
+    CreateComponent {
+        /// Target page.
+        page: PageId,
+        /// The frame.
+        node: NodeId,
+    },
+    /// Add an instance of a main component (possibly on another page) with
+    /// its top-left corner at `x`, `y` in the parent.
+    AddInstance {
+        /// Target page.
+        page: PageId,
+        /// Parent node, or `None` for a top-level instance.
+        #[serde(default)]
+        parent: Option<NodeId>,
+        /// The main component.
+        main: NodeId,
+        /// Left edge relative to the parent.
+        x: f64,
+        /// Top edge relative to the parent.
+        y: f64,
+    },
+    /// Turn an instance into plain layers that no longer follow its main.
+    DetachInstance {
+        /// Target page.
+        page: PageId,
+        /// The instance.
+        node: NodeId,
+    },
+    /// Forget every override of an instance or of one of its layers.
+    ResetOverrides {
+        /// Target page.
+        page: PageId,
+        /// The instance or a layer inside it.
+        node: NodeId,
+    },
+    /// Replace a main component's variant property values.
+    SetVariantProperties {
+        /// Target page.
+        page: PageId,
+        /// The main component.
+        node: NodeId,
+        /// Property names and values.
+        properties: std::collections::BTreeMap<String, String>,
+    },
+    /// Make an instance follow another main component (another variant).
+    /// Overrides carry over to layers with the same name.
+    SetInstanceMain {
+        /// Target page.
+        page: PageId,
+        /// The instance.
+        node: NodeId,
+        /// The new main component.
+        main: NodeId,
+    },
+    /// Duplicate a main component as a new variant. A main outside a
+    /// component set is first wrapped in a new set.
+    AddVariant {
+        /// Target page.
+        page: PageId,
+        /// The main component to duplicate.
+        node: NodeId,
     },
     /// Replace a node's auto layout, constraints and auto layout child
     /// settings. Layout is resolved when the transaction commits.
@@ -365,8 +428,33 @@ pub enum Operation {
 }
 
 impl Operation {
+    /// The property this operation overrides when it targets a layer of an
+    /// instance.
+    fn overridden_property(&self) -> Option<(PageId, NodeId, crate::Overridable)> {
+        use crate::Overridable as O;
+        Some(match self {
+            Self::SetFill { page, node, .. } => (*page, *node, O::Fill),
+            Self::SetStroke { page, node, .. } => (*page, *node, O::Stroke),
+            Self::SetOpacity { page, node, .. } => (*page, *node, O::Opacity),
+            Self::SetVisible { page, node, .. } => (*page, *node, O::Visible),
+            Self::SetText { page, node, .. } => (*page, *node, O::Text),
+            Self::SetTextStyle { page, node, .. } => (*page, *node, O::TextStyle),
+            Self::SetImageScaleMode { page, node, .. } => (*page, *node, O::Image),
+            _ => return None,
+        })
+    }
+}
+
+impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 33] = [
+    pub const NAMES: [&'static str; 40] = [
+        "create_component",
+        "add_instance",
+        "detach_instance",
+        "reset_overrides",
+        "set_variant_properties",
+        "set_instance_main",
+        "add_variant",
         "set_layout",
         "add_font_asset",
         "add_image_asset",
@@ -410,6 +498,9 @@ pub enum CommandError {
     BadImage(String),
     /// A font file is invalid or exceeds a supported limit.
     BadFont(String),
+    /// The change would alter the structure of an instance, which follows
+    /// its main component; or a component operation does not apply.
+    InsideInstance(NodeId),
     /// No more distinct image assets can be registered.
     TooManyAssets,
     /// The operation does not support the target node kind.
@@ -441,6 +532,11 @@ impl fmt::Display for CommandError {
         match self {
             Self::BadImage(reason) => write!(f, "invalid image: {reason}"),
             Self::BadFont(reason) => write!(f, "invalid font: {reason}"),
+            Self::InsideInstance(id) => write!(
+                f,
+                "node {} belongs to an instance or is not a valid component target",
+                id.0
+            ),
             Self::TooManyAssets => write!(f, "too many image assets"),
             Self::UnsupportedShape(reason) => write!(f, "{reason}"),
             Self::WrongNodeKind(id) => write!(f, "node {} has an unsupported kind", id.0),
@@ -494,6 +590,53 @@ fn reorder(nodes: &mut Vec<Node>, id: NodeId, index: usize) -> bool {
     nodes
         .iter_mut()
         .any(|node| reorder(&mut node.children, id, index))
+}
+
+/// Property name of the variants a new component set numbers.
+const VARIANT_KEY: &str = "Variante";
+
+/// Whether any node in a tree is a main component or a component set.
+fn has_role(nodes: &[Node]) -> bool {
+    nodes.iter().any(|n| {
+        matches!(
+            n.component,
+            Some(ComponentRole::Main { .. } | ComponentRole::Set)
+        ) || has_role(&n.children)
+    })
+}
+
+/// Whether some ancestor of `id` is a main component or (part of) an
+/// instance; component sets may hold mains.
+fn ancestors_have_role(nodes: &[Node], id: NodeId) -> bool {
+    fn walk(nodes: &[Node], id: NodeId, inherited: bool) -> Option<bool> {
+        nodes.iter().find_map(|n| {
+            if n.id == id {
+                Some(inherited)
+            } else {
+                let role = matches!(
+                    n.component,
+                    Some(
+                        ComponentRole::Main { .. }
+                            | ComponentRole::Instance { .. }
+                            | ComponentRole::Copy { .. }
+                    )
+                );
+                walk(&n.children, id, inherited || role)
+            }
+        })
+    }
+    walk(nodes, id, false).unwrap_or(false)
+}
+
+/// The parent of `id`, or `None` when it is top level or missing.
+fn parent_id(nodes: &[Node], id: NodeId) -> Option<NodeId> {
+    nodes.iter().find_map(|n| {
+        if n.children.iter().any(|c| c.id == id) {
+            Some(n.id)
+        } else {
+            parent_id(&n.children, id)
+        }
+    })
 }
 
 fn check_text(name: &str, kind: Option<&NodeKind>) -> Result<(), CommandError> {
@@ -616,8 +759,30 @@ impl Document {
         operation: &Operation,
         affected: &mut Vec<NodeId>,
     ) -> Result<(), CommandError> {
+        self.check_instance_structure(operation)?;
+        self.apply_inner(operation, affected)?;
+        if let Some((page, node, property)) = operation.overridden_property()
+            && let Ok(target) = self.node_mut(page, node)
+        {
+            crate::components::mark_override(target, property);
+        }
+        Ok(())
+    }
+
+    fn apply_inner(
+        &mut self,
+        operation: &Operation,
+        affected: &mut Vec<NodeId>,
+    ) -> Result<(), CommandError> {
         use CommandError::{UnknownNode, UnknownPage};
         match operation {
+            Operation::CreateComponent { .. }
+            | Operation::AddInstance { .. }
+            | Operation::DetachInstance { .. }
+            | Operation::ResetOverrides { .. }
+            | Operation::SetVariantProperties { .. }
+            | Operation::SetInstanceMain { .. }
+            | Operation::AddVariant { .. } => return self.apply_component(operation, affected),
             Operation::AddFontAsset { family, data } => {
                 let (id, font) =
                     crate::fonts::inspect_font(family, data).map_err(CommandError::BadFont)?;
@@ -760,6 +925,7 @@ impl Document {
                     opacity: 1.0,
                     visible: true,
                     locked: false,
+                    component: None,
                     layout: Default::default(),
                     children: Vec::new(),
                 });
@@ -1058,6 +1224,284 @@ impl Document {
             .ok_or(CommandError::UnknownNode(node))
     }
 
+    fn role(&self, page: PageId, node: NodeId) -> Option<&ComponentRole> {
+        self.page(page)?.node(node)?.component.as_ref()
+    }
+
+    /// Main components anywhere in the document.
+    fn main_node(&self, id: NodeId) -> Option<&Node> {
+        self.pages.iter().find_map(|p| {
+            p.node(id)
+                .filter(|n| matches!(n.component, Some(ComponentRole::Main { .. })))
+        })
+    }
+
+    /// Layers inside an instance follow their main component: they cannot
+    /// be moved, resized, renamed, reshaped, added to or deleted.
+    fn check_instance_structure(&self, operation: &Operation) -> Result<(), CommandError> {
+        let copy = |page: &PageId, node: &NodeId| {
+            matches!(self.role(*page, *node), Some(ComponentRole::Copy { .. }))
+        };
+        let refuse = |node: &NodeId| Err(CommandError::InsideInstance(*node));
+        match operation {
+            Operation::SetBounds { page, node, .. }
+            | Operation::SetLayout { page, node, .. }
+            | Operation::SetPath { page, node, .. }
+            | Operation::ConvertToPath { page, node }
+            | Operation::SetCornerRadius { page, node, .. }
+            | Operation::SetClipsContent { page, node, .. }
+            | Operation::SetName { page, node, .. }
+            | Operation::DeleteNode { page, node }
+            | Operation::ReorderNode { page, node, .. }
+            | Operation::CreateComponent { page, node }
+                if copy(page, node) =>
+            {
+                refuse(node)
+            }
+            Operation::AddNode {
+                page,
+                parent: Some(parent),
+                ..
+            }
+            | Operation::AddInstance {
+                page,
+                parent: Some(parent),
+                ..
+            } if copy(page, parent)
+                || matches!(
+                    self.role(*page, *parent),
+                    Some(ComponentRole::Instance { .. })
+                ) =>
+            {
+                refuse(parent)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn apply_component(
+        &mut self,
+        operation: &Operation,
+        affected: &mut Vec<NodeId>,
+    ) -> Result<(), CommandError> {
+        use CommandError::{InsideInstance, UnknownNode, UnknownPage};
+        match operation {
+            Operation::CreateComponent { page, node } => {
+                let p = self.page(*page).ok_or(UnknownPage(*page))?;
+                let target = p.node(*node).ok_or(UnknownNode(*node))?;
+                let inside = |id: NodeId| ancestors_have_role(&p.nodes, id);
+                if !matches!(target.kind, NodeKind::Frame { .. })
+                    || target.component.is_some()
+                    || has_role(&target.children)
+                    || inside(*node)
+                {
+                    return Err(InsideInstance(*node));
+                }
+                self.node_mut(*page, *node)?.component = Some(ComponentRole::Main {
+                    properties: Default::default(),
+                });
+                affected.push(*node);
+            }
+            Operation::AddInstance {
+                page,
+                parent,
+                main,
+                x,
+                y,
+            } => {
+                let source = self.main_node(*main).ok_or(InsideInstance(*main))?.clone();
+                if let Some(parent) = parent {
+                    // An instance inside its own main would never end.
+                    if crate::components::contains(&source, *parent) {
+                        return Err(InsideInstance(*parent));
+                    }
+                }
+                let id = NodeId(self.next_node_id);
+                self.next_node_id = id.0.checked_add(1).ok_or(CommandError::OutOfIdentifiers)?;
+                let instance = Node {
+                    id,
+                    name: source.name.clone(),
+                    kind: source.kind.clone(),
+                    bounds: Rect::new(*x, *y, source.bounds.width, source.bounds.height),
+                    fill: source.fill,
+                    stroke: source.stroke,
+                    opacity: source.opacity,
+                    visible: true,
+                    locked: false,
+                    layout: crate::NodeLayout {
+                        auto: source.layout.auto,
+                        ..Default::default()
+                    },
+                    component: Some(ComponentRole::Instance {
+                        main: *main,
+                        overridden: Default::default(),
+                    }),
+                    children: Vec::new(),
+                };
+                let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
+                let siblings = match parent {
+                    Some(parent) => {
+                        &mut page.node_mut(*parent).ok_or(UnknownNode(*parent))?.children
+                    }
+                    None => &mut page.nodes,
+                };
+                siblings.push(instance);
+                affected.push(id);
+            }
+            Operation::DetachInstance { page, node } => {
+                let target = self.node_mut(*page, *node)?;
+                if !matches!(target.component, Some(ComponentRole::Instance { .. })) {
+                    return Err(InsideInstance(*node));
+                }
+                crate::components::detach(target);
+                affected.push(*node);
+            }
+            Operation::ResetOverrides { page, node } => {
+                let target = self.node_mut(*page, *node)?;
+                if target
+                    .component
+                    .as_ref()
+                    .and_then(ComponentRole::overridden)
+                    .is_none()
+                {
+                    return Err(InsideInstance(*node));
+                }
+                crate::components::reset_overrides(target);
+                affected.push(*node);
+            }
+            Operation::SetVariantProperties {
+                page,
+                node,
+                properties,
+            } => {
+                let target = self.node_mut(*page, *node)?;
+                let Some(ComponentRole::Main {
+                    properties: current,
+                }) = &mut target.component
+                else {
+                    return Err(InsideInstance(*node));
+                };
+                if !crate::components::valid_properties(properties) {
+                    return Err(CommandError::TextTooLong);
+                }
+                current.clone_from(properties);
+                affected.push(*node);
+            }
+            Operation::SetInstanceMain { page, node, main } => {
+                self.main_node(*main).ok_or(InsideInstance(*main))?;
+                let target = self.node_mut(*page, *node)?;
+                let Some(ComponentRole::Instance { main: current, .. }) = &mut target.component
+                else {
+                    return Err(InsideInstance(*node));
+                };
+                *current = *main;
+                affected.push(*node);
+            }
+            Operation::AddVariant { page, node } => {
+                let p = self.page(*page).ok_or(UnknownPage(*page))?;
+                let main = p.node(*node).ok_or(UnknownNode(*node))?.clone();
+                let Some(ComponentRole::Main { properties }) = &main.component else {
+                    return Err(InsideInstance(*node));
+                };
+                let parent = parent_id(&p.nodes, *node);
+                let in_set = parent
+                    .and_then(|id| p.node(id))
+                    .is_some_and(|n| matches!(n.component, Some(ComponentRole::Set)));
+                let mut next = self.next_node_id;
+                let set_id = if in_set {
+                    parent.expect("a set parent")
+                } else {
+                    // Wrap the main in a new set where it was.
+                    let set_id = NodeId(next);
+                    next += 1;
+                    let page_mut = self.page_mut(*page).ok_or(UnknownPage(*page))?;
+                    let siblings = match parent {
+                        Some(parent) => {
+                            &mut page_mut
+                                .node_mut(parent)
+                                .ok_or(UnknownNode(parent))?
+                                .children
+                        }
+                        None => &mut page_mut.nodes,
+                    };
+                    let index = siblings
+                        .iter()
+                        .position(|n| n.id == *node)
+                        .ok_or(UnknownNode(*node))?;
+                    let mut moved = siblings.remove(index);
+                    let origin = (moved.bounds.x, moved.bounds.y);
+                    moved.bounds.x = 0.0;
+                    moved.bounds.y = 0.0;
+                    let mut properties = properties.clone();
+                    if properties.is_empty() {
+                        properties.insert(VARIANT_KEY.into(), "1".into());
+                    }
+                    moved.component = Some(ComponentRole::Main { properties });
+                    siblings.insert(
+                        index,
+                        Node {
+                            id: set_id,
+                            name: main.name.clone(),
+                            kind: NodeKind::Frame {
+                                clips_content: false,
+                            },
+                            bounds: Rect::new(origin.0, origin.1, 1.0, 1.0),
+                            fill: None,
+                            stroke: Some(crate::Stroke {
+                                color: crate::Color::rgb(151, 71, 255),
+                                width: 1.0,
+                            }),
+                            opacity: 1.0,
+                            visible: true,
+                            locked: false,
+                            layout: crate::NodeLayout {
+                                auto: Some(crate::AutoLayout {
+                                    gap: 20.0,
+                                    padding: crate::Padding::all(20.0),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            },
+                            component: Some(ComponentRole::Set),
+                            children: vec![moved],
+                        },
+                    );
+                    affected.push(set_id);
+                    set_id
+                };
+                let page_mut = self.page_mut(*page).ok_or(UnknownPage(*page))?;
+                let set = page_mut.node_mut(set_id).ok_or(UnknownNode(set_id))?;
+                let original = set
+                    .children
+                    .iter()
+                    .find(|n| n.id == *node)
+                    .ok_or(UnknownNode(*node))?
+                    .clone();
+                let mut variant = crate::components::duplicate(&original, &mut next);
+                let count = set.children.len() + 1;
+                if let Some(ComponentRole::Main { properties }) = &mut variant.component {
+                    let key = properties
+                        .keys()
+                        .next()
+                        .cloned()
+                        .unwrap_or_else(|| VARIANT_KEY.into());
+                    properties.insert(key, count.to_string());
+                }
+                variant.name = format!("{} {count}", main.name);
+                affected.push(variant.id);
+                let index = set
+                    .children
+                    .iter()
+                    .position(|n| n.id == *node)
+                    .map_or(set.children.len(), |i| i + 1);
+                set.children.insert(index, variant);
+                self.next_node_id = next;
+            }
+            _ => unreachable!("only component operations are routed here"),
+        }
+        Ok(())
+    }
+
     /// Apply operations in order as one atomic transaction.
     ///
     /// Returns the resulting document and the identifiers of the nodes that
@@ -1084,6 +1528,7 @@ impl Document {
         for operation in operations {
             next.apply(operation, &mut affected)?;
         }
+        crate::components::sync(&mut next);
         prepare(&mut next);
         for page in &mut next.pages {
             crate::layout::resolve(&mut page.nodes);
@@ -1128,6 +1573,13 @@ impl Operation {
         "add_image_asset",
         "add_font_asset",
         "set_layout",
+        "create_component",
+        "add_instance",
+        "detach_instance",
+        "reset_overrides",
+        "set_variant_properties",
+        "set_instance_main",
+        "add_variant",
         "set_image_scale_mode",
         "set_text",
         "set_text_style",
@@ -1137,6 +1589,13 @@ impl Operation {
         match self {
             Self::AddFontAsset { .. } => "add_font_asset",
             Self::SetLayout { .. } => "set_layout",
+            Self::CreateComponent { .. } => "create_component",
+            Self::AddInstance { .. } => "add_instance",
+            Self::DetachInstance { .. } => "detach_instance",
+            Self::ResetOverrides { .. } => "reset_overrides",
+            Self::SetVariantProperties { .. } => "set_variant_properties",
+            Self::SetInstanceMain { .. } => "set_instance_main",
+            Self::AddVariant { .. } => "add_variant",
             Self::AddImageAsset { .. } => "add_image_asset",
             Self::SetImageScaleMode { .. } => "set_image_scale_mode",
             Self::SetText { .. } => "set_text",
@@ -1707,6 +2166,39 @@ mod tests {
     #[test]
     fn operations_round_trip_through_json_with_stable_names() {
         let operations = vec![
+            Operation::CreateComponent {
+                page: PAGE,
+                node: NodeId(1),
+            },
+            Operation::AddInstance {
+                page: PAGE,
+                parent: None,
+                main: NodeId(1),
+                x: 1.0,
+                y: 2.0,
+            },
+            Operation::DetachInstance {
+                page: PAGE,
+                node: NodeId(1),
+            },
+            Operation::ResetOverrides {
+                page: PAGE,
+                node: NodeId(1),
+            },
+            Operation::SetVariantProperties {
+                page: PAGE,
+                node: NodeId(1),
+                properties: [("Estado".to_owned(), "Hover".to_owned())].into(),
+            },
+            Operation::SetInstanceMain {
+                page: PAGE,
+                node: NodeId(1),
+                main: NodeId(2),
+            },
+            Operation::AddVariant {
+                page: PAGE,
+                node: NodeId(1),
+            },
             Operation::SetLayout {
                 page: PAGE,
                 node: NodeId(1),
