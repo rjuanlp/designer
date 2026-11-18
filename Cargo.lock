@@ -1202,6 +1202,7 @@ dependencies = [
  "designer-gpu-bridge",
  "designer-render",
  "gpui",
+ "image",
  "log",
  "pollster 0.4.0",
  "serde_json",

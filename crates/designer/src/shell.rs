@@ -91,6 +91,8 @@ actions!(
         ZoomFit,
         /// Show the canvas at 100%.
         ZoomReset,
+        /// Choose image files and insert them on the page.
+        InsertImage,
         /// Cancel the current drag, or clear the selection.
         Cancel
     ]
@@ -255,6 +257,10 @@ pub struct Shell {
         gpui::Entity<crate::text_field::view::FieldView>,
     )>,
     field_target: Option<(PageId, NodeId, Option<PrototypeStateId>)>,
+    /// Installed font families, filled in the background after start.
+    font_families: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
+    /// Drag adjustment of a numeric inspector field in progress.
+    scrub: Option<inspector_view::Scrub>,
     session: Session,
     /// The uncommitted result of the drag in progress, shown instead of the
     /// session document.
@@ -388,6 +394,15 @@ impl Shell {
             easing_draft: None,
             fields: Vec::new(),
             field_target: None,
+            font_families: {
+                let families = std::sync::Arc::new(std::sync::OnceLock::new());
+                let fill = families.clone();
+                std::thread::spawn(move || {
+                    let _ = fill.set(designer_render::text::system_font_families());
+                });
+                families
+            },
+            scrub: None,
             preview: None,
             drag: None,
             pen: crate::path_edit::Draft::default(),
@@ -807,6 +822,9 @@ impl Shell {
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.scrub_cancel(cx) {
+            return;
+        }
         if self.path_edit.is_some() || !self.pen.anchors.is_empty() {
             self.discard_paths();
             self.redraw(cx);
@@ -903,6 +921,85 @@ impl Shell {
             .ok();
         })
         .detach();
+    }
+
+    /// Choose PNG or JPEG files and insert them centered in the view.
+    pub(crate) fn insert_image_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.screen != Screen::Design {
+            return;
+        }
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(strings::IMAGE_FILES.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = chosen.await;
+            this.update(cx, |this, cx| match result {
+                Ok(Ok(Some(paths))) => this.insert_images(paths, None, cx),
+                Ok(Ok(None)) | Err(_) => {}
+                Ok(Err(error)) => {
+                    this.status = Some(strings::dialog_failed(&error).into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Insert image files as one transaction, centered on `at` (page
+    /// coordinates) or on the visible canvas. Other files are skipped.
+    pub(crate) fn insert_images(
+        &mut self,
+        paths: Vec<PathBuf>,
+        at: Option<(f64, f64)>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::image_insert;
+        if self.screen != Screen::Design {
+            return;
+        }
+        let mut status = None;
+        let mut images = Vec::new();
+        for path in &paths {
+            if !image_insert::is_image_path(path) {
+                status = Some(strings::NOT_AN_IMAGE.to_owned());
+                continue;
+            }
+            match designer_engine::images::import_image_file(path) {
+                Ok(image) => images.push((image_insert::layer_name(path), image)),
+                Err(error) => status = Some(strings::image_failed(path, &error)),
+            }
+        }
+        let viewport = self.canvas.borrow().visible_page_rect();
+        if let (false, Some(page)) = (images.is_empty(), self.current_page().cloned()) {
+            let viewport = viewport.unwrap_or(Rect::new(0.0, 0.0, 1000.0, 800.0));
+            let center = at.unwrap_or((
+                viewport.x + viewport.width / 2.0,
+                viewport.y + viewport.height / 2.0,
+            ));
+            let first_id = self.session.document().next_node_id;
+            let ops = image_insert::insert_operations(
+                &page,
+                self.page,
+                self.selection,
+                &images,
+                viewport,
+                center,
+            );
+            match self.session.apply(&ops) {
+                Ok(_) => {
+                    self.discard_paths();
+                    self.tool = Tool::Move;
+                    self.selection = Some(NodeId(first_id + images.len() as u64 - 1));
+                }
+                Err(error) => status = Some(strings::change_failed(&error)),
+            }
+        }
+        self.status = status.map(Into::into);
+        self.redraw(cx);
     }
 
     fn open_import(&mut self, cx: &mut Context<Self>) {
@@ -2217,6 +2314,14 @@ impl Shell {
                     this.select_tool(tool, cx);
                 }))
             }))
+            .child(command(
+                "insert-image",
+                Icon::InsertImage,
+                strings::INSERT_IMAGE,
+                self.screen == Screen::Design,
+                palette,
+                cx.listener(|this, _, _, cx| this.insert_image_dialog(cx)),
+            ))
             .child(
                 div()
                     .flex_none()
@@ -2442,7 +2547,14 @@ impl Shell {
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::pan_start))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::pan_end))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::pan_end))
-            .on_scroll_wheel(cx.listener(Self::canvas_scroll));
+            .on_scroll_wheel(cx.listener(Self::canvas_scroll))
+            .on_drop(
+                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    let point = window.mouse_position();
+                    let point = this.pointer(point);
+                    this.insert_images(paths.paths().to_vec(), point, cx);
+                }),
+            );
         let centered = |children: Vec<AnyElement>| {
             div()
                 .absolute()
@@ -3215,6 +3327,22 @@ impl Render for Shell {
             .on_action(cx.listener(Self::zoom_out))
             .on_action(cx.listener(Self::zoom_fit))
             .on_action(cx.listener(Self::zoom_reset))
+            .on_action(cx.listener(|this, _: &InsertImage, _, cx| this.insert_image_dialog(cx)))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.scrub_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.scrub_end(event, window, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.scrub_end(event, window, cx);
+                }),
+            )
             .on_key_down(cx.listener(Self::track_space))
             .on_key_up(cx.listener(Self::release_space))
             .size_full()

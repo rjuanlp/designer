@@ -14,7 +14,7 @@ pub enum LineHeight {
     Pixels(f64),
 }
 /// Horizontal paragraph alignment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextAlign {
     /// Align left.
@@ -28,7 +28,7 @@ pub enum TextAlign {
     Justify,
 }
 /// Which bounds follow text measurement.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextSizing {
     /// Measure both dimensions without wrapping.

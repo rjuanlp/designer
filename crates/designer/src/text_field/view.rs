@@ -4,6 +4,8 @@ use crate::theme::{Palette, metrics};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 type Commit = dyn Fn(String, &mut Window, &mut App) -> String;
+/// Adjust a numeric field by a number of steps; returns the text to show.
+type Nudge = dyn Fn(f64, bool, &mut Window, &mut App) -> Option<String>;
 
 pub(crate) struct FieldView {
     pub(crate) focus: FocusHandle,
@@ -13,6 +15,7 @@ pub(crate) struct FieldView {
     bounds: Bounds<Pixels>,
     scroll: Pixels,
     commit: Box<Commit>,
+    nudge: Option<Box<Nudge>>,
 }
 
 impl FieldView {
@@ -41,7 +44,16 @@ impl FieldView {
             bounds: Bounds::default(),
             scroll: px(0.),
             commit: Box::new(commit),
+            nudge: None,
         }
+    }
+    /// Let Up and Down adjust the value by one step (ten with Shift).
+    pub(crate) fn with_nudge(
+        mut self,
+        nudge: impl Fn(f64, bool, &mut Window, &mut App) -> Option<String> + 'static,
+    ) -> Self {
+        self.nudge = Some(Box::new(nudge));
+        self
     }
     fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.text != self.state.original {
@@ -114,6 +126,14 @@ impl Render for FieldView {
                 }
                 match key {
                     "enter" => this.accept(window, cx),
+                    "up" | "down" if this.nudge.is_some() => {
+                        this.accept(window, cx);
+                        let delta = if key == "up" { 1.0 } else { -1.0 };
+                        let nudge = this.nudge.as_ref().expect("checked above");
+                        if let Some(text) = nudge(delta, shift, window, cx) {
+                            this.state = EditState::new(text);
+                        }
+                    }
                     "escape" => this.state.cancel(),
                     "left" => this.state.move_caret(false, shift),
                     "right" => this.state.move_caret(true, shift),

@@ -100,6 +100,11 @@ pub(crate) const A11Y_EDIT_BASE: u64 = 5000;
 pub(crate) const A11Y_RESET_BASE: u64 = 5100;
 pub(crate) const A11Y_NO_FILL: u64 = 5200;
 pub(crate) const A11Y_STROKE: u64 = 5201;
+/// Inspector choices (text alignment, text box, image scale), in
+/// [`crate::inspector::Choice::ALL`] order.
+pub(crate) const A11Y_CHOICE_BASE: u64 = 5210;
+/// Restore an image to its pixel size.
+pub(crate) const A11Y_ORIGINAL_SIZE: u64 = 5230;
 pub(crate) const A11Y_LAYER_CONTROL_BASE: u64 = 1 << 48;
 
 /// Prototype identity range.
@@ -589,7 +594,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 .filter(|f| f.available(n))
             {
                 use crate::inspector::Field;
-                let toggle = matches!(field, Field::Visible | Field::Locked | Field::Clips);
+                let toggle = field.is_toggle();
                 let enabled = !n.locked || field == Field::Locked;
                 let mut control = A11yNode::new(if toggle {
                     A11yRole::CheckBox
@@ -639,14 +644,38 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                     content_children.push(A11yNodeId(id));
                 }
             }
-            nodes.push(accessible_button(
-                A11Y_NO_FILL,
-                strings::NO_FILL,
-                !n.locked,
-                Some(effective.fill.is_none()),
-            ));
-            content_children.push(A11yNodeId(A11Y_NO_FILL));
-            if !matches!(n.kind, designer_core::NodeKind::Group) {
+            use crate::inspector::{Choice, Field};
+            if Field::Fill.available(n) {
+                nodes.push(accessible_button(
+                    A11Y_NO_FILL,
+                    strings::NO_FILL,
+                    !n.locked,
+                    Some(effective.fill.is_none()),
+                ));
+                content_children.push(A11yNodeId(A11Y_NO_FILL));
+            }
+            for (index, choice) in Choice::ALL.into_iter().enumerate() {
+                if choice.available(n) {
+                    let id = A11Y_CHOICE_BASE + index as u64;
+                    nodes.push(accessible_button(
+                        id,
+                        strings::choice_label(choice),
+                        !n.locked,
+                        Some(choice.active(n)),
+                    ));
+                    content_children.push(A11yNodeId(id));
+                }
+            }
+            if matches!(n.kind, designer_core::NodeKind::Image { .. }) {
+                nodes.push(accessible_button(
+                    A11Y_ORIGINAL_SIZE,
+                    strings::ORIGINAL_SIZE,
+                    !n.locked,
+                    None,
+                ));
+                content_children.push(A11yNodeId(A11Y_ORIGINAL_SIZE));
+            }
+            if Field::StrokeColor.available(n) {
                 nodes.push(accessible_button(
                     A11Y_STROKE,
                     if n.stroke.is_some() {

@@ -1,7 +1,8 @@
 //! Pure inspector values and transaction construction.
 use designer_core::{
-    Color, FillOverride, Node, NodeId, NodeKind, NodeOverride, Operation, Page, PrototypeStateId,
-    Stroke,
+    Color, Document, FillOverride, ImageScaleMode, LineHeight, Node, NodeId, NodeKind,
+    NodeOverride, Operation, Page, PrototypeStateId, Rect, Stroke, TextAlign, TextSizing,
+    TextStyle,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,10 +20,16 @@ pub(crate) enum Field {
     Clips,
     StrokeColor,
     StrokeWidth,
+    FontFamily,
+    FontSize,
+    FontWeight,
+    Italic,
+    LineHeight,
+    LetterSpacing,
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 19] = [
         Self::Name,
         Self::X,
         Self::Y,
@@ -36,17 +43,51 @@ impl Field {
         Self::Clips,
         Self::StrokeColor,
         Self::StrokeWidth,
+        Self::FontFamily,
+        Self::FontSize,
+        Self::FontWeight,
+        Self::Italic,
+        Self::LineHeight,
+        Self::LetterSpacing,
     ];
     pub(crate) fn available(self, node: &Node) -> bool {
         match self {
-            Self::StrokeColor | Self::StrokeWidth => !matches!(node.kind, NodeKind::Group),
+            // Text strokes are not rendered yet.
+            Self::StrokeColor | Self::StrokeWidth => {
+                !matches!(node.kind, NodeKind::Group | NodeKind::Text { .. })
+            }
             Self::Radius => matches!(node.kind, NodeKind::Rectangle { .. }),
             Self::Clips => matches!(node.kind, NodeKind::Frame { .. }),
+            // Image nodes ignore their fill.
+            Self::Fill => !matches!(node.kind, NodeKind::Image { .. }),
+            Self::FontFamily
+            | Self::FontSize
+            | Self::FontWeight
+            | Self::Italic
+            | Self::LineHeight
+            | Self::LetterSpacing => matches!(node.kind, NodeKind::Text { .. }),
             _ => true,
         }
     }
     pub(crate) fn value(self, node: &Node) -> String {
+        if let NodeKind::Text { style, .. } = &node.kind {
+            match self {
+                Self::FontFamily => return style.family.clone(),
+                Self::FontSize => return number(style.size),
+                Self::FontWeight => return weight_label(style.weight),
+                Self::Italic => return style.italic.to_string(),
+                Self::LineHeight => return line_height_label(style.line_height),
+                Self::LetterSpacing => return number(style.letter_spacing),
+                _ => {}
+            }
+        }
         match self {
+            Self::FontFamily
+            | Self::FontSize
+            | Self::FontWeight
+            | Self::Italic
+            | Self::LineHeight
+            | Self::LetterSpacing => String::new(),
             Self::StrokeColor => node.stroke.map_or_else(String::new, |s| {
                 format!("{}{:02X}", s.color.hex(), s.color.a)
             }),
@@ -87,7 +128,29 @@ impl Field {
 impl Field {
     /// Whether the field is an on/off toggle instead of a text field.
     pub(crate) fn is_toggle(self) -> bool {
-        matches!(self, Self::Visible | Self::Locked | Self::Clips)
+        matches!(
+            self,
+            Self::Visible | Self::Locked | Self::Clips | Self::Italic
+        )
+    }
+
+    /// Whether the field holds a number that can be adjusted by dragging or
+    /// with the arrow keys.
+    pub(crate) fn is_numeric(self) -> bool {
+        matches!(
+            self,
+            Self::X
+                | Self::Y
+                | Self::Width
+                | Self::Height
+                | Self::Radius
+                | Self::Opacity
+                | Self::StrokeWidth
+                | Self::FontSize
+                | Self::FontWeight
+                | Self::LineHeight
+                | Self::LetterSpacing
+        )
     }
 
     /// Whether a prototype state can override the field.
@@ -117,6 +180,80 @@ pub(crate) fn number(value: f64) -> String {
     let rounded = (value * 100.0).round() / 100.0;
     // Avoid showing "-0".
     format!("{}", if rounded == 0.0 { 0.0 } else { rounded })
+}
+
+/// Named CSS weights, as offered in the weight field.
+pub(crate) const WEIGHT_NAMES: [(u16, &str); 9] = [
+    (100, "Delgada"),
+    (200, "Extrafina"),
+    (300, "Fina"),
+    (400, "Normal"),
+    (500, "Media"),
+    (600, "Seminegrita"),
+    (700, "Negrita"),
+    (800, "Extranegrita"),
+    (900, "Negra"),
+];
+
+/// "400 Normal" for named weights, the bare number otherwise.
+pub(crate) fn weight_label(weight: u16) -> String {
+    WEIGHT_NAMES
+        .iter()
+        .find(|(w, _)| *w == weight)
+        .map_or_else(|| weight.to_string(), |(w, name)| format!("{w} {name}"))
+}
+
+/// A weight typed as a number ("600"), a name ("negrita") or both.
+pub(crate) fn parse_weight(input: &str) -> Option<u16> {
+    let input = input.trim();
+    let first = input.split_whitespace().next()?;
+    if let Ok(weight) = first.parse::<f64>() {
+        let weight = weight.round();
+        return (1.0..=1000.0).contains(&weight).then_some(weight as u16);
+    }
+    let lower = input.to_lowercase();
+    WEIGHT_NAMES
+        .iter()
+        .find(|(_, name)| name.to_lowercase() == lower)
+        .map(|(w, _)| *w)
+}
+
+/// "Auto", "120%" or "24".
+pub(crate) fn line_height_label(line_height: LineHeight) -> String {
+    match line_height {
+        LineHeight::Auto => "Auto".into(),
+        LineHeight::Percent(p) => format!("{}%", number(p)),
+        LineHeight::Pixels(px) => number(px),
+    }
+}
+
+/// Parse "auto", "120%" or a size in document units.
+pub(crate) fn parse_line_height(input: &str) -> Option<LineHeight> {
+    let input = input.trim();
+    if input.is_empty() || input.eq_ignore_ascii_case("auto") {
+        return Some(LineHeight::Auto);
+    }
+    let (digits, percent) = match input.strip_suffix('%') {
+        Some(digits) => (digits.trim(), true),
+        None => (input, false),
+    };
+    let value: f64 = digits.replace(',', ".").parse().ok()?;
+    if percent {
+        (1.0..=1000.0)
+            .contains(&value)
+            .then_some(LineHeight::Percent(value))
+    } else {
+        (1.0..=10000.0)
+            .contains(&value)
+            .then_some(LineHeight::Pixels(value))
+    }
+}
+
+fn text_style(node: &Node) -> Option<&TextStyle> {
+    match &node.kind {
+        NodeKind::Text { style, .. } => Some(style),
+        _ => None,
+    }
 }
 
 pub(crate) fn operation(
@@ -250,6 +387,219 @@ pub(crate) fn operation(
             node,
             clips_content: boolean()?,
         },
+        Field::FontFamily
+        | Field::FontSize
+        | Field::FontWeight
+        | Field::Italic
+        | Field::LineHeight
+        | Field::LetterSpacing => {
+            let mut style = text_style(n).ok_or(())?.clone();
+            match field {
+                Field::FontFamily => {
+                    if input.is_empty() || input.chars().count() > 200 {
+                        return Err(());
+                    }
+                    style.family = input.into();
+                }
+                Field::FontSize => style.size = number()?,
+                Field::FontWeight => style.weight = parse_weight(input).ok_or(())?,
+                Field::Italic => style.italic = boolean()?,
+                Field::LineHeight => style.line_height = parse_line_height(input).ok_or(())?,
+                _ => style.letter_spacing = number()?,
+            }
+            if !style.is_valid() {
+                return Err(());
+            }
+            Operation::SetTextStyle { page, node, style }
+        }
+    })
+}
+
+/// Pointer travel, in logical pixels, before a press on a label becomes a
+/// drag adjustment.
+pub(crate) const SCRUB_THRESHOLD: f32 = 3.0;
+
+/// The number a numeric field adjusts from, and whether it is a percentage
+/// (line height). `None` when the field holds no number, such as an empty
+/// stroke width or an automatic line height.
+pub(crate) fn numeric_value(field: Field, node: &Node) -> Option<(f64, bool)> {
+    if !field.is_numeric() || !field.available(node) {
+        return None;
+    }
+    if field == Field::LineHeight {
+        return match text_style(node)?.line_height {
+            LineHeight::Auto => None,
+            LineHeight::Percent(p) => Some((p, true)),
+            LineHeight::Pixels(px) => Some((px, false)),
+        };
+    }
+    let value = match field {
+        Field::Opacity => node.opacity * 100.0,
+        Field::StrokeWidth => node.stroke?.width,
+        Field::FontWeight => f64::from(text_style(node)?.weight),
+        _ => field.value(node).parse().ok()?,
+    };
+    value.is_finite().then_some((value, false))
+}
+
+/// The value after adjusting `start` by `delta` units: Shift multiplies the
+/// step by 10 and Alt divides it by 10. The result is clamped to what the
+/// field accepts and rounded to its precision.
+pub(crate) fn adjusted_value(
+    field: Field,
+    start: f64,
+    percent: bool,
+    delta: f64,
+    shift: bool,
+    alt: bool,
+) -> f64 {
+    let step = if shift {
+        10.0
+    } else if alt {
+        0.1
+    } else {
+        1.0
+    };
+    let value = start + delta * step;
+    let (min, max) = match field {
+        Field::Width | Field::Height | Field::Radius => (0.0, f64::MAX),
+        Field::Opacity => (0.0, 100.0),
+        Field::StrokeWidth => (0.1, 1000.0),
+        Field::FontSize | Field::FontWeight => (1.0, 1000.0),
+        Field::LineHeight if percent => (1.0, 1000.0),
+        Field::LineHeight => (1.0, 10000.0),
+        Field::LetterSpacing => (-1000.0, 1000.0),
+        _ => (f64::MIN, f64::MAX),
+    };
+    let value = value.clamp(min, max);
+    if field == Field::FontWeight {
+        value.round()
+    } else {
+        (value * 100.0).round() / 100.0
+    }
+}
+
+/// The text a numeric field would hold for `value`.
+pub(crate) fn numeric_text(field: Field, value: f64, percent: bool) -> String {
+    if field == Field::LineHeight && percent {
+        format!("{}%", number(value))
+    } else {
+        number(value)
+    }
+}
+
+/// A one-click choice among a few icon buttons in the inspector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Align(TextAlign),
+    Sizing(TextSizing),
+    Scale(ImageScaleMode),
+}
+
+impl Choice {
+    pub(crate) const ALIGNS: [Self; 4] = [
+        Self::Align(TextAlign::Left),
+        Self::Align(TextAlign::Center),
+        Self::Align(TextAlign::Right),
+        Self::Align(TextAlign::Justify),
+    ];
+    pub(crate) const SIZINGS: [Self; 3] = [
+        Self::Sizing(TextSizing::AutoWidth),
+        Self::Sizing(TextSizing::AutoHeight),
+        Self::Sizing(TextSizing::Fixed),
+    ];
+    pub(crate) const SCALES: [Self; 3] = [
+        Self::Scale(ImageScaleMode::Fill),
+        Self::Scale(ImageScaleMode::Fit),
+        Self::Scale(ImageScaleMode::Stretch),
+    ];
+    /// Every choice, in accessibility order.
+    pub(crate) const ALL: [Self; 10] = [
+        Self::ALIGNS[0],
+        Self::ALIGNS[1],
+        Self::ALIGNS[2],
+        Self::ALIGNS[3],
+        Self::SIZINGS[0],
+        Self::SIZINGS[1],
+        Self::SIZINGS[2],
+        Self::SCALES[0],
+        Self::SCALES[1],
+        Self::SCALES[2],
+    ];
+
+    /// Whether the choice applies to the node at all.
+    pub(crate) fn available(self, node: &Node) -> bool {
+        match self {
+            Self::Align(_) | Self::Sizing(_) => matches!(node.kind, NodeKind::Text { .. }),
+            Self::Scale(_) => matches!(node.kind, NodeKind::Image { .. }),
+        }
+    }
+
+    /// Whether the node currently has this choice.
+    pub(crate) fn active(self, node: &Node) -> bool {
+        match (self, &node.kind) {
+            (Self::Align(a), NodeKind::Text { style, .. }) => style.align == a,
+            (Self::Sizing(s), NodeKind::Text { style, .. }) => style.sizing == s,
+            (Self::Scale(s), NodeKind::Image { scale_mode, .. }) => *scale_mode == s,
+            _ => false,
+        }
+    }
+
+    /// The transaction that applies the choice.
+    pub(crate) fn operation(self, page: &Page, id: NodeId) -> Result<Operation, ()> {
+        let n = page.node(id).ok_or(())?;
+        if n.locked || !self.available(n) {
+            return Err(());
+        }
+        let (page, node) = (page.id, id);
+        Ok(match self {
+            Self::Scale(scale_mode) => Operation::SetImageScaleMode {
+                page,
+                node,
+                scale_mode,
+            },
+            Self::Align(align) => Operation::SetTextStyle {
+                page,
+                node,
+                style: TextStyle {
+                    align,
+                    ..text_style(n).ok_or(())?.clone()
+                },
+            },
+            Self::Sizing(sizing) => Operation::SetTextStyle {
+                page,
+                node,
+                style: TextStyle {
+                    sizing,
+                    ..text_style(n).ok_or(())?.clone()
+                },
+            },
+        })
+    }
+}
+
+/// Resize an image node to its asset's pixel size, keeping its position.
+pub(crate) fn original_size_operation(
+    document: &Document,
+    page: &Page,
+    id: NodeId,
+) -> Result<Operation, ()> {
+    let n = page.node(id).ok_or(())?;
+    let NodeKind::Image { asset, .. } = &n.kind else {
+        return Err(());
+    };
+    if n.locked {
+        return Err(());
+    }
+    let asset = document.assets.get(asset).ok_or(())?;
+    Ok(Operation::SetBounds {
+        page: page.id,
+        node: id,
+        bounds: Rect {
+            width: f64::from(asset.width),
+            height: f64::from(asset.height),
+            ..n.bounds
+        },
     })
 }
 
@@ -286,7 +636,7 @@ pub(crate) fn edit_operation(
     field: Field,
     value: &str,
     reset: bool,
-) -> Result<Operation, ()> {
+) -> Result<Vec<Operation>, ()> {
     let effective = effective_node(page, id, state).ok_or(())?;
     let mut op = operation(page, id, field, value)?;
     if let Operation::SetBounds { bounds, .. } = &mut op {
@@ -300,7 +650,32 @@ pub(crate) fn edit_operation(
             _ => {}
         }
     }
-    state.map_or(Ok(op.clone()), |s| state_operation(page, s, op, reset))
+    if let Some(state) = state {
+        return Ok(vec![state_operation(page, state, op, reset)?]);
+    }
+    Ok(match resize_sizing(page, id, field) {
+        Some(style) => vec![style, op],
+        None => vec![op],
+    })
+}
+
+/// Typing a width makes auto-width text wrap (auto height); typing a height
+/// fixes the text box. Returns the style change to commit with the resize.
+pub(crate) fn resize_sizing(page: &Page, id: NodeId, field: Field) -> Option<Operation> {
+    let style = text_style(page.node(id)?)?;
+    let sizing = match (field, style.sizing) {
+        (Field::Width, TextSizing::AutoWidth) => TextSizing::AutoHeight,
+        (Field::Height, TextSizing::AutoWidth | TextSizing::AutoHeight) => TextSizing::Fixed,
+        _ => return None,
+    };
+    Some(Operation::SetTextStyle {
+        page: page.id,
+        node: id,
+        style: TextStyle {
+            sizing,
+            ..style.clone()
+        },
+    })
 }
 
 /// Convert supported edits to one state transaction; reset restores inheritance.
@@ -467,6 +842,20 @@ mod tests {
                 NodeKind::Frame {
                     clips_content: true,
                 }
+            } else if field.available(&Node {
+                kind: NodeKind::Text {
+                    content: String::new(),
+                    style: TextStyle::default(),
+                },
+                ..n.clone()
+            }) && !field.available(&Node {
+                kind: NodeKind::Ellipse,
+                ..n.clone()
+            }) {
+                NodeKind::Text {
+                    content: "Hola".into(),
+                    style: TextStyle::default(),
+                }
             } else {
                 NodeKind::Rectangle { corner_radius: 0.0 }
             };
@@ -480,6 +869,200 @@ mod tests {
             assert!(!session.undo());
         }
     }
+    #[test]
+    fn weights_and_line_heights_parse_and_display() {
+        assert_eq!(weight_label(700), "700 Negrita");
+        assert_eq!(weight_label(450), "450");
+        assert_eq!(parse_weight("700 Negrita"), Some(700));
+        assert_eq!(parse_weight("negrita"), Some(700));
+        assert_eq!(parse_weight("SEMINEGRITA"), Some(600));
+        assert_eq!(parse_weight("349.6"), Some(350));
+        assert_eq!(parse_weight("0"), None);
+        assert_eq!(parse_weight("gorda"), None);
+        assert_eq!(parse_line_height("auto"), Some(LineHeight::Auto));
+        assert_eq!(parse_line_height(""), Some(LineHeight::Auto));
+        assert_eq!(parse_line_height("120 %"), Some(LineHeight::Percent(120.0)));
+        assert_eq!(parse_line_height("24,5"), Some(LineHeight::Pixels(24.5)));
+        assert_eq!(parse_line_height("0%"), None);
+        assert_eq!(parse_line_height("x"), None);
+        for value in [
+            LineHeight::Auto,
+            LineHeight::Percent(150.0),
+            LineHeight::Pixels(18.0),
+        ] {
+            assert_eq!(parse_line_height(&line_height_label(value)), Some(value));
+        }
+    }
+
+    fn text_page(sizing: TextSizing) -> Page {
+        let mut doc = sample_document();
+        let n = &mut doc.pages[0].nodes[0];
+        n.locked = false;
+        n.kind = NodeKind::Text {
+            content: "Hola".into(),
+            style: TextStyle {
+                sizing,
+                ..TextStyle::default()
+            },
+        };
+        doc.pages[0].clone()
+    }
+
+    #[test]
+    fn resizing_text_switches_its_box_mode_in_the_same_transaction() {
+        let page = text_page(TextSizing::AutoWidth);
+        let id = page.nodes[0].id;
+        let ops = edit_operation(&page, id, None, Field::Width, "200", false).unwrap();
+        assert_eq!(ops.len(), 2);
+        assert!(matches!(&ops[0], Operation::SetTextStyle { style, .. }
+            if style.sizing == TextSizing::AutoHeight));
+        assert!(matches!(&ops[1], Operation::SetBounds { bounds, .. } if bounds.width == 200.0));
+        let ops = edit_operation(&page, id, None, Field::Height, "50", false).unwrap();
+        assert!(matches!(&ops[0], Operation::SetTextStyle { style, .. }
+            if style.sizing == TextSizing::Fixed));
+        // Fixed text and position changes need no style change.
+        let fixed = text_page(TextSizing::Fixed);
+        assert_eq!(
+            edit_operation(&fixed, id, None, Field::Width, "200", false)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            edit_operation(&page, id, None, Field::X, "5", false)
+                .unwrap()
+                .len(),
+            1
+        );
+        let wide = text_page(TextSizing::AutoHeight);
+        assert_eq!(
+            edit_operation(&wide, id, None, Field::Width, "90", false)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn dragging_adjusts_numbers_with_modifiers_and_limits() {
+        let mut doc = sample_document();
+        let n = &mut doc.pages[0].nodes[0];
+        n.opacity = 0.5;
+        assert_eq!(numeric_value(Field::Opacity, n), Some((50.0, false)));
+        assert_eq!(numeric_value(Field::Name, n), None);
+        // Right increases, left decreases.
+        assert_eq!(
+            adjusted_value(Field::X, 10.0, false, 5.0, false, false),
+            15.0
+        );
+        assert_eq!(
+            adjusted_value(Field::X, 10.0, false, -5.0, false, false),
+            5.0
+        );
+        assert_eq!(
+            adjusted_value(Field::X, 10.0, false, 2.0, true, false),
+            30.0
+        );
+        assert_eq!(
+            adjusted_value(Field::X, 10.0, false, 3.0, false, true),
+            10.3
+        );
+        assert_eq!(
+            adjusted_value(Field::Width, 3.0, false, -10.0, false, false),
+            0.0
+        );
+        assert_eq!(
+            adjusted_value(Field::Opacity, 95.0, false, 20.0, false, false),
+            100.0
+        );
+        assert_eq!(
+            adjusted_value(Field::FontSize, 2.0, false, -9.0, false, false),
+            1.0
+        );
+        assert_eq!(
+            adjusted_value(Field::FontWeight, 400.0, false, 2.0, false, true),
+            400.0
+        );
+        assert_eq!(
+            adjusted_value(Field::StrokeWidth, 1.0, false, -5.0, false, false),
+            0.1
+        );
+        let page = text_page(TextSizing::Fixed);
+        let mut text = page.nodes[0].clone();
+        assert_eq!(numeric_value(Field::LineHeight, &text), None);
+        if let NodeKind::Text { style, .. } = &mut text.kind {
+            style.line_height = LineHeight::Percent(120.0);
+        }
+        assert_eq!(numeric_value(Field::LineHeight, &text), Some((120.0, true)));
+        assert_eq!(numeric_text(Field::LineHeight, 121.0, true), "121%");
+        assert_eq!(
+            numeric_value(Field::FontWeight, &text),
+            Some((400.0, false))
+        );
+        // The adjusted text parses back through the normal field path.
+        let value = numeric_text(
+            Field::FontSize,
+            adjusted_value(Field::FontSize, 16.0, false, 4.0, false, false),
+            false,
+        );
+        assert!(matches!(
+            operation(&page, page.nodes[0].id, Field::FontSize, &value),
+            Ok(Operation::SetTextStyle { style, .. }) if style.size == 20.0
+        ));
+    }
+
+    #[test]
+    fn choices_apply_only_where_they_belong() {
+        let page = text_page(TextSizing::AutoWidth);
+        let node = &page.nodes[0];
+        let id = node.id;
+        assert!(Choice::Align(TextAlign::Left).active(node));
+        assert!(Choice::Sizing(TextSizing::AutoWidth).active(node));
+        assert!(!Choice::Scale(ImageScaleMode::Fill).available(node));
+        let op = Choice::Align(TextAlign::Center)
+            .operation(&page, id)
+            .unwrap();
+        assert!(matches!(op, Operation::SetTextStyle { style, .. }
+            if style.align == TextAlign::Center && style.sizing == TextSizing::AutoWidth));
+        assert!(
+            Choice::Scale(ImageScaleMode::Fit)
+                .operation(&page, id)
+                .is_err()
+        );
+        assert_eq!(Choice::ALL.len(), 10);
+        let mut locked = page.clone();
+        locked.nodes[0].locked = true;
+        assert!(
+            Choice::Align(TextAlign::Right)
+                .operation(&locked, id)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn original_size_uses_the_asset_pixels() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(7, 3)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let mut doc = sample_document();
+        let (asset, data) = designer_core::images::inspect(bytes.get_ref()).unwrap();
+        doc.assets.insert(asset.clone(), data);
+        let n = &mut doc.pages[0].nodes[0];
+        n.locked = false;
+        n.kind = NodeKind::Image {
+            asset,
+            scale_mode: ImageScaleMode::Fill,
+        };
+        let id = n.id;
+        let original = n.bounds;
+        let op = original_size_operation(&doc, &doc.pages[0], id).unwrap();
+        assert!(matches!(op, Operation::SetBounds { bounds, .. }
+            if bounds == Rect { width: 7.0, height: 3.0, ..original }));
+        let text = text_page(TextSizing::Fixed);
+        assert!(original_size_operation(&doc, &text, id).is_err());
+    }
+
     #[test]
     fn numbers_drop_a_useless_fraction_and_keep_two_decimals() {
         assert_eq!(number(120.0), "120");

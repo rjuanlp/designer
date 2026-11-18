@@ -119,6 +119,19 @@ impl CanvasHost {
         ))
     }
 
+    /// The page area currently visible on the canvas, once it has been painted.
+    pub fn visible_page_rect(&self) -> Option<designer_core::Rect> {
+        let (placement, (_, _, view)) = (self.placement?, self.view?);
+        let (left, top) = view.to_page(0.0, 0.0);
+        let (right, bottom) = view.to_page(f64::from(placement.width), f64::from(placement.height));
+        Some(designer_core::Rect::new(
+            left,
+            top,
+            right - left,
+            bottom - top,
+        ))
+    }
+
     /// Current zoom, where 1.0 shows one document unit per logical pixel.
     pub fn zoom(&self) -> Option<f64> {
         let (placement, (_, _, view)) = (self.placement?, self.view?);

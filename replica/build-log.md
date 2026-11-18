@@ -55,3 +55,22 @@ redundant measurer registration (`Session::succeeding` keeps it).
 layers now render on the canvas with accents ("Lucía Ferrer",
 "Diseñadora de producto"). The text tool, inspector and image insertion are
 section C.
+
+## 2026-11-18 — Package 3 section C, part 1 (branch `codex/text-and-images`)
+
+Codex had no quota (resets ~4:45 AM), so Claude implemented: inspector text
+fields (Fuente, Tamaño, Peso, Cursiva, Interlineado, Espaciado; text fill
+labeled "Color"), icon groups for alignment, text box mode and image scale,
+"Tamaño original", width/height edits that switch auto-width text to auto
+height / fixed in the same transaction, image insertion (toolbar button,
+Ctrl+Shift+K, drop files on the canvas; one transaction, 80% of the view,
+inside a selected frame) and drag-to-adjust on numeric field labels (right
+increases, left decreases; Shift ×10, Alt ×0.1; Esc cancels; one undo step)
+plus Up/Down in focused numeric fields. `scripts\verify.ps1`: exit 0 (62
+tests in the `designer` crate). Running app: dragging the "Tamaño" label
+grew "Lucía Ferrer" live from 16 to 43 and committed once (bounds
+re-measured to 219×57); one Ctrl+Z restored it; "Centrar" applied and the
+auto-width box re-measured. Tooltips: the new alignment/box buttons show
+them, but toggles inside the field rows (Visible, Cursiva, sin relleno)
+still do not — root cause not found yet. Image insertion was not exercised
+in the GUI yet.
