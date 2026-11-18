@@ -2,6 +2,7 @@
 
 mod inspector_view;
 mod path_view;
+mod text_view;
 mod timeline_view;
 
 use std::{
@@ -261,6 +262,14 @@ pub struct Shell {
     font_families: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
     /// Drag adjustment of a numeric inspector field in progress.
     scrub: Option<inspector_view::Scrub>,
+    /// Text being typed on the canvas.
+    text_edit: Option<crate::text_edit::TextEdit>,
+    /// Keyboard focus while typing on the canvas.
+    text_focus: FocusHandle,
+    /// Where a press with the text tool started, in page coordinates.
+    text_press: Option<(f64, f64)>,
+    /// Layout used for the caret, selection and live measurement.
+    text_ctx: RefCell<designer_render::RenderContext>,
     session: Session,
     /// The uncommitted result of the drag in progress, shown instead of the
     /// session document.
@@ -403,6 +412,10 @@ impl Shell {
                 families
             },
             scrub: None,
+            text_edit: None,
+            text_focus: cx.focus_handle(),
+            text_press: None,
+            text_ctx: RefCell::default(),
             preview: None,
             drag: None,
             pen: crate::path_edit::Draft::default(),
@@ -780,7 +793,9 @@ impl Shell {
         self.redraw(cx);
     }
 
-    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        // Typing in progress becomes one step first, so undo removes it.
+        self.finish_text_edit(Some(window), cx);
         self.a11y_focus = A11yNodeId(A11Y_UNDO);
         if self.session.undo() {
             self.status = None;
@@ -789,7 +804,8 @@ impl Shell {
         self.settle(cx);
     }
 
-    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_text_edit(Some(window), cx);
         self.a11y_focus = A11yNodeId(A11Y_REDO);
         if self.session.redo() {
             self.status = None;
@@ -932,7 +948,7 @@ impl Shell {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(strings::IMAGE_FILES.into()),
+            prompt: Some(strings::INSERT_IMAGE_CONFIRM.into()),
         });
         cx.spawn(async move |this, cx| {
             let result = chosen.await;
@@ -1248,7 +1264,22 @@ impl Shell {
 
     /// Space held down turns a left drag on the canvas into a pan.
     fn track_space(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_text() {
+            return;
+        }
         if self.focus.is_focused(window) && event.keystroke.key == "enter" {
+            let text = self.selection.filter(|id| {
+                self.current_page()
+                    .and_then(|p| p.node(*id))
+                    .is_some_and(|n| matches!(n.kind, NodeKind::Text { .. }))
+            });
+            if let Some(id) = text
+                && self.screen == Screen::Design
+                && !self.animation.preview
+                && self.edit_text_node(id, window, cx)
+            {
+                return;
+            }
             self.path_enter(cx);
             return;
         }
@@ -1485,10 +1516,24 @@ impl Shell {
         let Some(point) = self.pointer(event.position) else {
             return;
         };
+        if self.text_mouse_down(point, event.modifiers.shift, window, cx) {
+            return;
+        }
         self.status = None;
         self.preview = None;
         if self.path_down(point, event.click_count, cx) {
             return;
+        }
+        if self.tool == Tool::Move && event.click_count >= 2 {
+            let text = self.session.document().page(self.page).and_then(|page| {
+                let node = page.node(hit_test(page, point.0, point.1)?)?;
+                matches!(node.kind, NodeKind::Text { .. }).then_some(node.id)
+            });
+            if let Some(id) = text
+                && self.edit_text_node(id, window, cx)
+            {
+                return;
+            }
         }
         self.drag = match self.tool {
             Tool::Move => {
@@ -1505,10 +1550,11 @@ impl Shell {
                 })
             }
             Tool::Frame | Tool::Rectangle | Tool::Ellipse => Some(Drag::Create { start: point }),
-            Tool::Text | Tool::Pen => {
-                self.status = Some(strings::TOOL_PENDING.into());
+            Tool::Text => {
+                self.text_press = Some(point);
                 None
             }
+            Tool::Pen => None,
         };
         self.redraw(cx);
     }
@@ -1554,8 +1600,25 @@ impl Shell {
         self.redraw(cx);
     }
 
-    fn canvas_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn canvas_mouse_up(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.pan.take().is_some() {
+            return;
+        }
+        if let Some(start) = self.text_press.take() {
+            let end = self.pointer(event.position).unwrap_or(start);
+            let (point, width) = text_view::text_placement(start, end);
+            let parent = self
+                .session
+                .document()
+                .page(self.page)
+                .and_then(|page| text_view::frame_at(page, point));
+            let edit = crate::text_edit::TextEdit::new_text(point, width, parent);
+            self.start_text_edit(edit, window, cx);
             return;
         }
         if self.screen == Screen::Preview {
@@ -1600,6 +1663,7 @@ impl Shell {
     }
 
     fn select_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.finish_text_edit(None, cx);
         self.discard_paths();
         self.a11y_focus = A11yNodeId(
             A11Y_NAV_BASE + Screen::ALL.iter().position(|s| *s == screen).unwrap_or(0) as u64,
@@ -1613,6 +1677,7 @@ impl Shell {
         self.redraw(cx);
     }
     fn select_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.finish_text_edit(None, cx);
         self.discard_paths();
         self.a11y_focus = A11yNodeId(
             A11Y_TOOL_BASE + Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0) as u64,
@@ -2540,6 +2605,9 @@ impl Shell {
             .relative()
             .size_full()
             .overflow_hidden()
+            .track_focus(&self.text_focus)
+            .key_context("TextField")
+            .on_key_down(cx.listener(Self::text_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::canvas_mouse_down))
             .on_mouse_move(cx.listener(Self::canvas_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::canvas_mouse_up))
@@ -2591,13 +2659,20 @@ impl Shell {
         let selection = (self.screen != Screen::Preview)
             .then(|| self.shown_selection())
             .flatten();
-        let overlay = self.path_overlay(selection);
+        let mut overlay = self.path_overlay(selection);
+        self.text_overlay(&mut overlay);
+        let text_input = self
+            .editing_text()
+            .then(|| (cx.entity(), self.text_focus.clone()));
         let (generation, view_epoch) = (self.generation, self.view_epoch);
         let host = self.canvas.clone();
         let assets = self.session.document().assets.clone();
         let vello_canvas = canvas(
             |_, _, _| (),
-            move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+                if let Some((entity, focus)) = &text_input {
+                    Shell::register_text_input(entity.clone(), focus, bounds, window, cx);
+                }
                 let scale = window.scale_factor();
                 let width = (f32::from(bounds.size.width) * scale).round() as u32;
                 let height = (f32::from(bounds.size.height) * scale).round() as u32;

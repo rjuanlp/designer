@@ -119,6 +119,17 @@ impl CanvasHost {
         ))
     }
 
+    /// The position in logical window pixels of a page point, once the
+    /// canvas has been painted. The inverse of [`Self::page_point`].
+    pub fn window_point(&self, page_x: f64, page_y: f64) -> Option<(f32, f32)> {
+        let (placement, (_, _, view)) = (self.placement?, self.view?);
+        let (x, y) = view.to_screen(page_x, page_y);
+        Some((
+            placement.x + x as f32 / placement.scale,
+            placement.y + y as f32 / placement.scale,
+        ))
+    }
+
     /// The page area currently visible on the canvas, once it has been painted.
     pub fn visible_page_rect(&self) -> Option<designer_core::Rect> {
         let (placement, (_, _, view)) = (self.placement?, self.view?);

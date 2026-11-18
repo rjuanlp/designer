@@ -84,6 +84,79 @@ pub fn measure(
     )
 }
 
+/// The wrapping width the renderer uses for a text node with these bounds.
+pub fn layout_width(style: &TextStyle, bounds_width: f64) -> Option<f64> {
+    (style.sizing != designer_core::TextSizing::AutoWidth).then_some(bounds_width)
+}
+
+fn bounding_rect(b: parley::BoundingBox) -> designer_core::Rect {
+    designer_core::Rect::new(b.x0, b.y0, (b.x1 - b.x0).max(0.0), (b.y1 - b.y0).max(0.0))
+}
+
+/// Caret rectangle before byte `index`, relative to the text box origin.
+/// `width` is the wrapping width from [`layout_width`].
+pub fn caret(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    width: Option<f64>,
+    index: usize,
+    caret_width: f64,
+) -> designer_core::Rect {
+    let layout = ctx.text.layout(content, style, width);
+    let affinity = if index > 0 && content[..index.min(content.len())].ends_with('\n') {
+        parley::Affinity::Downstream
+    } else {
+        parley::Affinity::Upstream
+    };
+    let cursor = parley::Cursor::from_byte_index(layout, index.min(content.len()), affinity);
+    bounding_rect(cursor.geometry(layout, caret_width as f32))
+}
+
+/// Byte index closest to a point relative to the text box origin.
+pub fn index_at(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    width: Option<f64>,
+    x: f64,
+    y: f64,
+) -> usize {
+    let layout = ctx.text.layout(content, style, width);
+    parley::Cursor::from_point(layout, x as f32, y as f32)
+        .index()
+        .min(content.len())
+}
+
+/// Rectangles covering the selected byte range, relative to the box origin.
+pub fn selection(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    width: Option<f64>,
+    range: std::ops::Range<usize>,
+) -> Vec<designer_core::Rect> {
+    if range.is_empty() {
+        return Vec::new();
+    }
+    let layout = ctx.text.layout(content, style, width);
+    let anchor = parley::Cursor::from_byte_index(
+        layout,
+        range.start.min(content.len()),
+        parley::Affinity::Downstream,
+    );
+    let focus = parley::Cursor::from_byte_index(
+        layout,
+        range.end.min(content.len()),
+        parley::Affinity::Upstream,
+    );
+    parley::Selection::new(anchor, focus)
+        .geometry(layout)
+        .into_iter()
+        .map(|(b, _)| bounding_rect(b))
+        .collect()
+}
+
 /// System font family names for the picker, sorted and deduplicated.
 pub fn system_font_families() -> Vec<String> {
     let mut fonts = FontContext::new();
@@ -161,6 +234,30 @@ mod tests {
             measure(&mut ctx, &i.to_string(), &style, None);
         }
         assert!(ctx.text.entries.len() <= MAX_LAYOUT_ENTRIES);
+    }
+
+    #[test]
+    fn caret_selection_and_hit_testing_follow_the_layout() {
+        let mut ctx = crate::RenderContext::default();
+        let style = TextStyle {
+            line_height: LineHeight::Pixels(20.0),
+            ..Default::default()
+        };
+        let text = "ab\ncd";
+        let start = caret(&mut ctx, text, &style, None, 0, 1.0);
+        let after_b = caret(&mut ctx, text, &style, None, 2, 1.0);
+        let second_line = caret(&mut ctx, text, &style, None, 3, 1.0);
+        assert!(after_b.x > start.x);
+        assert!((second_line.y - start.y - 20.0).abs() < 0.5);
+        assert!((second_line.x - start.x).abs() < 0.5);
+        assert_eq!(index_at(&mut ctx, text, &style, None, -5.0, 25.0), 3);
+        assert_eq!(index_at(&mut ctx, text, &style, None, 500.0, 5.0), 2);
+        let rects = selection(&mut ctx, text, &style, None, 1..4);
+        assert_eq!(rects.len(), 2);
+        assert!(selection(&mut ctx, text, &style, None, 2..2).is_empty());
+        // An empty text still has a caret one font line tall.
+        assert!(caret(&mut ctx, "", &style, None, 0, 1.0).height > 10.0);
+        assert_eq!(layout_width(&style, 50.0), None);
     }
 
     #[test]

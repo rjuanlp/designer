@@ -74,3 +74,31 @@ auto-width box re-measured. Tooltips: the new alignment/box buttons show
 them, but toggles inside the field rows (Visible, Cursiva, sin relleno)
 still do not — root cause not found yet. Image insertion was not exercised
 in the GUI yet.
+
+## 2026-11-18 — Package 3 section C, part 2: text tool (branch `codex/text-and-images`)
+
+Claude implemented (Codex out of quota) the text tool: click for auto-width
+text, horizontal drag for wrapping text, inside the innermost frame under
+the pointer, readable default ink (dark on light frames, light on the
+canvas); double click or Enter on a text layer edits it with everything
+selected. Typing shows a live preview drawn by the canvas renderer, caret
+and selection come from the same Parley layout, input goes through GPUI's
+platform input handler (dead keys/IME), Enter adds a line, Esc/Ctrl+Enter
+or a click outside commits one transaction (new text left empty creates
+nothing; an emptied text is deleted). `scripts\verify.ps1`: exit 0, 190
+tests passed.
+
+Running app (fresh `DESIGNER_DATA_DIR`, simulated input): created "Hola
+señor" inside the profile frame (ink #1E1E1E), double-click + End + Enter
+added "Línea dos" (height re-measured to 42.56), Ctrl+Z undid each edit
+separately and Ctrl+Y redid; a click inside the edited text placed the
+caret where an "X" was then typed; a drag made a 211-wide auto-height
+paragraph that wrapped. Ctrl+Shift+K opened the file dialog and inserted a
+320×200 PNG at natural size; Ajustar, Rellenar and Tamaño original behaved
+as specified; Save As wrote schema 6 with
+`assets/<sha256>.png` (hash equal to the source file); reopening the file
+and a recovery snapshot both restored the image. Observations: in the first
+app instance typing after a text-tool click showed nothing and the tool
+then would not switch to Text; not reproducible in a fresh instance.
+Once, after Save As, the title kept the unsaved bullet; not reproducible.
+The dialog's confirm button now reads "Insertar".

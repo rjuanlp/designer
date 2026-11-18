@@ -19,6 +19,8 @@ mod inspector;
 mod path_edit;
 mod prototype_preview;
 mod strings;
+#[cfg(any(windows, test))]
+mod text_edit;
 pub mod text_field;
 #[cfg(any(windows, test))]
 mod text_measurer;

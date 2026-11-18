@@ -29,6 +29,10 @@ pub struct CanvasOverlay {
     pub pen: Option<(PathData, Rect)>,
     /// Highlight the first anchor as a closing target.
     pub closing: bool,
+    /// Caret of the text being edited, in page coordinates.
+    pub text_caret: Option<Rect>,
+    /// Selected ranges of the text being edited, in page coordinates.
+    pub text_selection: Vec<Rect>,
 }
 
 /// Fixed screen-pixel overlay dimensions.
@@ -649,6 +653,22 @@ pub fn page_scene(
     }
     let [r, g, b] = overlay_tokens::SELECTION;
     let ink = peniko::Color::from_rgb8(r, g, b);
+    let page_rect = |r: &Rect| vello::kurbo::Rect::new(r.x, r.y, r.x + r.width, r.y + r.height);
+    for selected in &overlay.text_selection {
+        scene.fill(
+            Fill::NonZero,
+            transform,
+            peniko::Color::from_rgba8(r, g, b, 90),
+            None,
+            &page_rect(selected),
+        );
+    }
+    if let Some(caret) = &overlay.text_caret {
+        // At least one target pixel wide at any zoom.
+        let mut caret = *caret;
+        caret.width = caret.width.max(1.5 / view.scale);
+        scene.fill(Fill::NonZero, transform, ink, None, &page_rect(&caret));
+    }
     if let Some((path, bounds)) = &overlay.pen {
         scene.stroke(
             &Stroke::new(overlay_tokens::SELECTION_WIDTH / view.scale),

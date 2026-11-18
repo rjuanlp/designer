@@ -278,7 +278,6 @@ pub fn easing_label(easing: designer_core::Easing) -> &'static str {
     }
 }
 
-pub const TOOL_PENDING: &str = "Las herramientas Texto y Pluma todavía no crean capas.";
 pub const UNDO: &str = "Deshacer";
 pub const REDO: &str = "Rehacer";
 pub const DELETE_SELECTION: &str = "Eliminar capa seleccionada";
@@ -490,7 +489,8 @@ pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
 
 pub const ORIGINAL_SIZE: &str = "Tamaño original";
 pub const INSERT_IMAGE: &str = "Insertar imagen (Ctrl+Mayús+K)";
-pub const IMAGE_FILES: &str = "Imágenes PNG o JPEG";
+/// Confirm button of the insert image dialog.
+pub const INSERT_IMAGE_CONFIRM: &str = "Insertar";
 pub const NOT_AN_IMAGE: &str = "Solo se pueden insertar imágenes PNG o JPEG.";
 
 /// Status message after an image could not be read.
