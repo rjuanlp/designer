@@ -54,6 +54,7 @@ fn rounded(radius: f64) -> NodeKind {
 
 fn text(content: &str) -> NodeKind {
     NodeKind::Text {
+        style: Default::default(),
         content: content.to_owned(),
     }
 }
@@ -214,6 +215,7 @@ pub fn sample_document() -> Document {
     ));
 
     Document {
+        assets: Default::default(),
         name: "Documento de ejemplo".to_owned(),
         pages: vec![
             Page {
@@ -260,7 +262,7 @@ mod tests {
                     NodeKind::Group => 1,
                     NodeKind::Rectangle { .. } => 2,
                     NodeKind::Ellipse => 3,
-                    NodeKind::Text { .. } => 4,
+                    NodeKind::Text { .. } | NodeKind::Image { .. } => 4,
                     NodeKind::Path { .. } => 5,
                 };
                 kinds[index] = true;

@@ -4,7 +4,7 @@
 //! `manifest.json` identifies the format and its schema version, and
 //! `document.json` holds the document. Sessions use OS sidecar locks; recovery
 //! snapshots are stored separately under the per-user data directory. Assets
-//! are not implemented yet.
+//! are stored as original PNG/JPEG bytes under `assets/<sha256>.<ext>`.
 //!
 //! A reader never publishes a document it has not validated, and a failed
 //! save leaves the previous file untouched.
@@ -23,7 +23,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::Sim
 /// Value of `format` in the manifest.
 pub const FORMAT: &str = "designer-dsg";
 /// Newest schema version this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 /// File extension, without the dot.
 pub const EXTENSION: &str = "dsg";
 /// Largest accepted `.dsg` file.
@@ -49,6 +49,8 @@ struct Manifest {
 /// Why a `.dsg` file could not be read or written.
 #[derive(Debug)]
 pub enum DsgError {
+    /// An image is missing, corrupted, or disagrees with its metadata.
+    BadAsset(String),
     /// Another session holds the operating-system lock.
     Locked {
         /// Document path supplied by the caller.
@@ -77,6 +79,7 @@ pub enum DsgError {
 impl fmt::Display for DsgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::BadAsset(reason) => write!(f, "invalid archive asset: {reason}"),
             Self::Locked { path } => write!(
                 f,
                 "document is locked by another session: {}",
@@ -116,6 +119,9 @@ fn archive_error(error: ZipError) -> DsgError {
 /// Serialize a document as `.dsg` bytes. An invalid document is refused.
 pub fn to_bytes(document: &Document) -> Result<Vec<u8>, DsgError> {
     document.validate().map_err(DsgError::Invalid)?;
+    let referenced = document.referenced_assets();
+    let mut document = document.clone();
+    document.assets.retain(|id, _| referenced.contains(id));
     let manifest = Manifest {
         format: FORMAT.to_owned(),
         schema_version: SCHEMA_VERSION,
@@ -124,7 +130,7 @@ pub fn to_bytes(document: &Document) -> Result<Vec<u8>, DsgError> {
     let manifest =
         serde_json::to_vec_pretty(&manifest).map_err(|e| DsgError::BadManifest(e.to_string()))?;
     let body =
-        serde_json::to_vec_pretty(document).map_err(|e| DsgError::BadDocument(e.to_string()))?;
+        serde_json::to_vec_pretty(&document).map_err(|e| DsgError::BadDocument(e.to_string()))?;
     if body.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err(DsgError::TooLarge(DOCUMENT_ENTRY));
     }
@@ -134,7 +140,27 @@ pub fn to_bytes(document: &Document) -> Result<Vec<u8>, DsgError> {
         writer.start_file(name, options).map_err(archive_error)?;
         writer.write_all(bytes)?;
     }
-    Ok(writer.finish().map_err(archive_error)?.into_inner())
+    for (id, asset) in &document.assets {
+        let (actual_id, actual) =
+            designer_core::images::inspect(&asset.data).map_err(DsgError::BadAsset)?;
+        if actual_id != *id || actual != *asset {
+            return Err(DsgError::BadAsset(format!(
+                "metadata or hash mismatch for {id}"
+            )));
+        }
+        writer
+            .start_file(
+                format!("assets/{id}.{}", asset.format.extension()),
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .map_err(archive_error)?;
+        writer.write_all(&asset.data)?;
+    }
+    let bytes = writer.finish().map_err(archive_error)?.into_inner();
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(DsgError::TooLarge("the file"));
+    }
+    Ok(bytes)
 }
 
 fn read_entry<R: Read + Seek>(
@@ -202,8 +228,34 @@ pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Document, DsgError> {
         return Err(DsgError::UnsupportedVersion(manifest.schema_version));
     }
     let body = read_entry(&mut archive, DOCUMENT_ENTRY, MAX_DOCUMENT_BYTES)?;
-    let document: Document =
+    let mut document: Document =
         serde_json::from_slice(&body).map_err(|e| DsgError::BadDocument(e.to_string()))?;
+    if document.assets.len() > designer_core::MAX_ASSETS {
+        return Err(DsgError::BadAsset("too many assets".into()));
+    }
+    for (id, asset) in &mut document.assets {
+        let name = format!("assets/{id}.{}", asset.format.extension());
+        let entry = archive
+            .by_name(&name)
+            .map_err(|e| DsgError::BadAsset(format!("{name}: {e}")))?;
+        let mut bytes = Vec::new();
+        entry
+            .take(designer_core::MAX_IMAGE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| DsgError::BadAsset(format!("{name}: {e}")))?;
+        let (actual_id, actual) =
+            designer_core::images::inspect(&bytes).map_err(DsgError::BadAsset)?;
+        if actual_id != *id
+            || actual.format != asset.format
+            || actual.width != asset.width
+            || actual.height != asset.height
+        {
+            return Err(DsgError::BadAsset(format!(
+                "metadata or hash mismatch for {id}"
+            )));
+        }
+        asset.data = actual.data;
+    }
     document.validate().map_err(DsgError::Invalid)?;
     Ok(document)
 }

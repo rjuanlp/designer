@@ -141,6 +141,7 @@ fn hidden_nodes_hide_their_subtree_and_unfilled_or_text_nodes_paint_nothing() {
     let text = node(
         4,
         NodeKind::Text {
+            style: Default::default(),
             content: "hola".into(),
         },
         Rect::new(0.0, 0.0, 1.0, 1.0),

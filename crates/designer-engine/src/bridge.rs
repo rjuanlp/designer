@@ -100,8 +100,8 @@ pub fn execute_session_request(
             "operations": Operation::DISCRIMINATORS,
             "prototype_triggers": ["hover", "hover_leave", "click"],
             "unsupported": [
-                "components", "styles", "assets", "auto-layout",
-                "text editing", "GPU image rendering", "binary .fig"
+                "components", "shared styles", "auto-layout",
+                "text rendering", "GPU image rendering", "binary .fig"
             ]
         })),
         SessionRequest::ReadDocument => {

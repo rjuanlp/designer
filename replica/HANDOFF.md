@@ -171,6 +171,26 @@ Pendiente antes de fusionar:
   interlineado, tracking, alineación, modo de tamaño); medición fuera de
   `designer-core` y límites resultantes guardados en la operación; imágenes
   como entradas `assets/<sha256>.<ext>` del ZIP, solo PNG/JPEG, con límites.
+- **3, sección D (pedida por el usuario el 2026-11-18)**: fuentes de un
+  catálogo en línea tipo Google Fonts además de las del sistema. Ideas de
+  diseño, por confirmar al redactar el encargo: catálogo descargado bajo
+  demanda (sin clave de API si es posible; licencias OFL/Apache), caché por
+  usuario en el directorio de datos, la fuente usada se incrusta en el `.dsg`
+  como asset (`fonts/<sha256>.ttf`) para que el archivo se vea igual en otro
+  equipo, y la red solo se toca cuando el usuario abre el catálogo o elige
+  una fuente. Va después de B y C (render y herramienta de texto).
+- **3, sección C (pedido del usuario el 2026-11-18)**: además de la
+  herramienta de texto y el inspector de texto/imagen, los campos numéricos
+  del inspector se ajustan arrastrando: mantener pulsado sobre el campo (o su
+  etiqueta) y mover a la derecha sube el valor poco a poco, a la izquierda lo
+  baja; un solo paso de deshacer por arrastre; Mayús acelera y Alt afina; un
+  clic sin mover sigue entrando a editar el texto.
+- **Pulido visual final (pedido del usuario el 2026-11-18)**: "todo se ve muy
+  plano". Al terminar el paquete 5 (antes de la revisión de release), una
+  pasada de diseño sobre toda la interfaz: jerarquía, profundidad (capas,
+  sombras suaves, separadores), estados hover/pulsado/foco, espaciado y
+  tipografía de la UI. Se trabaja sobre `theme.rs` y los tokens, sin cambiar
+  el comportamiento.
 - **4**: los componentes son nodos normales en las páginas (`Component`,
   `ComponentSet`) y las instancias los referencian con overrides por id de
   nodo origen, para reutilizar todas las operaciones existentes; auto layout

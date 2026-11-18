@@ -137,6 +137,7 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Ellipse => "Elipse",
         NodeKind::Path { .. } => "Trazado",
         NodeKind::Text { .. } => "Texto",
+        NodeKind::Image { .. } => "Imagen",
     }
 }
 

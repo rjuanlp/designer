@@ -8,9 +8,15 @@
 
 mod animation;
 mod command;
+pub mod images;
 mod model;
 mod prototype;
 mod sample;
+mod text;
+pub use images::{
+    AssetId, ImageAsset, ImageFormat, ImageScaleMode, MAX_ASSETS, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE,
+};
+pub use text::*;
 
 pub use animation::{
     Animation, Easing, Keyframe, MAX_DURATION_MS, MAX_KEYS_PER_TRACK, MAX_SEQUENCE_DEPTH,

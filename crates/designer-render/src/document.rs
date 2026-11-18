@@ -135,7 +135,7 @@ fn shape_of(node: &Node) -> Option<Shape> {
         NodeKind::Ellipse => Some(Shape::Ellipse),
         NodeKind::Path { path } => Some(Shape::Path(path.clone())),
         // Groups paint nothing themselves. Text is not rendered yet.
-        NodeKind::Group | NodeKind::Text { .. } => None,
+        NodeKind::Group | NodeKind::Text { .. } | NodeKind::Image { .. } => None,
     }
 }
 

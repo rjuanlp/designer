@@ -24,3 +24,17 @@
 | 2026-11-16 | Accessibility hito 5 | blocked/partial | Existing focus ring and Tab/Shift+Tab remain. This earlier assessment is superseded: the fork exposes AccessKit initialization/tree updates; the completion branch uses that API without further vendor changes. |
 | 2026-11-16 | Hito 5 completion branch | automated | OS session locks; live MCP pipe override and capabilities; pure AccessKit builder and all-screen semantics. `scripts/verify.ps1` passes: 110 tests, 3 hardware-only tests ignored; fmt, clippy, doctests and rustdoc clean. |
 | 2026-11-16 | Hito 5 review with a UI Automation client | partial | Debug build driven through `System.Windows.Automation` and the real `designer-mcp --connect`. Verified: all six screens expose named tabs/buttons/lists/text with correct enabled state; tab selection, layer selection and button invocation through UIA act on the app; inspector rows read as `label: value`; live MCP read/transaction/stale-revision conflict/`save_as` against the open window, with the new layer appearing in the GUI tree and persisting on reopen; a mutation is rejected while the unsaved-changes prompt is open and reads still succeed; headless `--open` of a file held by the GUI fails with the lock error and a stale sidecar left by a killed process does not block; a second window starts and reports that the live MCP connection is taken. Found and fixed in review: empty names on text nodes, unselected tabs/layers without a selection pattern, per-frame tree updates during playback, revision reset on document replacement. Not exercised: Narrator/NVDA speech output, rejection during a canvas drag, narrow layout, per-control bounds (not provided). |
+
+## 2026-11-18 — Package 3 section A (branch `codex/text-and-images`)
+
+Codex (`gpt-6-astra`, high) implemented text styles (`TextStyle`, line
+height, alignment, sizing modes), `NodeKind::Image` with content-addressed
+PNG/JPEG assets, `AddImageAsset`/`SetText`/`SetTextStyle`/
+`SetImageScaleMode`, `.dsg` schema 6 with `assets/<sha256>.<ext>` entries
+(hash, format and size verified on read; unused assets dropped on save),
+recovery snapshots with images, the engine `TextMeasurer` hook applied on
+every session commit (GUI and MCP), and Figma TEXT style import. Claude's
+review sent back: legacy text without `style` and Figma text without
+`textAutoResize` keep fixed bounds; both fixed. Claude ran
+`scripts\verify.ps1`: exit 0, 168 tests passed, 3 GPU tests ignored. Text
+and image rendering and UI are not done yet (sections B and C).

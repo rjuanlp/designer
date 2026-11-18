@@ -76,6 +76,7 @@ fn rejects_unsupported_conversions_and_invalid_strokes() {
     for kind in [
         NodeKind::Group,
         NodeKind::Text {
+            style: Default::default(),
             content: String::new(),
         },
         NodeKind::Frame {

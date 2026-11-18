@@ -64,6 +64,26 @@ use crate::dsg::{self, DsgError};
 /// Most transactions that can be undone. Older ones are forgotten.
 pub const MAX_HISTORY: usize = 200;
 
+/// Text layout supplied by the host; core never measures glyphs.
+pub trait TextMeasurer: Send + Sync {
+    /// Size of laid-out text. Width is supplied for wrapping modes.
+    fn measure(
+        &self,
+        content: &str,
+        style: &designer_core::TextStyle,
+        max_width: Option<f64>,
+    ) -> (f64, f64);
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("current", &self.current)
+            .field("revision", &self.revision)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A document state together with an identity that survives undo and redo,
 /// so "is this what was saved?" does not need a deep comparison.
 #[derive(Clone, Debug)]
@@ -76,8 +96,8 @@ struct State {
 ///
 /// Every change goes through [`Session::apply`], which commits a whole
 /// transaction or nothing. Each committed transaction is one undo step.
-#[derive(Debug)]
 pub struct Session {
+    text_measurer: Option<std::sync::Arc<dyn TextMeasurer>>,
     current: State,
     undo: Vec<State>,
     redo: Vec<State>,
@@ -89,10 +109,15 @@ pub struct Session {
 }
 
 impl Session {
+    /// Install text measurement for subsequent commits.
+    pub fn set_text_measurer(&mut self, measurer: std::sync::Arc<dyn TextMeasurer>) {
+        self.text_measurer = Some(measurer);
+    }
     /// A session for a document that has no file yet. It counts as saved
     /// until it is changed.
     pub fn new(document: Document) -> Self {
         Self {
+            text_measurer: None,
             current: State { id: 0, document },
             undo: Vec::new(),
             redo: Vec::new(),
@@ -157,6 +182,7 @@ impl Session {
     /// # Panics
     /// Panics if `previous` has exhausted the revision counter.
     pub fn succeeding(mut self, previous: &Session) -> Self {
+        self.text_measurer = previous.text_measurer.clone();
         self.revision = self.revision.max(
             previous
                 .revision
@@ -204,7 +230,56 @@ impl Session {
     /// Returns the identifiers of the nodes created, changed or deleted. On
     /// error the document and the history are unchanged.
     pub fn apply(&mut self, operations: &[Operation]) -> Result<Vec<NodeId>, CommandError> {
-        let (document, affected) = self.current.document.transact(operations)?;
+        let mut touched = std::collections::HashSet::new();
+        let mut next_id = self.current.document.next_node_id;
+        for op in operations {
+            match op {
+                Operation::AddNode { .. } => {
+                    touched.insert(NodeId(next_id));
+                    next_id = next_id.saturating_add(1);
+                }
+                Operation::SetText { node, .. }
+                | Operation::SetTextStyle { node, .. }
+                | Operation::SetBounds { node, .. } => {
+                    touched.insert(*node);
+                }
+                _ => {}
+            }
+        }
+        let (document, affected) = self.current.document.transact_with(operations, |draft| {
+            if let Some(measurer) = &self.text_measurer {
+                for page in &mut draft.pages {
+                    for id in &touched {
+                        let Some(node) = page.node_mut(*id) else {
+                            continue;
+                        };
+                        let designer_core::NodeKind::Text { content, style } = &node.kind else {
+                            continue;
+                        };
+                        use designer_core::TextSizing;
+                        if style.sizing == TextSizing::Fixed {
+                            continue;
+                        }
+                        let max_width =
+                            (style.sizing == TextSizing::AutoHeight).then_some(node.bounds.width);
+                        let (w, h) = measurer.measure(content, style, max_width);
+                        if w.is_finite() && h.is_finite() {
+                            if style.sizing == TextSizing::AutoWidth {
+                                node.bounds.width = w;
+                            }
+                            node.bounds.height = h;
+                        }
+                    }
+                }
+            }
+        })?;
+        if operations
+            .iter()
+            .all(|op| matches!(op, Operation::AddImageAsset { .. }))
+            && document == self.current.document
+        {
+            return Ok(affected);
+        }
         let next = State {
             id: self.next_state_id,
             document,
