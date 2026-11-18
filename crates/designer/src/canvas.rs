@@ -54,6 +54,7 @@ pub struct CanvasFrame {
 
 /// Owns the GPU device, the Vello renderer and the shared targets.
 pub struct CanvasHost {
+    render_context: designer_render::RenderContext,
     gpu: Result<Gpu, String>,
     canvas: Option<SharedCanvas>,
     retired: Vec<(SharedCanvas, u32)>,
@@ -85,6 +86,7 @@ impl CanvasHost {
     /// [`Self::error`] instead of stopping the application.
     pub fn new() -> Self {
         Self {
+            render_context: designer_render::RenderContext::default(),
             gpu: pollster::block_on(create_gpu()).map_err(|error| format!("{error:#}")),
             canvas: None,
             retired: Vec::new(),
@@ -213,16 +215,18 @@ impl CanvasHost {
     /// the content again, as after opening a document.
     ///
     /// An error disables the canvas; it is then reported by [`Self::error`].
+    #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
         page: &Page,
+        assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
         overlay: &CanvasOverlay,
         generation: u64,
         view_epoch: u64,
         width: u32,
         height: u32,
     ) -> Result<CanvasFrame> {
-        let result = self.frame_inner(page, overlay, generation, view_epoch, width, height);
+        let result = self.frame_inner(page, assets, overlay, generation, view_epoch, width, height);
         if let Err(error) = &result {
             self.gpu = Err(format!("{error:#}"));
             self.canvas = None;
@@ -231,9 +235,11 @@ impl CanvasHost {
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn frame_inner(
         &mut self,
         page: &Page,
+        assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
         overlay: &CanvasOverlay,
         generation: u64,
         view_epoch: u64,
@@ -290,7 +296,7 @@ impl CanvasHost {
                 view
             }
         };
-        let scene = page_scene(page, view, overlay);
+        let scene = page_scene(page, view, overlay, assets, &mut self.render_context);
         let background = page.background;
         let params = RenderParams {
             base_color: Color::from_rgba8(background.r, background.g, background.b, background.a),

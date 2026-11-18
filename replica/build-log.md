@@ -38,3 +38,20 @@ review sent back: legacy text without `style` and Figma text without
 `textAutoResize` keep fixed bounds; both fixed. Claude ran
 `scripts\verify.ps1`: exit 0, 168 tests passed, 3 GPU tests ignored. Text
 and image rendering and UI are not done yet (sections B and C).
+
+## 2026-11-18 — Package 3 section B (branch `codex/text-and-images`)
+
+Codex (`gpt-6-astra`, high) implemented image rendering (cover/contain/
+stretch, clipping, opacity, strokes, placeholder for undecodable data,
+bounded decode cache) and most of text rendering with `parley = 0.13.0`
+(shares `linebender_resource_handle`/`skrifa` with vello 0.12, one peniko).
+Its sandbox had no network, so Claude added parley and ran `cargo fetch`.
+Codex then ran out of quota while adding tests; Claude finished: fixed the
+GPU test for wgpu 30 (`get_mapped_range` returns `Result`) and removed a
+redundant measurer registration (`Session::succeeding` keeps it).
+`scripts\verify.ps1 -Gpu`: exit 0, 180 tests passed, including
+`text_and_image_render_to_pixels` on an RTX 4050 (Dx12). Running app
+(`target\debug\designer.exe --size 1440x900`): the sample document's text
+layers now render on the canvas with accents ("Lucía Ferrer",
+"Diseñadora de producto"). The text tool, inspector and image insertion are
+section C.

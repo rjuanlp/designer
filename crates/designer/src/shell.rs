@@ -321,13 +321,14 @@ impl Shell {
             .problem
             .as_ref()
             .map(|error| strings::preferences_load_failed(error).into());
-        let session = match &options.open {
+        let mut session = match &options.open {
             Some(path) => Session::open(path).unwrap_or_else(|error| {
                 status = Some(strings::open_failed(path, &error).into());
                 Session::new(Document::empty(strings::UNTITLED))
             }),
             None => Session::new(sample_document()),
         };
+        crate::text_measurer::register(&mut session);
         if let Some(path) = session.path() {
             preferences.preferences.remember(path);
             if let Err(error) = preferences.preferences.save(&data_dir) {
@@ -509,6 +510,7 @@ impl Shell {
             .pages
             .first()
             .map_or(PageId(0), |page| page.id);
+        // `succeeding` keeps the previous session's text measurer.
         self.session = session.succeeding(&self.session);
         if let Some(page) = self.session.document().page(self.page) {
             self.prototype_preview = PrototypePreview::new(page);
@@ -2480,6 +2482,7 @@ impl Shell {
         let overlay = self.path_overlay(selection);
         let (generation, view_epoch) = (self.generation, self.view_epoch);
         let host = self.canvas.clone();
+        let assets = self.session.document().assets.clone();
         let vello_canvas = canvas(
             |_, _, _| (),
             move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
@@ -2498,7 +2501,9 @@ impl Shell {
                     width,
                     height,
                 );
-                match host.frame(&page, &overlay, generation, view_epoch, width, height) {
+                match host.frame(
+                    &page, &assets, &overlay, generation, view_epoch, width, height,
+                ) {
                     Ok(result) => {
                         if let Some(frame) = result.frame {
                             window.paint_external_texture(bounds, to_external(frame));

@@ -5,6 +5,15 @@
 //! here touches a GPU; building a scene is not evidence of presentation.
 
 pub mod document;
+pub mod images;
+pub mod text;
+
+/// Reusable CPU resources for scene construction.
+#[derive(Default)]
+pub struct RenderContext {
+    images: images::ImageCache,
+    text: text::TextContext,
+}
 
 use vello::{
     Scene,
