@@ -315,6 +315,9 @@ pub struct Node {
     pub visible: bool,
     /// Locked nodes will not be editable from the canvas.
     pub locked: bool,
+    /// Auto layout, constraints and auto layout child settings.
+    #[serde(default, skip_serializing_if = "crate::NodeLayout::is_default")]
+    pub layout: crate::NodeLayout,
     /// Children, painted in order (later children on top).
     pub children: Vec<Node>,
 }
@@ -456,12 +459,14 @@ impl Node {
             _ => true,
         };
         let opacity_valid = self.opacity.is_finite() && (0.0..=1.0).contains(&self.opacity);
+        let layout_valid = self.layout.is_valid_for(&self.kind);
         let absolute_bounds = self.bounds.translated(parent_origin.0, parent_origin.1);
         if !self.bounds.is_valid()
             || !absolute_bounds.is_valid()
             || !radius_valid
             || !kind_valid
             || !opacity_valid
+            || !layout_valid
         {
             return Err(ModelError::InvalidGeometry(self.id));
         }
@@ -647,6 +652,7 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            layout: Default::default(),
             children,
         }
     }

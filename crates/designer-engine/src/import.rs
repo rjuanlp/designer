@@ -553,6 +553,7 @@ impl ImportContext {
             opacity,
             visible,
             locked,
+            layout: Default::default(),
             children,
         })
     }

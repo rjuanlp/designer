@@ -10,6 +10,7 @@ mod animation;
 mod command;
 pub mod fonts;
 pub mod images;
+pub mod layout;
 mod model;
 mod prototype;
 mod sample;
@@ -17,6 +18,10 @@ mod text;
 pub use fonts::{FontAsset, FontFormat, MAX_FONT_BYTES, MAX_FONTS};
 pub use images::{
     AssetId, ImageAsset, ImageFormat, ImageScaleMode, MAX_ASSETS, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE,
+};
+pub use layout::{
+    AutoLayout, HorizontalConstraint, LayoutAlign, LayoutDirection, LayoutJustify, NodeLayout,
+    Padding, VerticalConstraint,
 };
 pub use text::*;
 

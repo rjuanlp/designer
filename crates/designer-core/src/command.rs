@@ -67,6 +67,16 @@ pub enum Operation {
         /// New style.
         style: crate::TextStyle,
     },
+    /// Replace a node's auto layout, constraints and auto layout child
+    /// settings. Layout is resolved when the transaction commits.
+    SetLayout {
+        /// Target page.
+        page: PageId,
+        /// Target node.
+        node: NodeId,
+        /// New settings.
+        layout: crate::NodeLayout,
+    },
     /// Change a rectangle's corner radius.
     SetCornerRadius {
         /// Target page.
@@ -356,7 +366,8 @@ pub enum Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 32] = [
+    pub const NAMES: [&'static str; 33] = [
+        "set_layout",
         "add_font_asset",
         "add_image_asset",
         "set_image_scale_mode",
@@ -749,6 +760,7 @@ impl Document {
                     opacity: 1.0,
                     visible: true,
                     locked: false,
+                    layout: Default::default(),
                     children: Vec::new(),
                 });
                 affected.push(id);
@@ -763,7 +775,19 @@ impl Document {
                 affected.extend(ids);
             }
             Operation::SetBounds { page, node, bounds } => {
-                self.node_mut(*page, *node)?.bounds = *bounds;
+                let target = self.node_mut(*page, *node)?;
+                let old = target.bounds;
+                target.bounds = *bounds;
+                // Children follow their constraints when the size changes.
+                crate::layout::apply_constraints(target, old, *bounds);
+                affected.push(*node);
+            }
+            Operation::SetLayout { page, node, layout } => {
+                let target = self.node_mut(*page, *node)?;
+                if !layout.is_valid_for(&target.kind) {
+                    return Err(CommandError::WrongNodeKind(*node));
+                }
+                target.layout = *layout;
                 affected.push(*node);
             }
             Operation::SetName { page, node, name } => {
@@ -1061,6 +1085,9 @@ impl Document {
             next.apply(operation, &mut affected)?;
         }
         prepare(&mut next);
+        for page in &mut next.pages {
+            crate::layout::resolve(&mut page.nodes);
+        }
         next.validate().map_err(CommandError::Invalid)?;
         let mut seen = std::collections::HashSet::new();
         affected.retain(|id| seen.insert(*id));
@@ -1100,6 +1127,7 @@ impl Operation {
         "set_path",
         "add_image_asset",
         "add_font_asset",
+        "set_layout",
         "set_image_scale_mode",
         "set_text",
         "set_text_style",
@@ -1108,6 +1136,7 @@ impl Operation {
     pub fn discriminator(&self) -> &'static str {
         match self {
             Self::AddFontAsset { .. } => "add_font_asset",
+            Self::SetLayout { .. } => "set_layout",
             Self::AddImageAsset { .. } => "add_image_asset",
             Self::SetImageScaleMode { .. } => "set_image_scale_mode",
             Self::SetText { .. } => "set_text",
@@ -1678,6 +1707,11 @@ mod tests {
     #[test]
     fn operations_round_trip_through_json_with_stable_names() {
         let operations = vec![
+            Operation::SetLayout {
+                page: PAGE,
+                node: NodeId(1),
+                layout: crate::NodeLayout::default(),
+            },
             Operation::AddFontAsset {
                 family: "Lobster".into(),
                 data: vec![0, 1, 0, 0],

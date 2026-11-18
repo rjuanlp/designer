@@ -224,6 +224,7 @@ mod tests {
                 opacity: 1.0,
                 visible: true,
                 locked: false,
+                layout: Default::default(),
                 children: Vec::new(),
             }],
             animation: Animation::default(),

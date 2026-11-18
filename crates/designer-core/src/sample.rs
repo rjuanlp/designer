@@ -42,6 +42,7 @@ fn node(ids: &mut Ids, name: &str, kind: NodeKind, bounds: Rect, fill: Option<Co
         opacity: 1.0,
         visible: true,
         locked: false,
+        layout: Default::default(),
         children: Vec::new(),
     }
 }

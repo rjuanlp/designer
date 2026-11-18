@@ -426,6 +426,7 @@ mod tests {
                 opacity: 1.0,
                 visible: true,
                 locked: false,
+                layout: Default::default(),
                 children: Vec::new(),
             }],
             animation: Animation::default(),
@@ -477,6 +478,7 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            layout: Default::default(),
             children: Vec::new(),
         });
         assert!(interpolate_prototype_pages(&from, &to, 0.5, Easing::Linear).is_none());
