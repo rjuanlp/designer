@@ -216,6 +216,7 @@ pub fn sample_document() -> Document {
 
     Document {
         assets: Default::default(),
+        fonts: Default::default(),
         name: "Documento de ejemplo".to_owned(),
         pages: vec![
             Page {

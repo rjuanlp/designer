@@ -427,3 +427,81 @@ fn measurement_modes_and_bridge_commit() {
         );
     }
 }
+
+#[test]
+fn archives_embed_only_used_fonts_and_verify_them() {
+    let mut font = vec![0, 1, 0, 0];
+    font.extend_from_slice(b"pretend glyph tables");
+    let mut other = vec![0, 1, 0, 0];
+    other.extend_from_slice(b"another family");
+    let text = NodeKind::Text {
+        content: "Hola".into(),
+        style: TextStyle {
+            family: "lobster".into(),
+            ..TextStyle::default()
+        },
+    };
+    let (document, _) = Document::empty("fonts")
+        .transact(&[
+            Operation::AddFontAsset {
+                family: "Lobster".into(),
+                data: font.clone(),
+            },
+            Operation::AddFontAsset {
+                family: "Unused Sans".into(),
+                data: other,
+            },
+            add(text),
+        ])
+        .unwrap();
+    assert_eq!(document.fonts.len(), 2);
+    assert_eq!(document.used_fonts().len(), 1);
+    // The same file twice is one font.
+    let (again, _) = document
+        .transact(&[Operation::AddFontAsset {
+            family: "Lobster".into(),
+            data: font.clone(),
+        }])
+        .unwrap();
+    assert_eq!(again.fonts.len(), 2);
+    let bytes = dsg::to_bytes(&document).unwrap();
+    let read = dsg::from_bytes(&bytes).unwrap();
+    assert_eq!(read.fonts.len(), 1);
+    let only = read.fonts.values().next().unwrap();
+    assert_eq!(only.family, "Lobster");
+    assert_eq!(&*only.data, &font[..]);
+    let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    let name = archive
+        .file_names()
+        .find(|s| s.starts_with("fonts/"))
+        .unwrap()
+        .to_owned();
+    assert!(name.ends_with(".ttf"));
+    // A tampered font is rejected.
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if entry.name().starts_with("fonts/") {
+            data.push(1);
+        }
+        out.start_file(entry.name(), zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&data).unwrap();
+    }
+    let tampered = out.finish().unwrap().into_inner();
+    assert!(matches!(
+        dsg::from_bytes(&tampered),
+        Err(dsg::DsgError::BadAsset(_))
+    ));
+    // Garbage is not a font.
+    assert!(
+        document
+            .transact(&[Operation::AddFontAsset {
+                family: "X".into(),
+                data: b"nope".to_vec(),
+            }])
+            .is_err()
+    );
+}

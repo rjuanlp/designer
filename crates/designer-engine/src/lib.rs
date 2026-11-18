@@ -11,6 +11,7 @@
 
 pub mod bridge;
 pub mod dsg;
+pub mod font_catalog;
 pub mod identity;
 pub mod images;
 pub mod import;

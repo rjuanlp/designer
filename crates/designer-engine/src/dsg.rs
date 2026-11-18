@@ -4,7 +4,9 @@
 //! `manifest.json` identifies the format and its schema version, and
 //! `document.json` holds the document. Sessions use OS sidecar locks; recovery
 //! snapshots are stored separately under the per-user data directory. Assets
-//! are stored as original PNG/JPEG bytes under `assets/<sha256>.<ext>`.
+//! are stored as original PNG/JPEG bytes under `assets/<sha256>.<ext>` and
+//! embedded font files under `fonts/<sha256>.<ttf|otf>`; only images some
+//! node shows and fonts whose family some text uses are written.
 //!
 //! A reader never publishes a document it has not validated, and a failed
 //! save leaves the previous file untouched.
@@ -120,8 +122,10 @@ fn archive_error(error: ZipError) -> DsgError {
 pub fn to_bytes(document: &Document) -> Result<Vec<u8>, DsgError> {
     document.validate().map_err(DsgError::Invalid)?;
     let referenced = document.referenced_assets();
+    let used_fonts = document.used_fonts();
     let mut document = document.clone();
     document.assets.retain(|id, _| referenced.contains(id));
+    document.fonts.retain(|id, _| used_fonts.contains(id));
     let manifest = Manifest {
         format: FORMAT.to_owned(),
         schema_version: SCHEMA_VERSION,
@@ -155,6 +159,20 @@ pub fn to_bytes(document: &Document) -> Result<Vec<u8>, DsgError> {
             )
             .map_err(archive_error)?;
         writer.write_all(&asset.data)?;
+    }
+    for (id, font) in &document.fonts {
+        let (actual_id, actual) = designer_core::fonts::inspect_font(&font.family, &font.data)
+            .map_err(DsgError::BadAsset)?;
+        if actual_id != *id || actual.format != font.format {
+            return Err(DsgError::BadAsset(format!("hash mismatch for font {id}")));
+        }
+        writer
+            .start_file(
+                format!("fonts/{id}.{}", font.format.extension()),
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+            )
+            .map_err(archive_error)?;
+        writer.write_all(&font.data)?;
     }
     let bytes = writer.finish().map_err(archive_error)?.into_inner();
     if bytes.len() as u64 > MAX_FILE_BYTES {
@@ -255,6 +273,26 @@ pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Document, DsgError> {
             )));
         }
         asset.data = actual.data;
+    }
+    if document.fonts.len() > designer_core::MAX_FONTS {
+        return Err(DsgError::BadAsset("too many fonts".into()));
+    }
+    for (id, font) in &mut document.fonts {
+        let name = format!("fonts/{id}.{}", font.format.extension());
+        let entry = archive
+            .by_name(&name)
+            .map_err(|e| DsgError::BadAsset(format!("{name}: {e}")))?;
+        let mut bytes = Vec::new();
+        entry
+            .take(designer_core::MAX_FONT_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| DsgError::BadAsset(format!("{name}: {e}")))?;
+        let (actual_id, actual) =
+            designer_core::fonts::inspect_font(&font.family, &bytes).map_err(DsgError::BadAsset)?;
+        if actual_id != *id || actual.format != font.format {
+            return Err(DsgError::BadAsset(format!("hash mismatch for font {id}")));
+        }
+        font.data = actual.data;
     }
     document.validate().map_err(DsgError::Invalid)?;
     Ok(document)

@@ -25,6 +25,15 @@ pub const MAX_TEXT_CHARS: usize = 100_000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Operation {
+    /// Embed a TrueType or OpenType file for a family (standard base64 in
+    /// JSON). Registering the same file again changes nothing.
+    AddFontAsset {
+        /// Family the file provides.
+        family: String,
+        /// Original font file.
+        #[serde(with = "crate::images::base64_fonts")]
+        data: Vec<u8>,
+    },
     /// Register encoded PNG or JPEG bytes (standard base64 in JSON).
     AddImageAsset {
         /// Original encoded file.
@@ -347,7 +356,8 @@ pub enum Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 31] = [
+    pub const NAMES: [&'static str; 32] = [
+        "add_font_asset",
         "add_image_asset",
         "set_image_scale_mode",
         "set_text",
@@ -387,6 +397,8 @@ impl Operation {
 pub enum CommandError {
     /// Encoded image is invalid or exceeds a supported limit.
     BadImage(String),
+    /// A font file is invalid or exceeds a supported limit.
+    BadFont(String),
     /// No more distinct image assets can be registered.
     TooManyAssets,
     /// The operation does not support the target node kind.
@@ -417,6 +429,7 @@ impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BadImage(reason) => write!(f, "invalid image: {reason}"),
+            Self::BadFont(reason) => write!(f, "invalid font: {reason}"),
             Self::TooManyAssets => write!(f, "too many image assets"),
             Self::UnsupportedShape(reason) => write!(f, "{reason}"),
             Self::WrongNodeKind(id) => write!(f, "node {} has an unsupported kind", id.0),
@@ -594,6 +607,16 @@ impl Document {
     ) -> Result<(), CommandError> {
         use CommandError::{UnknownNode, UnknownPage};
         match operation {
+            Operation::AddFontAsset { family, data } => {
+                let (id, font) =
+                    crate::fonts::inspect_font(family, data).map_err(CommandError::BadFont)?;
+                if !self.fonts.contains_key(&id) {
+                    if self.fonts.len() >= crate::MAX_FONTS {
+                        return Err(CommandError::TooManyAssets);
+                    }
+                    self.fonts.insert(id, font);
+                }
+            }
             Operation::AddImageAsset { data } => {
                 let (id, asset) = crate::images::inspect(data).map_err(CommandError::BadImage)?;
                 if !self.assets.contains_key(&id) {
@@ -1076,6 +1099,7 @@ impl Operation {
         "convert_to_path",
         "set_path",
         "add_image_asset",
+        "add_font_asset",
         "set_image_scale_mode",
         "set_text",
         "set_text_style",
@@ -1083,6 +1107,7 @@ impl Operation {
     /// Serialized discriminator; exhaustive so new variants require capability updates.
     pub fn discriminator(&self) -> &'static str {
         match self {
+            Self::AddFontAsset { .. } => "add_font_asset",
             Self::AddImageAsset { .. } => "add_image_asset",
             Self::SetImageScaleMode { .. } => "set_image_scale_mode",
             Self::SetText { .. } => "set_text",
@@ -1653,6 +1678,10 @@ mod tests {
     #[test]
     fn operations_round_trip_through_json_with_stable_names() {
         let operations = vec![
+            Operation::AddFontAsset {
+                family: "Lobster".into(),
+                data: vec![0, 1, 0, 0],
+            },
             Operation::AddImageAsset {
                 data: vec![1, 2, 3],
             },

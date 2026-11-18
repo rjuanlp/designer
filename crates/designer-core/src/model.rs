@@ -343,6 +343,10 @@ pub struct Document {
     /// Encoded images shared across pages and history snapshots.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub assets: BTreeMap<AssetId, ImageAsset>,
+    /// Embedded font files, so catalog families render without installing
+    /// them. Saving keeps only the families some text uses.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fonts: BTreeMap<AssetId, crate::FontAsset>,
     /// Document name shown to the user.
     pub name: String,
     /// Pages in display order.
@@ -489,6 +493,7 @@ impl Document {
     pub fn empty(name: &str) -> Self {
         Self {
             assets: BTreeMap::new(),
+            fonts: Default::default(),
             name: name.to_owned(),
             pages: vec![Page {
                 id: PageId(1),
@@ -523,6 +528,15 @@ impl Document {
                 || asset.width > crate::MAX_IMAGE_SIDE
                 || asset.height > crate::MAX_IMAGE_SIDE
                 || asset.data.len() > crate::MAX_IMAGE_BYTES
+            {
+                return Err(ModelError::InvalidAsset(id.to_string()));
+            }
+        }
+        if self.fonts.len() > crate::MAX_FONTS {
+            return Err(ModelError::InvalidAsset("too many fonts".into()));
+        }
+        for (id, font) in &self.fonts {
+            if !crate::fonts::valid_family(&font.family) || font.data.len() > crate::MAX_FONT_BYTES
             {
                 return Err(ModelError::InvalidAsset(id.to_string()));
             }
@@ -573,6 +587,28 @@ impl Document {
         Ok(())
     }
 
+    /// Embedded fonts whose family some text layer uses (names compared
+    /// without case).
+    pub fn used_fonts(&self) -> std::collections::BTreeSet<AssetId> {
+        fn families(nodes: &[Node], out: &mut std::collections::BTreeSet<String>) {
+            for node in nodes {
+                if let NodeKind::Text { style, .. } = &node.kind {
+                    out.insert(style.family.trim().to_lowercase());
+                }
+                families(&node.children, out);
+            }
+        }
+        let mut used = std::collections::BTreeSet::new();
+        for page in &self.pages {
+            families(&page.nodes, &mut used);
+        }
+        self.fonts
+            .iter()
+            .filter(|(_, f)| used.contains(&f.family.trim().to_lowercase()))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Asset identifiers used by the base tree or any prototype state view.
     pub fn referenced_assets(&self) -> std::collections::BTreeSet<AssetId> {
         fn collect(nodes: &[Node], ids: &mut std::collections::BTreeSet<AssetId>) {
@@ -618,6 +654,7 @@ mod tests {
     fn document(nodes: Vec<Node>) -> Document {
         Document {
             assets: BTreeMap::new(),
+            fonts: Default::default(),
             name: "t".into(),
             pages: vec![Page {
                 id: PageId(1),
@@ -637,6 +674,7 @@ mod tests {
     fn rejects_structural_problems() {
         let empty = Document {
             assets: BTreeMap::new(),
+            fonts: Default::default(),
             name: "t".into(),
             pages: vec![],
             next_node_id: 1,
