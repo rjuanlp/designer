@@ -472,7 +472,11 @@ pub const FONT_NOT_INSTALLED: &str = "No instalada: se usa una fuente parecida";
 /// Tooltip and accessible name of an inspector choice.
 pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
     use crate::inspector::Choice;
-    use designer_core::{ImageScaleMode, TextAlign, TextSizing};
+    use crate::inspector::SizeMode;
+    use designer_core::{
+        HorizontalConstraint, ImageScaleMode, LayoutAlign, LayoutDirection, LayoutJustify,
+        TextAlign, TextSizing, VerticalConstraint,
+    };
     match choice {
         Choice::Align(TextAlign::Left) => "Alinear a la izquierda",
         Choice::Align(TextAlign::Center) => "Centrar",
@@ -484,8 +488,65 @@ pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
         Choice::Scale(ImageScaleMode::Fill) => "Rellenar",
         Choice::Scale(ImageScaleMode::Fit) => "Ajustar",
         Choice::Scale(ImageScaleMode::Stretch) => "Estirar",
+        Choice::Direction(LayoutDirection::Horizontal) => "Fila",
+        Choice::Direction(LayoutDirection::Vertical) => "Columna",
+        Choice::CrossAlign(LayoutAlign::Start) | Choice::Justify(LayoutJustify::Start) => "Inicio",
+        Choice::CrossAlign(LayoutAlign::Center) | Choice::Justify(LayoutJustify::Center) => {
+            "Centro"
+        }
+        Choice::CrossAlign(LayoutAlign::End) | Choice::Justify(LayoutJustify::End) => "Final",
+        Choice::Justify(LayoutJustify::SpaceBetween) => "Repartir",
+        Choice::Width(SizeMode::Fixed) | Choice::Height(SizeMode::Fixed) => "Fijo",
+        Choice::Width(SizeMode::Hug) | Choice::Height(SizeMode::Hug) => "Ajustar",
+        Choice::Width(SizeMode::Fill) | Choice::Height(SizeMode::Fill) => "Rellenar",
+        Choice::Absolute(false) => "En el flujo",
+        Choice::Absolute(true) => "Absoluta",
+        Choice::Horizontal(HorizontalConstraint::Left) => "Izquierda",
+        Choice::Horizontal(HorizontalConstraint::Right) => "Derecha",
+        Choice::Horizontal(HorizontalConstraint::LeftRight)
+        | Choice::Vertical(VerticalConstraint::TopBottom) => "Ambos",
+        Choice::Horizontal(HorizontalConstraint::Center)
+        | Choice::Vertical(VerticalConstraint::Center) => "Centro",
+        Choice::Horizontal(HorizontalConstraint::Scale)
+        | Choice::Vertical(VerticalConstraint::Scale) => "Escalar",
+        Choice::Vertical(VerticalConstraint::Top) => "Arriba",
+        Choice::Vertical(VerticalConstraint::Bottom) => "Abajo",
     }
 }
+
+/// Accessible name of a choice: the group it belongs to and its value,
+/// since values such as "Centro" repeat across groups.
+pub(crate) fn choice_accessible_label(choice: crate::inspector::Choice) -> String {
+    use crate::inspector::Choice;
+    let group = match choice {
+        Choice::Align(_) | Choice::Sizing(_) | Choice::Scale(_) => {
+            return choice_label(choice).into();
+        }
+        Choice::Direction(_) => LAYOUT_DIRECTION,
+        Choice::CrossAlign(_) => LAYOUT_ALIGN,
+        Choice::Justify(_) => LAYOUT_JUSTIFY,
+        Choice::Width(_) => LAYOUT_WIDTH,
+        Choice::Height(_) => LAYOUT_HEIGHT,
+        Choice::Absolute(_) => LAYOUT_POSITION,
+        Choice::Horizontal(_) => "Restricción horizontal",
+        Choice::Vertical(_) => "Restricción vertical",
+    };
+    format!("{group}: {}", choice_label(choice))
+}
+
+pub const AUTO_LAYOUT: &str = "Auto layout";
+pub const ADD_AUTO_LAYOUT: &str = "Añadir auto layout (Mayús+A)";
+pub const REMOVE_AUTO_LAYOUT: &str = "Quitar auto layout (Mayús+A)";
+pub const LAYOUT_DIRECTION: &str = "Dirección";
+pub const LAYOUT_ALIGN: &str = "Alinear";
+pub const LAYOUT_JUSTIFY: &str = "Distribuir";
+pub const LAYOUT_WIDTH: &str = "Ancho";
+pub const LAYOUT_HEIGHT: &str = "Alto";
+pub const LAYOUT_POSITION: &str = "Posición";
+pub const CONSTRAINT_H: &str = "Restr. horiz.";
+pub const CONSTRAINT_V: &str = "Restr. vert.";
+pub const GAP: &str = "Espacio";
+pub const PADDING: &str = "Margen int.";
 
 pub const FONT_CATALOG: &str = "Buscar fuentes (equipo y Google Fonts)";
 pub const FONTS_LOCAL: &str = "En este equipo";

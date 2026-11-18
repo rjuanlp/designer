@@ -231,9 +231,10 @@ mod app {
                     KeyBinding::new("ctrl-0", ZoomFit, context),
                     KeyBinding::new("ctrl-1", ZoomReset, context),
                     KeyBinding::new("ctrl-shift-k", shell::InsertImage, context),
+                    KeyBinding::new("shift-a", shell::ToggleAutoLayout, context),
                 ]);
                 cx.bind_keys(
-                    ["delete", "backspace", "escape"]
+                    ["delete", "backspace", "escape", "shift-a"]
                         .map(|key| KeyBinding::new(key, gpui::NoAction, Some("TextField"))),
                 );
                 let saved_window = designer_engine::preferences::Preferences::load(

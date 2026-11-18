@@ -128,11 +128,14 @@ pub enum Icon {
     InsertImage,
     /// Browse font families.
     FontCatalog,
+    /// Add or remove auto layout.
+    AutoLayout,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 60] = [
+        Self::AutoLayout,
         Self::FontCatalog,
         Self::AlignLeft,
         Self::AlignCenter,
@@ -415,6 +418,10 @@ impl Icon {
             Self::OriginalSize => (
                 "icons/original-size.svg",
                 r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M4.5 6.5 6 5.5v5M10 6.5l1.5-1v5M8 7v.1M8 9.5v.1"/>"#,
+            ),
+            Self::AutoLayout => (
+                "icons/auto-layout.svg",
+                r#"<rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><rect x="4" y="6" width="3" height="4"/><rect x="9" y="6" width="3" height="4"/>"#,
             ),
             Self::FontCatalog => (
                 "icons/font-catalog.svg",

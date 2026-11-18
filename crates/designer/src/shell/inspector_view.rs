@@ -25,6 +25,8 @@ impl Field {
             Self::Italic => strings::ITALIC,
             Self::LineHeight => strings::LINE_HEIGHT,
             Self::LetterSpacing => strings::LETTER_SPACING,
+            Self::Gap => strings::GAP,
+            Self::Padding => strings::PADDING,
         }
     }
 
@@ -51,9 +53,11 @@ pub(super) struct Scrub {
 }
 
 impl inspector::Choice {
-    pub(crate) fn icon(self) -> Icon {
+    /// The icon of a choice shown as an icon button; layout values are
+    /// shown as text instead.
+    pub(crate) fn icon(self) -> Option<Icon> {
         use designer_core::{ImageScaleMode, TextAlign, TextSizing};
-        match self {
+        Some(match self {
             Self::Align(TextAlign::Left) => Icon::AlignLeft,
             Self::Align(TextAlign::Center) => Icon::AlignCenter,
             Self::Align(TextAlign::Right) => Icon::AlignRight,
@@ -64,7 +68,8 @@ impl inspector::Choice {
             Self::Scale(ImageScaleMode::Fill) => Icon::ImageFill,
             Self::Scale(ImageScaleMode::Fit) => Icon::ImageFit,
             Self::Scale(ImageScaleMode::Stretch) => Icon::ImageStretch,
-        }
+            _ => return None,
+        })
     }
 }
 
@@ -128,13 +133,19 @@ impl Shell {
             }
             return true;
         }
-        if (A11Y_CHOICE_BASE..A11Y_CHOICE_BASE + inspector::Choice::ALL.len() as u64)
-            .contains(&target)
+        let choices = inspector::Choice::all();
+        if (A11Y_CHOICE_BASE..A11Y_CHOICE_BASE + choices.len() as u64).contains(&target)
             && request.action == A11yAction::Click
         {
-            let choice = inspector::Choice::ALL[(target - A11Y_CHOICE_BASE) as usize];
+            let choice = choices[(target - A11Y_CHOICE_BASE) as usize];
             if let Some(id) = self.selection {
                 self.apply_choice(id, choice, cx);
+            }
+            return true;
+        }
+        if target == A11Y_AUTO_LAYOUT && request.action == A11yAction::Click {
+            if let Some(id) = self.selection {
+                self.toggle_auto_layout(id, cx);
             }
             return true;
         }
@@ -307,6 +318,17 @@ impl Shell {
             .current_page()
             .ok_or(())
             .and_then(|page| choice.operation(page, id))
+            .and_then(|op| self.session.apply(&[op]).map(|_| ()).map_err(|_| ()));
+        self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+        self.redraw(cx);
+    }
+
+    /// Add or remove a frame's auto layout as one transaction.
+    pub(super) fn toggle_auto_layout(&mut self, id: NodeId, cx: &mut Context<Self>) {
+        let result = self
+            .current_page()
+            .ok_or(())
+            .and_then(|page| inspector::auto_layout_toggle(page, id))
             .and_then(|op| self.session.apply(&[op]).map(|_| ()).map_err(|_| ()));
         self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
         self.redraw(cx);
@@ -686,23 +708,85 @@ impl Shell {
                 rows.push(panel);
             }
         }
+        let parent = self
+            .current_page()
+            .and_then(|p| inspector::parent_of(p, id))
+            .cloned();
+        if matches!(node.kind, NodeKind::Frame { .. }) {
+            let on = node.layout.auto.is_some();
+            let toggle = icon_button(
+                "auto-layout",
+                Icon::AutoLayout,
+                if on {
+                    strings::REMOVE_AUTO_LAYOUT
+                } else {
+                    strings::ADD_AUTO_LAYOUT
+                },
+                palette,
+                on,
+            );
+            rows.push(row(
+                strings::AUTO_LAYOUT,
+                if node.locked {
+                    toggle.opacity(0.4).into_any_element()
+                } else {
+                    toggle
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.toggle_auto_layout(id, cx)),
+                        )
+                        .into_any_element()
+                },
+            ));
+        }
         for (label, group) in [
             (strings::TEXT_ALIGN, &inspector::Choice::ALIGNS[..]),
             (strings::TEXT_BOX, &inspector::Choice::SIZINGS[..]),
             (strings::IMAGE_SCALE, &inspector::Choice::SCALES[..]),
+            (
+                strings::LAYOUT_DIRECTION,
+                &inspector::Choice::DIRECTIONS[..],
+            ),
+            (strings::LAYOUT_ALIGN, &inspector::Choice::CROSS_ALIGNS[..]),
+            (strings::LAYOUT_JUSTIFY, &inspector::Choice::JUSTIFIES[..]),
+            (strings::LAYOUT_WIDTH, &inspector::Choice::WIDTHS[..]),
+            (strings::LAYOUT_HEIGHT, &inspector::Choice::HEIGHTS[..]),
+            (strings::LAYOUT_POSITION, &inspector::Choice::POSITIONS[..]),
+            (strings::CONSTRAINT_H, &inspector::Choice::HORIZONTALS[..]),
+            (strings::CONSTRAINT_V, &inspector::Choice::VERTICALS[..]),
         ] {
-            if !group.iter().any(|c| c.available(&node)) {
+            let shown: Vec<_> = group
+                .iter()
+                .copied()
+                .filter(|c| c.available_in(&node, parent.as_ref()))
+                .collect();
+            // A single option is no choice.
+            if shown.len() < 2 && !matches!(group.first(), Some(inspector::Choice::Scale(_))) {
                 continue;
             }
-            let mut buttons = div().flex().items_center().gap(px(metrics::SPACE_XS));
-            for (index, choice) in group.iter().copied().enumerate() {
-                let button = icon_button(
-                    (label, index as u64),
-                    choice.icon(),
-                    strings::choice_label(choice),
-                    palette,
-                    choice.active(&node),
-                );
+            if shown.is_empty() {
+                continue;
+            }
+            let mut buttons = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(metrics::SPACE_XS));
+            for (index, choice) in shown.iter().copied().enumerate() {
+                let button = match choice.icon() {
+                    Some(icon) => icon_button(
+                        (label, index as u64),
+                        icon,
+                        strings::choice_label(choice),
+                        palette,
+                        choice.active(&node),
+                    ),
+                    None => button(
+                        (label, index as u64),
+                        strings::choice_label(choice),
+                        palette,
+                        choice.active(&node),
+                    ),
+                };
                 buttons = buttons.child(if node.locked {
                     button.opacity(0.4).into_any_element()
                 } else {

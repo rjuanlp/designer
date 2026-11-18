@@ -127,3 +127,24 @@ downloaded Lobster. Running app: opened the picker on "Nombre", typed
 `DESIGNER_DATA_DIR` (no cache): first try rendered the fallback because
 embedded fonts were only registered on redraw; fixed by registering them on
 every render; second try rendered Lobster from the embedded file.
+
+## 2026-11-18 — Package 4 section A: auto layout and constraints (branch `codex/layout-components`)
+
+Claude implemented (Codex out of quota until ~4:45 AM). Core: `NodeLayout`
+on every node (auto layout on frames: direction, gap, padding, align,
+justify, hug; child fill/absolute; constraints), resolved at the end of
+every transaction, constraints applied when `set_bounds` resizes a frame,
+one `set_layout` operation, `.dsg` schema 7 (`docs/layout-format.md`).
+Inspector: auto layout icon toggle and Shift+A, Dirección, Alinear,
+Distribuir, Ancho/Alto (Fijo/Ajustar/Rellenar), Posición, constraint rows,
+Espacio and Margen int. fields with drag-to-adjust. `scripts\verify.ps1`:
+exit 0, 201 tests.
+
+Running app (simulated input): on "Paleta" the auto layout button turned
+the swatches into a hugging row (300×68, gap and padding 10); "Columna"
+stacked them; dragging the "Espacio" label set gap 32 and the column
+re-laid live (height 388); Shift+A removed auto layout keeping positions;
+"Tinta" set to "Derecha" kept its right distance when Paleta's width went
+from 68 to 268 while the other swatches stayed left. Known limits:
+dragging a child inside an auto layout frame snaps back (no reordering by
+drag yet); animated sizes do not re-run layout.

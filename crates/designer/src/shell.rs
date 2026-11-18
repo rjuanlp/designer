@@ -95,6 +95,8 @@ actions!(
         ZoomReset,
         /// Choose image files and insert them on the page.
         InsertImage,
+        /// Add or remove auto layout on the selected frame.
+        ToggleAutoLayout,
         /// Cancel the current drag, or clear the selection.
         Cancel
     ]
@@ -3415,6 +3417,14 @@ impl Render for Shell {
             .on_action(cx.listener(Self::zoom_fit))
             .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(|this, _: &InsertImage, _, cx| this.insert_image_dialog(cx)))
+            .on_action(cx.listener(|this, _: &ToggleAutoLayout, _, cx| {
+                if let Some(id) = this.selection
+                    && this.screen == Screen::Design
+                    && !this.editing_text()
+                {
+                    this.toggle_auto_layout(id, cx);
+                }
+            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 this.scrub_move(event, cx);
             }))

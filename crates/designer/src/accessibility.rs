@@ -101,10 +101,12 @@ pub(crate) const A11Y_RESET_BASE: u64 = 5100;
 pub(crate) const A11Y_NO_FILL: u64 = 5200;
 pub(crate) const A11Y_STROKE: u64 = 5201;
 /// Inspector choices (text alignment, text box, image scale), in
-/// [`crate::inspector::Choice::ALL`] order.
+/// [`crate::inspector::Choice::all`] order.
 pub(crate) const A11Y_CHOICE_BASE: u64 = 5210;
 /// Restore an image to its pixel size.
-pub(crate) const A11Y_ORIGINAL_SIZE: u64 = 5230;
+pub(crate) const A11Y_ORIGINAL_SIZE: u64 = 5300;
+/// Add or remove a frame's auto layout.
+pub(crate) const A11Y_AUTO_LAYOUT: u64 = 5301;
 pub(crate) const A11Y_LAYER_CONTROL_BASE: u64 = 1 << 48;
 
 /// Prototype identity range.
@@ -654,17 +656,27 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 ));
                 content_children.push(A11yNodeId(A11Y_NO_FILL));
             }
-            for (index, choice) in Choice::ALL.into_iter().enumerate() {
-                if choice.available(n) {
+            let parent = crate::inspector::parent_of(page, n.id);
+            for (index, choice) in Choice::all().into_iter().enumerate() {
+                if choice.available_in(n, parent) {
                     let id = A11Y_CHOICE_BASE + index as u64;
                     nodes.push(accessible_button(
                         id,
-                        strings::choice_label(choice),
+                        &strings::choice_accessible_label(choice),
                         !n.locked,
                         Some(choice.active(n)),
                     ));
                     content_children.push(A11yNodeId(id));
                 }
+            }
+            if matches!(n.kind, designer_core::NodeKind::Frame { .. }) {
+                nodes.push(accessible_button(
+                    A11Y_AUTO_LAYOUT,
+                    strings::AUTO_LAYOUT,
+                    !n.locked,
+                    Some(n.layout.auto.is_some()),
+                ));
+                content_children.push(A11yNodeId(A11Y_AUTO_LAYOUT));
             }
             if matches!(n.kind, designer_core::NodeKind::Image { .. }) {
                 nodes.push(accessible_button(

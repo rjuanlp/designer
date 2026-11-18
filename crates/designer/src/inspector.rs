@@ -1,8 +1,9 @@
 //! Pure inspector values and transaction construction.
 use designer_core::{
-    Color, Document, FillOverride, ImageScaleMode, LineHeight, Node, NodeId, NodeKind,
-    NodeOverride, Operation, Page, PrototypeStateId, Rect, Stroke, TextAlign, TextSizing,
-    TextStyle,
+    Color, Document, FillOverride, HorizontalConstraint, ImageScaleMode, LayoutAlign,
+    LayoutDirection, LayoutJustify, LineHeight, Node, NodeId, NodeKind, NodeOverride, Operation,
+    Padding, Page, PrototypeStateId, Rect, Stroke, TextAlign, TextSizing, TextStyle,
+    VerticalConstraint,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,10 +27,12 @@ pub(crate) enum Field {
     Italic,
     LineHeight,
     LetterSpacing,
+    Gap,
+    Padding,
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 19] = [
+    pub(crate) const ALL: [Self; 21] = [
         Self::Name,
         Self::X,
         Self::Y,
@@ -49,6 +52,8 @@ impl Field {
         Self::Italic,
         Self::LineHeight,
         Self::LetterSpacing,
+        Self::Gap,
+        Self::Padding,
     ];
     pub(crate) fn available(self, node: &Node) -> bool {
         match self {
@@ -66,6 +71,7 @@ impl Field {
             | Self::Italic
             | Self::LineHeight
             | Self::LetterSpacing => matches!(node.kind, NodeKind::Text { .. }),
+            Self::Gap | Self::Padding => node.layout.auto.is_some(),
             _ => true,
         }
     }
@@ -88,6 +94,11 @@ impl Field {
             | Self::Italic
             | Self::LineHeight
             | Self::LetterSpacing => String::new(),
+            Self::Gap => node.layout.auto.map_or_else(String::new, |a| number(a.gap)),
+            Self::Padding => node
+                .layout
+                .auto
+                .map_or_else(String::new, |a| padding_label(a.padding)),
             Self::StrokeColor => node.stroke.map_or_else(String::new, |s| {
                 format!("{}{:02X}", s.color.hex(), s.color.a)
             }),
@@ -150,6 +161,8 @@ impl Field {
                 | Self::FontWeight
                 | Self::LineHeight
                 | Self::LetterSpacing
+                | Self::Gap
+                | Self::Padding
         )
     }
 
@@ -247,6 +260,52 @@ pub(crate) fn parse_line_height(input: &str) -> Option<LineHeight> {
             .contains(&value)
             .then_some(LineHeight::Pixels(value))
     }
+}
+
+/// "10" when every side is equal, "10 20" for vertical and horizontal, or
+/// "top right bottom left".
+pub(crate) fn padding_label(p: Padding) -> String {
+    if p.top == p.right && p.top == p.bottom && p.top == p.left {
+        number(p.top)
+    } else if p.top == p.bottom && p.left == p.right {
+        format!("{} {}", number(p.top), number(p.left))
+    } else {
+        format!(
+            "{} {} {} {}",
+            number(p.top),
+            number(p.right),
+            number(p.bottom),
+            number(p.left)
+        )
+    }
+}
+
+/// Parse one, two or four non-negative numbers, as CSS padding.
+pub(crate) fn parse_padding(input: &str) -> Option<Padding> {
+    let values: Vec<f64> = input
+        .split(|c: char| c.is_whitespace() || c == ';')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.replace(',', ".").parse::<f64>().ok())
+        .collect::<Option<_>>()?;
+    if values.iter().any(|v| !v.is_finite() || *v < 0.0) {
+        return None;
+    }
+    Some(match values[..] {
+        [all] => Padding::all(all),
+        [vertical, horizontal] => Padding {
+            top: vertical,
+            right: horizontal,
+            bottom: vertical,
+            left: horizontal,
+        },
+        [top, right, bottom, left] => Padding {
+            top,
+            right,
+            bottom,
+            left,
+        },
+        _ => return None,
+    })
 }
 
 fn text_style(node: &Node) -> Option<&TextStyle> {
@@ -412,6 +471,20 @@ pub(crate) fn operation(
             }
             Operation::SetTextStyle { page, node, style }
         }
+        Field::Gap | Field::Padding => {
+            let mut layout = n.layout;
+            let auto = layout.auto.as_mut().ok_or(())?;
+            if field == Field::Gap {
+                let gap = number()?;
+                if gap.abs() > designer_core::layout::MAX_SPACING {
+                    return Err(());
+                }
+                auto.gap = gap;
+            } else {
+                auto.padding = parse_padding(input).ok_or(())?;
+            }
+            Operation::SetLayout { page, node, layout }
+        }
     })
 }
 
@@ -437,6 +510,10 @@ pub(crate) fn numeric_value(field: Field, node: &Node) -> Option<(f64, bool)> {
         Field::Opacity => node.opacity * 100.0,
         Field::StrokeWidth => node.stroke?.width,
         Field::FontWeight => f64::from(text_style(node)?.weight),
+        Field::Padding => {
+            let p = node.layout.auto?.padding;
+            (p.top == p.right && p.top == p.bottom && p.top == p.left).then_some(p.top)?
+        }
         _ => field.value(node).parse().ok()?,
     };
     value.is_finite().then_some((value, false))
@@ -462,7 +539,7 @@ pub(crate) fn adjusted_value(
     };
     let value = start + delta * step;
     let (min, max) = match field {
-        Field::Width | Field::Height | Field::Radius => (0.0, f64::MAX),
+        Field::Width | Field::Height | Field::Radius | Field::Padding => (0.0, f64::MAX),
         Field::Opacity => (0.0, 100.0),
         Field::StrokeWidth => (0.1, 1000.0),
         Field::FontSize | Field::FontWeight => (1.0, 1000.0),
@@ -488,12 +565,232 @@ pub(crate) fn numeric_text(field: Field, value: f64, percent: bool) -> String {
     }
 }
 
-/// A one-click choice among a few icon buttons in the inspector.
+/// How a frame or auto layout child sizes along one axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SizeMode {
+    /// Its own width or height.
+    Fixed,
+    /// An auto layout frame follows its content.
+    Hug,
+    /// A child of an auto layout frame takes the available space.
+    Fill,
+}
+
+/// A one-click choice among a few buttons in the inspector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
     Align(TextAlign),
     Sizing(TextSizing),
     Scale(ImageScaleMode),
+    Direction(LayoutDirection),
+    CrossAlign(LayoutAlign),
+    Justify(LayoutJustify),
+    Width(SizeMode),
+    Height(SizeMode),
+    Absolute(bool),
+    Horizontal(HorizontalConstraint),
+    Vertical(VerticalConstraint),
+}
+
+/// The node that contains `id`, if it is not top level.
+pub(crate) fn parent_of(page: &Page, id: NodeId) -> Option<&Node> {
+    fn find(nodes: &[Node], id: NodeId) -> Option<&Node> {
+        nodes.iter().find_map(|n| {
+            if n.children.iter().any(|c| c.id == id) {
+                Some(n)
+            } else {
+                find(&n.children, id)
+            }
+        })
+    }
+    find(&page.nodes, id)
+}
+
+fn in_auto_layout(parent: Option<&Node>) -> bool {
+    parent.is_some_and(|p| p.layout.auto.is_some())
+}
+
+fn in_plain_frame(parent: Option<&Node>) -> bool {
+    parent.is_some_and(|p| p.layout.auto.is_none() && matches!(p.kind, NodeKind::Frame { .. }))
+}
+
+impl Choice {
+    pub(crate) const DIRECTIONS: [Self; 2] = [
+        Self::Direction(LayoutDirection::Horizontal),
+        Self::Direction(LayoutDirection::Vertical),
+    ];
+    pub(crate) const CROSS_ALIGNS: [Self; 3] = [
+        Self::CrossAlign(LayoutAlign::Start),
+        Self::CrossAlign(LayoutAlign::Center),
+        Self::CrossAlign(LayoutAlign::End),
+    ];
+    pub(crate) const JUSTIFIES: [Self; 4] = [
+        Self::Justify(LayoutJustify::Start),
+        Self::Justify(LayoutJustify::Center),
+        Self::Justify(LayoutJustify::End),
+        Self::Justify(LayoutJustify::SpaceBetween),
+    ];
+    pub(crate) const WIDTHS: [Self; 3] = [
+        Self::Width(SizeMode::Fixed),
+        Self::Width(SizeMode::Hug),
+        Self::Width(SizeMode::Fill),
+    ];
+    pub(crate) const HEIGHTS: [Self; 3] = [
+        Self::Height(SizeMode::Fixed),
+        Self::Height(SizeMode::Hug),
+        Self::Height(SizeMode::Fill),
+    ];
+    pub(crate) const POSITIONS: [Self; 2] = [Self::Absolute(false), Self::Absolute(true)];
+    pub(crate) const HORIZONTALS: [Self; 5] = [
+        Self::Horizontal(HorizontalConstraint::Left),
+        Self::Horizontal(HorizontalConstraint::Right),
+        Self::Horizontal(HorizontalConstraint::LeftRight),
+        Self::Horizontal(HorizontalConstraint::Center),
+        Self::Horizontal(HorizontalConstraint::Scale),
+    ];
+    pub(crate) const VERTICALS: [Self; 5] = [
+        Self::Vertical(VerticalConstraint::Top),
+        Self::Vertical(VerticalConstraint::Bottom),
+        Self::Vertical(VerticalConstraint::TopBottom),
+        Self::Vertical(VerticalConstraint::Center),
+        Self::Vertical(VerticalConstraint::Scale),
+    ];
+
+    /// Every choice, in accessibility order.
+    pub(crate) fn all() -> Vec<Self> {
+        [
+            &Self::ALIGNS[..],
+            &Self::SIZINGS,
+            &Self::SCALES,
+            &Self::DIRECTIONS,
+            &Self::CROSS_ALIGNS,
+            &Self::JUSTIFIES,
+            &Self::WIDTHS,
+            &Self::HEIGHTS,
+            &Self::POSITIONS,
+            &Self::HORIZONTALS,
+            &Self::VERTICALS,
+        ]
+        .concat()
+    }
+
+    /// Whether the choice applies to the node inside `parent`.
+    pub(crate) fn available_in(self, node: &Node, parent: Option<&Node>) -> bool {
+        let auto = node.layout.auto.is_some();
+        match self {
+            Self::Width(mode) | Self::Height(mode) => match mode {
+                SizeMode::Fixed => auto || in_auto_layout(parent),
+                SizeMode::Hug => auto,
+                SizeMode::Fill => in_auto_layout(parent) && !node.layout.absolute,
+            },
+            Self::Direction(_) | Self::CrossAlign(_) | Self::Justify(_) => auto,
+            Self::Absolute(_) => in_auto_layout(parent),
+            Self::Horizontal(_) | Self::Vertical(_) => {
+                in_plain_frame(parent) || (in_auto_layout(parent) && node.layout.absolute)
+            }
+            _ => self.available(node),
+        }
+    }
+
+    /// Whether the choice applies to the node, ignoring its parent.
+    pub(crate) fn available(self, node: &Node) -> bool {
+        match self {
+            Self::Align(_) | Self::Sizing(_) => matches!(node.kind, NodeKind::Text { .. }),
+            Self::Scale(_) => matches!(node.kind, NodeKind::Image { .. }),
+            _ => false,
+        }
+    }
+
+    /// Whether the node currently has this choice.
+    pub(crate) fn active(self, node: &Node) -> bool {
+        let l = &node.layout;
+        let mode = |hug: bool, fill: bool| {
+            if hug {
+                SizeMode::Hug
+            } else if fill {
+                SizeMode::Fill
+            } else {
+                SizeMode::Fixed
+            }
+        };
+        match (self, &node.kind) {
+            (Self::Align(a), NodeKind::Text { style, .. }) => style.align == a,
+            (Self::Sizing(s), NodeKind::Text { style, .. }) => style.sizing == s,
+            (Self::Scale(s), NodeKind::Image { scale_mode, .. }) => *scale_mode == s,
+            (Self::Direction(d), _) => l.auto.is_some_and(|a| a.direction == d),
+            (Self::CrossAlign(a), _) => l.auto.is_some_and(|x| x.align == a),
+            (Self::Justify(j), _) => l.auto.is_some_and(|x| x.justify == j),
+            (Self::Width(m), _) => mode(l.auto.is_some_and(|a| a.hug_width), l.fill_width) == m,
+            (Self::Height(m), _) => mode(l.auto.is_some_and(|a| a.hug_height), l.fill_height) == m,
+            (Self::Absolute(a), _) => l.absolute == a,
+            (Self::Horizontal(h), _) => l.horizontal == h,
+            (Self::Vertical(v), _) => l.vertical == v,
+            _ => false,
+        }
+    }
+
+    /// The layout after applying a layout choice.
+    fn layout(self, node: &Node) -> designer_core::NodeLayout {
+        let mut l = node.layout;
+        match self {
+            Self::Direction(d) => {
+                if let Some(a) = &mut l.auto {
+                    a.direction = d;
+                }
+            }
+            Self::CrossAlign(x) => {
+                if let Some(a) = &mut l.auto {
+                    a.align = x;
+                }
+            }
+            Self::Justify(j) => {
+                if let Some(a) = &mut l.auto {
+                    a.justify = j;
+                }
+            }
+            Self::Width(mode) => {
+                if let Some(a) = &mut l.auto {
+                    a.hug_width = mode == SizeMode::Hug;
+                }
+                l.fill_width = mode == SizeMode::Fill;
+            }
+            Self::Height(mode) => {
+                if let Some(a) = &mut l.auto {
+                    a.hug_height = mode == SizeMode::Hug;
+                }
+                l.fill_height = mode == SizeMode::Fill;
+            }
+            Self::Absolute(a) => {
+                l.absolute = a;
+                if a {
+                    l.fill_width = false;
+                    l.fill_height = false;
+                }
+            }
+            Self::Horizontal(h) => l.horizontal = h,
+            Self::Vertical(v) => l.vertical = v,
+            Self::Align(_) | Self::Sizing(_) | Self::Scale(_) => {}
+        }
+        l
+    }
+}
+
+/// Add auto layout to a frame (with the default settings) or remove it.
+pub(crate) fn auto_layout_toggle(page: &Page, id: NodeId) -> Result<Operation, ()> {
+    let n = page.node(id).ok_or(())?;
+    if n.locked || !matches!(n.kind, NodeKind::Frame { .. }) {
+        return Err(());
+    }
+    let mut layout = n.layout;
+    layout.auto = match layout.auto {
+        Some(_) => None,
+        None => Some(designer_core::AutoLayout::default()),
+    };
+    Ok(Operation::SetLayout {
+        page: page.id,
+        node: id,
+        layout,
+    })
 }
 
 impl Choice {
@@ -513,46 +810,26 @@ impl Choice {
         Self::Scale(ImageScaleMode::Fit),
         Self::Scale(ImageScaleMode::Stretch),
     ];
-    /// Every choice, in accessibility order.
-    pub(crate) const ALL: [Self; 10] = [
-        Self::ALIGNS[0],
-        Self::ALIGNS[1],
-        Self::ALIGNS[2],
-        Self::ALIGNS[3],
-        Self::SIZINGS[0],
-        Self::SIZINGS[1],
-        Self::SIZINGS[2],
-        Self::SCALES[0],
-        Self::SCALES[1],
-        Self::SCALES[2],
-    ];
-
-    /// Whether the choice applies to the node at all.
-    pub(crate) fn available(self, node: &Node) -> bool {
-        match self {
-            Self::Align(_) | Self::Sizing(_) => matches!(node.kind, NodeKind::Text { .. }),
-            Self::Scale(_) => matches!(node.kind, NodeKind::Image { .. }),
-        }
-    }
-
-    /// Whether the node currently has this choice.
-    pub(crate) fn active(self, node: &Node) -> bool {
-        match (self, &node.kind) {
-            (Self::Align(a), NodeKind::Text { style, .. }) => style.align == a,
-            (Self::Sizing(s), NodeKind::Text { style, .. }) => style.sizing == s,
-            (Self::Scale(s), NodeKind::Image { scale_mode, .. }) => *scale_mode == s,
-            _ => false,
-        }
-    }
-
     /// The transaction that applies the choice.
     pub(crate) fn operation(self, page: &Page, id: NodeId) -> Result<Operation, ()> {
         let n = page.node(id).ok_or(())?;
-        if n.locked || !self.available(n) {
+        if n.locked || !self.available_in(n, parent_of(page, id)) {
             return Err(());
         }
         let (page, node) = (page.id, id);
         Ok(match self {
+            Self::Direction(_)
+            | Self::CrossAlign(_)
+            | Self::Justify(_)
+            | Self::Width(_)
+            | Self::Height(_)
+            | Self::Absolute(_)
+            | Self::Horizontal(_)
+            | Self::Vertical(_) => Operation::SetLayout {
+                page,
+                node,
+                layout: self.layout(n),
+            },
             Self::Scale(scale_mode) => Operation::SetImageScaleMode {
                 page,
                 node,
@@ -838,7 +1115,10 @@ mod tests {
             let mut doc = sample_document();
             let n = &mut doc.pages[0].nodes[0];
             n.locked = false;
-            n.kind = if field == Field::Clips {
+            if matches!(field, Field::Gap | Field::Padding) {
+                n.layout.auto = Some(designer_core::AutoLayout::default());
+            }
+            n.kind = if matches!(field, Field::Clips | Field::Gap | Field::Padding) {
                 NodeKind::Frame {
                     clips_content: true,
                 }
@@ -1012,6 +1292,88 @@ mod tests {
     }
 
     #[test]
+    fn padding_parses_one_two_or_four_values() {
+        assert_eq!(parse_padding("8"), Some(Padding::all(8.0)));
+        let p = parse_padding("4 12").unwrap();
+        assert_eq!((p.top, p.right, p.bottom, p.left), (4.0, 12.0, 4.0, 12.0));
+        let p = parse_padding("1 2 3 4,5").unwrap();
+        assert_eq!((p.top, p.right, p.bottom, p.left), (1.0, 2.0, 3.0, 4.5));
+        assert_eq!(parse_padding("1 2 3"), None);
+        assert_eq!(parse_padding("-1"), None);
+        assert_eq!(parse_padding(""), None);
+        for text in ["8", "4 12", "1 2 3 4"] {
+            assert_eq!(padding_label(parse_padding(text).unwrap()), text);
+        }
+    }
+
+    #[test]
+    fn layout_choices_depend_on_the_node_and_its_parent() {
+        let mut doc = sample_document();
+        let page = &mut doc.pages[0];
+        let frame = page
+            .nodes
+            .iter_mut()
+            .find(|n| matches!(n.kind, NodeKind::Frame { .. }) && !n.children.is_empty())
+            .expect("the sample has a frame with children");
+        frame.locked = false;
+        let frame_id = frame.id;
+        let child_id = frame.children[0].id;
+        frame.children[0].locked = false;
+        // Without auto layout: the frame offers to add it; its children have
+        // constraints, no fill or position.
+        let op = auto_layout_toggle(page, frame_id).unwrap();
+        let page_before = page.clone();
+        let child = page.node(child_id).unwrap();
+        let parent = parent_of(page, child_id);
+        assert_eq!(parent.map(|p| p.id), Some(frame_id));
+        assert!(Choice::Horizontal(HorizontalConstraint::Right).available_in(child, parent));
+        assert!(!Choice::Width(SizeMode::Fill).available_in(child, parent));
+        assert!(!Choice::Absolute(true).available_in(child, parent));
+        // With auto layout the roles switch.
+        let mut session = designer_engine::Session::new(doc.clone());
+        session.apply(&[op]).unwrap();
+        let page = &session.document().pages[0];
+        let frame = page.node(frame_id).unwrap();
+        assert!(Choice::Direction(LayoutDirection::Vertical).available_in(frame, None));
+        assert!(Choice::Width(SizeMode::Hug).active(frame));
+        let child = page.node(child_id).unwrap();
+        let parent = parent_of(page, child_id);
+        assert!(Choice::Width(SizeMode::Fill).available_in(child, parent));
+        assert!(!Choice::Horizontal(HorizontalConstraint::Right).available_in(child, parent));
+        let op = Choice::Direction(LayoutDirection::Vertical)
+            .operation(page, frame_id)
+            .unwrap();
+        assert!(matches!(op, Operation::SetLayout { layout, .. }
+            if layout.auto.unwrap().direction == LayoutDirection::Vertical));
+        let op = Choice::Absolute(true).operation(page, child_id).unwrap();
+        session.apply(&[op]).unwrap();
+        let page = &session.document().pages[0];
+        let child = page.node(child_id).unwrap();
+        // An absolute child is placed by constraints again and cannot fill.
+        assert!(!Choice::Width(SizeMode::Fill).available_in(child, parent_of(page, child_id)));
+        assert!(
+            Choice::Vertical(VerticalConstraint::Bottom)
+                .available_in(child, parent_of(page, child_id))
+        );
+        // Gap and padding go through the normal field path.
+        let op = operation(page, frame_id, Field::Padding, "4 8").unwrap();
+        assert!(matches!(op, Operation::SetLayout { layout, .. }
+            if layout.auto.unwrap().padding.left == 8.0));
+        assert!(operation(&page_before, frame_id, Field::Gap, "5").is_err());
+        // Removing auto layout keeps the resolved positions.
+        let off = auto_layout_toggle(page, frame_id).unwrap();
+        session.apply(&[off]).unwrap();
+        assert!(
+            session.document().pages[0]
+                .node(frame_id)
+                .unwrap()
+                .layout
+                .auto
+                .is_none()
+        );
+    }
+
+    #[test]
     fn choices_apply_only_where_they_belong() {
         let page = text_page(TextSizing::AutoWidth);
         let node = &page.nodes[0];
@@ -1029,7 +1391,7 @@ mod tests {
                 .operation(&page, id)
                 .is_err()
         );
-        assert_eq!(Choice::ALL.len(), 10);
+        assert_eq!(Choice::all().len(), 37);
         let mut locked = page.clone();
         locked.nodes[0].locked = true;
         assert!(
