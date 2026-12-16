@@ -1,5 +1,6 @@
 //! The application shell: navigation, the design workspace and its panels.
 
+mod component_view;
 mod font_view;
 mod inspector_view;
 mod path_view;
@@ -97,6 +98,8 @@ actions!(
         InsertImage,
         /// Add or remove auto layout on the selected frame.
         ToggleAutoLayout,
+        /// Make the selected frame a main component.
+        CreateComponent,
         /// Cancel the current drag, or clear the selection.
         Cancel
     ]
@@ -3417,6 +3420,14 @@ impl Render for Shell {
             .on_action(cx.listener(Self::zoom_fit))
             .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(|this, _: &InsertImage, _, cx| this.insert_image_dialog(cx)))
+            .on_action(cx.listener(|this, _: &CreateComponent, _, cx| {
+                if let Some(id) = this.selection
+                    && this.screen == Screen::Design
+                    && !this.editing_text()
+                {
+                    this.create_component(id, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleAutoLayout, _, cx| {
                 if let Some(id) = this.selection
                     && this.screen == Screen::Design

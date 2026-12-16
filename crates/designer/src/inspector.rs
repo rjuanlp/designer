@@ -1,8 +1,8 @@
 //! Pure inspector values and transaction construction.
 use designer_core::{
-    Color, Document, FillOverride, HorizontalConstraint, ImageScaleMode, LayoutAlign,
-    LayoutDirection, LayoutJustify, LineHeight, Node, NodeId, NodeKind, NodeOverride, Operation,
-    Padding, Page, PrototypeStateId, Rect, Stroke, TextAlign, TextSizing, TextStyle,
+    Color, ComponentRole, Document, FillOverride, HorizontalConstraint, ImageScaleMode,
+    LayoutAlign, LayoutDirection, LayoutJustify, LineHeight, Node, NodeId, NodeKind, NodeOverride,
+    Operation, Padding, Page, PrototypeStateId, Rect, Stroke, TextAlign, TextSizing, TextStyle,
     VerticalConstraint,
 };
 
@@ -29,10 +29,11 @@ pub(crate) enum Field {
     LetterSpacing,
     Gap,
     Padding,
+    Variants,
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 21] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Name,
         Self::X,
         Self::Y,
@@ -54,6 +55,7 @@ impl Field {
         Self::LetterSpacing,
         Self::Gap,
         Self::Padding,
+        Self::Variants,
     ];
     pub(crate) fn available(self, node: &Node) -> bool {
         match self {
@@ -72,6 +74,7 @@ impl Field {
             | Self::LineHeight
             | Self::LetterSpacing => matches!(node.kind, NodeKind::Text { .. }),
             Self::Gap | Self::Padding => node.layout.auto.is_some(),
+            Self::Variants => matches!(node.component, Some(ComponentRole::Main { .. })),
             _ => true,
         }
     }
@@ -95,6 +98,10 @@ impl Field {
             | Self::LineHeight
             | Self::LetterSpacing => String::new(),
             Self::Gap => node.layout.auto.map_or_else(String::new, |a| number(a.gap)),
+            Self::Variants => match &node.component {
+                Some(ComponentRole::Main { properties }) => variant_label(properties),
+                _ => String::new(),
+            },
             Self::Padding => node
                 .layout
                 .auto
@@ -260,6 +267,76 @@ pub(crate) fn parse_line_height(input: &str) -> Option<LineHeight> {
             .contains(&value)
             .then_some(LineHeight::Pixels(value))
     }
+}
+
+/// Variant properties as typed in the inspector: "Estado=Hover, Tamaño=L".
+pub(crate) fn variant_label(properties: &std::collections::BTreeMap<String, String>) -> String {
+    properties
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Parse "Name=Value, Name=Value"; an empty text clears the properties.
+pub(crate) fn parse_variants(input: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let mut properties = std::collections::BTreeMap::new();
+    for pair in input.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (key, value) = pair.split_once('=')?;
+        let (key, value) = (key.trim(), value.trim());
+        if key.is_empty() || value.is_empty() || properties.contains_key(key) {
+            return None;
+        }
+        properties.insert(key.to_owned(), value.to_owned());
+    }
+    designer_core::components::valid_properties(&properties).then_some(properties)
+}
+
+/// The variants of a component set: each main's id and properties.
+pub(crate) fn variants(set: &Node) -> Vec<(NodeId, std::collections::BTreeMap<String, String>)> {
+    set.children
+        .iter()
+        .filter_map(|n| match &n.component {
+            Some(ComponentRole::Main { properties }) => Some((n.id, properties.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every property of a set's variants and the values it takes, in order.
+pub(crate) fn variant_axes(set: &Node) -> Vec<(String, Vec<String>)> {
+    let mut axes: Vec<(String, Vec<String>)> = Vec::new();
+    for (_, properties) in variants(set) {
+        for (key, value) in properties {
+            match axes.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, values)) => {
+                    if !values.contains(&value) {
+                        values.push(value);
+                    }
+                }
+                None => axes.push((key, vec![value])),
+            }
+        }
+    }
+    axes
+}
+
+/// The variant to switch to when one property changes: the one with that
+/// value that keeps most of the other current values.
+pub(crate) fn pick_variant(set: &Node, current: NodeId, key: &str, value: &str) -> Option<NodeId> {
+    let all = variants(set);
+    let now = all.iter().find(|(id, _)| *id == current)?.1.clone();
+    all.into_iter()
+        .filter(|(_, p)| p.get(key).map(String::as_str) == Some(value))
+        .max_by_key(|(id, p)| {
+            let shared = p
+                .iter()
+                .filter(|(k, v)| k.as_str() != key && now.get(*k) == Some(v))
+                .count();
+            // Prefer more shared values, then document order.
+            (shared, std::cmp::Reverse(id.0))
+        })
+        .map(|(id, _)| id)
 }
 
 /// "10" when every side is equal, "10 20" for vertical and horizontal, or
@@ -471,6 +548,11 @@ pub(crate) fn operation(
             }
             Operation::SetTextStyle { page, node, style }
         }
+        Field::Variants => Operation::SetVariantProperties {
+            page,
+            node,
+            properties: parse_variants(input).ok_or(())?,
+        },
         Field::Gap | Field::Padding => {
             let mut layout = n.layout;
             let auto = layout.auto.as_mut().ok_or(())?;
@@ -1289,6 +1371,69 @@ mod tests {
             operation(&page, page.nodes[0].id, Field::FontSize, &value),
             Ok(Operation::SetTextStyle { style, .. }) if style.size == 20.0
         ));
+    }
+
+    #[test]
+    fn variant_properties_parse_and_pick_the_closest_variant() {
+        let props = parse_variants("Estado=Hover, Tamaño = Grande").unwrap();
+        assert_eq!(props["Tamaño"], "Grande");
+        assert_eq!(variant_label(&props), "Estado=Hover, Tamaño=Grande");
+        assert_eq!(parse_variants("").unwrap().len(), 0);
+        assert!(parse_variants("Estado").is_none());
+        assert!(parse_variants("A=1, A=2").is_none());
+        assert!(parse_variants("=x").is_none());
+        let main = |id: u64, estado: &str, tam: &str| {
+            Node {
+                component: Some(ComponentRole::Main {
+                    properties: [
+                        ("Estado".to_owned(), estado.to_owned()),
+                        ("Tamaño".to_owned(), tam.to_owned()),
+                    ]
+                    .into(),
+                }),
+                ..sample_document().pages[0].nodes[0].clone()
+            }
+            .with_id(id)
+        };
+        let mut set = sample_document().pages[0].nodes[0].clone();
+        set.component = Some(ComponentRole::Set);
+        set.children = vec![
+            main(10, "Normal", "S"),
+            main(11, "Hover", "S"),
+            main(12, "Normal", "L"),
+            main(13, "Hover", "L"),
+        ];
+        assert_eq!(
+            variant_axes(&set),
+            vec![
+                (
+                    "Estado".to_owned(),
+                    vec!["Normal".to_owned(), "Hover".to_owned()]
+                ),
+                ("Tamaño".to_owned(), vec!["S".to_owned(), "L".to_owned()]),
+            ]
+        );
+        // From Normal/L, choosing Hover keeps L.
+        assert_eq!(
+            pick_variant(&set, NodeId(12), "Estado", "Hover"),
+            Some(NodeId(13))
+        );
+        assert_eq!(
+            pick_variant(&set, NodeId(10), "Tamaño", "L"),
+            Some(NodeId(12))
+        );
+        assert_eq!(pick_variant(&set, NodeId(10), "Tamaño", "XL"), None);
+    }
+
+    trait WithId {
+        fn with_id(self, id: u64) -> Self;
+    }
+
+    impl WithId for Node {
+        fn with_id(mut self, id: u64) -> Self {
+            self.id = NodeId(id);
+            self
+        }
     }
 
     #[test]

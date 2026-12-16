@@ -534,6 +534,24 @@ pub(crate) fn choice_accessible_label(choice: crate::inspector::Choice) -> Strin
     format!("{group}: {}", choice_label(choice))
 }
 
+pub const COMPONENT: &str = "Componente";
+pub const CREATE_COMPONENT: &str = "Crear componente (Ctrl+Alt+K)";
+pub const MAIN_COMPONENT: &str = "Principal";
+pub const COMPONENT_SET: &str = "Conjunto de variantes";
+pub const INSERT_INSTANCE: &str = "Insertar instancia";
+pub const ADD_VARIANT: &str = "Añadir variante";
+pub const GO_TO_MAIN: &str = "Ir al componente principal";
+pub const RESET_OVERRIDES: &str = "Restablecer cambios";
+pub const DETACH_INSTANCE: &str = "Separar instancia";
+pub const INSIDE_INSTANCE: &str = "Parte de una instancia";
+pub const MAIN_MISSING: &str = "Principal no encontrado";
+pub const VARIANTS: &str = "Propiedades";
+
+/// Which main component an instance follows.
+pub fn instance_of(main: &str) -> String {
+    format!("Instancia de «{main}»")
+}
+
 pub const AUTO_LAYOUT: &str = "Auto layout";
 pub const ADD_AUTO_LAYOUT: &str = "Añadir auto layout (Mayús+A)";
 pub const REMOVE_AUTO_LAYOUT: &str = "Quitar auto layout (Mayús+A)";

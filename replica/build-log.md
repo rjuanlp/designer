@@ -148,3 +148,22 @@ re-laid live (height 388); Shift+A removed auto layout keeping positions;
 from 68 to 268 while the other swatches stayed left. Known limits:
 dragging a child inside an auto layout frame snaps back (no reordering by
 drag yet); animated sizes do not re-run layout.
+
+## 2026-12-16 — Package 4 section B: components (branch `codex/layout-components`)
+
+Core (`561b89d`, before the user's new rule): component roles (main, set,
+instance, copy), sync in every transaction, automatic overrides, protected
+instance structure, detach, reset, variants and variant swaps; six contract
+tests passed then (`crates/designer-core/tests/components.rs`), see
+`docs/components-format.md`. Inspector (this commit): "Componente" rows
+(Crear componente, Ctrl+Alt+K; Insertar instancia; Añadir variante;
+instance: Ir al principal, Restablecer cambios, Separar instancia, variant
+property buttons per axis; copies: Parte de una instancia), "Propiedades"
+field for a main's variant values, five new icons.
+
+Codex: `gpt-6-astra` is no longer offered to the ChatGPT account (catalog:
+gpt-reserve, gpt-6-luna, gpt-5.6-terra, gpt-5.6-luna); Claude kept
+implementing. The user asked not to generate executables unless asked, so
+this commit was checked only with `cargo check`/`cargo clippy --workspace
+--all-targets -D warnings` (clean); tests were not run and the app was not
+built or exercised.

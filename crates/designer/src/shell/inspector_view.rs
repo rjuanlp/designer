@@ -27,6 +27,7 @@ impl Field {
             Self::LetterSpacing => strings::LETTER_SPACING,
             Self::Gap => strings::GAP,
             Self::Padding => strings::PADDING,
+            Self::Variants => strings::VARIANTS,
         }
     }
 
@@ -809,6 +810,7 @@ impl Shell {
             }
             rows.push(row(label, buttons.into_any_element()));
         }
+        rows.extend(self.component_rows(&node, parent.as_ref(), palette, cx));
         if matches!(node.kind, NodeKind::Rectangle { .. } | NodeKind::Ellipse) {
             rows.push(command(
                 "convert-path",

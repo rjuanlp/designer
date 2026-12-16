@@ -232,6 +232,7 @@ mod app {
                     KeyBinding::new("ctrl-1", ZoomReset, context),
                     KeyBinding::new("ctrl-shift-k", shell::InsertImage, context),
                     KeyBinding::new("shift-a", shell::ToggleAutoLayout, context),
+                    KeyBinding::new("ctrl-alt-k", shell::CreateComponent, context),
                 ]);
                 cx.bind_keys(
                     ["delete", "backspace", "escape", "shift-a"]
