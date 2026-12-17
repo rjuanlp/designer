@@ -198,6 +198,7 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
     let document = Document {
         assets: Default::default(),
         fonts: Default::default(),
+        styles: Default::default(),
         name,
         pages,
         next_node_id: context.next_node,
@@ -553,6 +554,7 @@ impl ImportContext {
             opacity,
             visible,
             locked,
+            styles: Default::default(),
             layout: Default::default(),
             component: None,
             children,

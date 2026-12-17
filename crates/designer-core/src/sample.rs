@@ -42,6 +42,7 @@ fn node(ids: &mut Ids, name: &str, kind: NodeKind, bounds: Rect, fill: Option<Co
         opacity: 1.0,
         visible: true,
         locked: false,
+        styles: Default::default(),
         component: None,
         layout: Default::default(),
         children: Vec::new(),
@@ -219,6 +220,7 @@ pub fn sample_document() -> Document {
     Document {
         assets: Default::default(),
         fonts: Default::default(),
+        styles: Default::default(),
         name: "Documento de ejemplo".to_owned(),
         pages: vec![
             Page {

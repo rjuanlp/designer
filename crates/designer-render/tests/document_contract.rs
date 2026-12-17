@@ -76,6 +76,7 @@ fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
         opacity: 1.0,
         visible: true,
         locked: false,
+        styles: Default::default(),
         component: None,
         layout: Default::default(),
         children,

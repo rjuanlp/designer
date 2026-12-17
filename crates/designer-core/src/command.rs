@@ -67,6 +67,55 @@ pub enum Operation {
         /// New style.
         style: crate::TextStyle,
     },
+    /// Add a color style; it gets the next free style identifier.
+    AddColorStyle {
+        /// Style name.
+        name: String,
+        /// Color.
+        color: Color,
+    },
+    /// Add a text style; it gets the next free style identifier.
+    AddTextStyle {
+        /// Style name.
+        name: String,
+        /// Typography.
+        style: crate::TextStyle,
+    },
+    /// Rename a color style or change its color; linked layers follow.
+    UpdateColorStyle {
+        /// The style.
+        style: crate::StyleId,
+        /// New name.
+        name: String,
+        /// New color.
+        color: Color,
+    },
+    /// Rename a text style or change its typography; linked layers follow.
+    UpdateTextStyle {
+        /// The style.
+        style: crate::StyleId,
+        /// New name.
+        name: String,
+        /// New typography.
+        text: crate::TextStyle,
+    },
+    /// Delete a style. Layers that used it keep its last value, unlinked.
+    DeleteStyle {
+        /// The style.
+        style: crate::StyleId,
+    },
+    /// Link (or with `None` unlink) a layer's fill, stroke or text to a style.
+    LinkStyle {
+        /// Target page.
+        page: PageId,
+        /// Target layer.
+        node: NodeId,
+        /// Which property.
+        slot: crate::StyleSlot,
+        /// The style, or `None` to unlink.
+        #[serde(default)]
+        style: Option<crate::StyleId>,
+    },
     /// Make a frame a main component.
     CreateComponent {
         /// Target page.
@@ -447,7 +496,13 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 40] = [
+    pub const NAMES: [&'static str; 46] = [
+        "add_color_style",
+        "add_text_style",
+        "update_color_style",
+        "update_text_style",
+        "delete_style",
+        "link_style",
         "create_component",
         "add_instance",
         "detach_instance",
@@ -498,6 +553,8 @@ pub enum CommandError {
     BadImage(String),
     /// A font file is invalid or exceeds a supported limit.
     BadFont(String),
+    /// The style does not exist or is of the wrong kind.
+    UnknownStyle(crate::StyleId),
     /// The change would alter the structure of an instance, which follows
     /// its main component; or a component operation does not apply.
     InsideInstance(NodeId),
@@ -532,6 +589,7 @@ impl fmt::Display for CommandError {
         match self {
             Self::BadImage(reason) => write!(f, "invalid image: {reason}"),
             Self::BadFont(reason) => write!(f, "invalid font: {reason}"),
+            Self::UnknownStyle(id) => write!(f, "style {} does not exist or does not fit", id.0),
             Self::InsideInstance(id) => write!(
                 f,
                 "node {} belongs to an instance or is not a valid component target",
@@ -761,6 +819,22 @@ impl Document {
     ) -> Result<(), CommandError> {
         self.check_instance_structure(operation)?;
         self.apply_inner(operation, affected)?;
+        // Editing a linked property by hand unlinks it from its style.
+        let unlinked = match operation {
+            Operation::SetFill { page, node, .. } => Some((*page, *node, crate::StyleSlot::Fill)),
+            Operation::SetStroke { page, node, .. } => {
+                Some((*page, *node, crate::StyleSlot::Stroke))
+            }
+            Operation::SetTextStyle { page, node, .. } => {
+                Some((*page, *node, crate::StyleSlot::Text))
+            }
+            _ => None,
+        };
+        if let Some((page, node, slot)) = unlinked
+            && let Ok(target) = self.node_mut(page, node)
+        {
+            target.styles.set(slot, None);
+        }
         if let Some((page, node, property)) = operation.overridden_property()
             && let Ok(target) = self.node_mut(page, node)
         {
@@ -776,6 +850,12 @@ impl Document {
     ) -> Result<(), CommandError> {
         use CommandError::{UnknownNode, UnknownPage};
         match operation {
+            Operation::AddColorStyle { .. }
+            | Operation::AddTextStyle { .. }
+            | Operation::UpdateColorStyle { .. }
+            | Operation::UpdateTextStyle { .. }
+            | Operation::DeleteStyle { .. }
+            | Operation::LinkStyle { .. } => return self.apply_style(operation, affected),
             Operation::CreateComponent { .. }
             | Operation::AddInstance { .. }
             | Operation::DetachInstance { .. }
@@ -925,6 +1005,7 @@ impl Document {
                     opacity: 1.0,
                     visible: true,
                     locked: false,
+                    styles: Default::default(),
                     component: None,
                     layout: Default::default(),
                     children: Vec::new(),
@@ -1279,6 +1360,106 @@ impl Document {
         }
     }
 
+    fn apply_style(
+        &mut self,
+        operation: &Operation,
+        affected: &mut Vec<NodeId>,
+    ) -> Result<(), CommandError> {
+        use crate::{StyleSlot, styles::MAX_STYLE_NAME_CHARS};
+        let check_name = |name: &str| {
+            if name.trim().is_empty() || name.chars().count() > MAX_STYLE_NAME_CHARS {
+                Err(CommandError::TextTooLong)
+            } else {
+                Ok(())
+            }
+        };
+        let unknown = |id: crate::StyleId| CommandError::UnknownStyle(id);
+        match operation {
+            Operation::AddColorStyle { name, color } => {
+                check_name(name)?;
+                let id = self.styles.next_id();
+                self.styles.colors.insert(
+                    id,
+                    crate::ColorStyle {
+                        name: name.trim().to_owned(),
+                        color: *color,
+                    },
+                );
+            }
+            Operation::AddTextStyle { name, style } => {
+                check_name(name)?;
+                let id = self.styles.next_id();
+                self.styles.texts.insert(
+                    id,
+                    crate::TextStyleDef {
+                        name: name.trim().to_owned(),
+                        style: style.clone(),
+                    },
+                );
+            }
+            Operation::UpdateColorStyle { style, name, color } => {
+                check_name(name)?;
+                let target = self.styles.colors.get_mut(style).ok_or(unknown(*style))?;
+                target.name = name.trim().to_owned();
+                target.color = *color;
+            }
+            Operation::UpdateTextStyle { style, name, text } => {
+                check_name(name)?;
+                let target = self.styles.texts.get_mut(style).ok_or(unknown(*style))?;
+                target.name = name.trim().to_owned();
+                target.style = text.clone();
+            }
+            Operation::DeleteStyle { style } => {
+                if self.styles.colors.remove(style).is_none()
+                    && self.styles.texts.remove(style).is_none()
+                {
+                    return Err(unknown(*style));
+                }
+                for page in &mut self.pages {
+                    crate::styles::unlink(&mut page.nodes, *style);
+                }
+            }
+            Operation::LinkStyle {
+                page,
+                node,
+                slot,
+                style,
+            } => {
+                if let Some(id) = style {
+                    let fits = match slot {
+                        StyleSlot::Fill | StyleSlot::Stroke => self.styles.colors.contains_key(id),
+                        StyleSlot::Text => self.styles.texts.contains_key(id),
+                    };
+                    if !fits {
+                        return Err(unknown(*id));
+                    }
+                }
+                let target = self.node_mut(*page, *node)?;
+                let applies = match slot {
+                    StyleSlot::Fill => {
+                        !matches!(target.kind, NodeKind::Group | NodeKind::Image { .. })
+                    }
+                    StyleSlot::Stroke => target.stroke.is_some(),
+                    StyleSlot::Text => matches!(target.kind, NodeKind::Text { .. }),
+                };
+                if style.is_some() && !applies {
+                    return Err(CommandError::WrongNodeKind(*node));
+                }
+                target.styles.set(*slot, *style);
+                // A linked copy keeps the value its style gives it.
+                let property = match slot {
+                    StyleSlot::Fill => crate::Overridable::Fill,
+                    StyleSlot::Stroke => crate::Overridable::Stroke,
+                    StyleSlot::Text => crate::Overridable::TextStyle,
+                };
+                crate::components::mark_override(target, property);
+                affected.push(*node);
+            }
+            _ => unreachable!("only style operations are routed here"),
+        }
+        Ok(())
+    }
+
     fn apply_component(
         &mut self,
         operation: &Operation,
@@ -1328,6 +1509,7 @@ impl Document {
                     opacity: source.opacity,
                     visible: true,
                     locked: false,
+                    styles: Default::default(),
                     layout: crate::NodeLayout {
                         auto: source.layout.auto,
                         ..Default::default()
@@ -1454,6 +1636,7 @@ impl Document {
                             opacity: 1.0,
                             visible: true,
                             locked: false,
+                            styles: Default::default(),
                             layout: crate::NodeLayout {
                                 auto: Some(crate::AutoLayout {
                                     gap: 20.0,
@@ -1528,6 +1711,10 @@ impl Document {
         for operation in operations {
             next.apply(operation, &mut affected)?;
         }
+        let styles = next.styles.clone();
+        for page in &mut next.pages {
+            crate::styles::apply(&mut page.nodes, &styles);
+        }
         crate::components::sync(&mut next);
         prepare(&mut next);
         for page in &mut next.pages {
@@ -1574,6 +1761,12 @@ impl Operation {
         "add_font_asset",
         "set_layout",
         "create_component",
+        "add_color_style",
+        "add_text_style",
+        "update_color_style",
+        "update_text_style",
+        "delete_style",
+        "link_style",
         "add_instance",
         "detach_instance",
         "reset_overrides",
@@ -1589,6 +1782,12 @@ impl Operation {
         match self {
             Self::AddFontAsset { .. } => "add_font_asset",
             Self::SetLayout { .. } => "set_layout",
+            Self::AddColorStyle { .. } => "add_color_style",
+            Self::AddTextStyle { .. } => "add_text_style",
+            Self::UpdateColorStyle { .. } => "update_color_style",
+            Self::UpdateTextStyle { .. } => "update_text_style",
+            Self::DeleteStyle { .. } => "delete_style",
+            Self::LinkStyle { .. } => "link_style",
             Self::CreateComponent { .. } => "create_component",
             Self::AddInstance { .. } => "add_instance",
             Self::DetachInstance { .. } => "detach_instance",
@@ -2166,6 +2365,33 @@ mod tests {
     #[test]
     fn operations_round_trip_through_json_with_stable_names() {
         let operations = vec![
+            Operation::AddColorStyle {
+                name: "Primario".into(),
+                color: Color::rgb(1, 2, 3),
+            },
+            Operation::AddTextStyle {
+                name: "Título".into(),
+                style: Default::default(),
+            },
+            Operation::UpdateColorStyle {
+                style: crate::StyleId(1),
+                name: "Primario".into(),
+                color: Color::rgb(1, 2, 3),
+            },
+            Operation::UpdateTextStyle {
+                style: crate::StyleId(2),
+                name: "Título".into(),
+                text: Default::default(),
+            },
+            Operation::DeleteStyle {
+                style: crate::StyleId(1),
+            },
+            Operation::LinkStyle {
+                page: PAGE,
+                node: NodeId(1),
+                slot: crate::StyleSlot::Fill,
+                style: Some(crate::StyleId(1)),
+            },
             Operation::CreateComponent {
                 page: PAGE,
                 node: NodeId(1),

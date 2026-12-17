@@ -141,8 +141,15 @@ pub(crate) fn detach(node: &mut Node) {
 
 fn copy_property(from: &Node, to: &mut Node, property: Overridable) {
     match property {
-        Overridable::Fill => to.fill = from.fill,
-        Overridable::Stroke => to.stroke = from.stroke,
+        // A style link travels with the value it sets.
+        Overridable::Fill => {
+            to.fill = from.fill;
+            to.styles.fill = from.styles.fill;
+        }
+        Overridable::Stroke => {
+            to.stroke = from.stroke;
+            to.styles.stroke = from.styles.stroke;
+        }
         Overridable::Opacity => to.opacity = from.opacity,
         Overridable::Visible => to.visible = from.visible,
         Overridable::Text => {
@@ -153,6 +160,7 @@ fn copy_property(from: &Node, to: &mut Node, property: Overridable) {
             }
         }
         Overridable::TextStyle => {
+            to.styles.text = from.styles.text;
             if let (NodeKind::Text { style: f, .. }, NodeKind::Text { style: t, .. }) =
                 (&from.kind, &mut to.kind)
             {

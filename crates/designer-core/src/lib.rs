@@ -15,6 +15,7 @@ pub mod layout;
 mod model;
 mod prototype;
 mod sample;
+pub mod styles;
 mod text;
 pub use components::{ComponentRole, Overridable};
 pub use fonts::{FontAsset, FontFormat, MAX_FONT_BYTES, MAX_FONTS};
@@ -25,6 +26,7 @@ pub use layout::{
     AutoLayout, HorizontalConstraint, LayoutAlign, LayoutDirection, LayoutJustify, NodeLayout,
     Padding, VerticalConstraint,
 };
+pub use styles::{ColorStyle, StyleId, StyleRefs, StyleSlot, Styles, TextStyleDef};
 pub use text::*;
 
 pub use animation::{

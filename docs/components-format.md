@@ -34,3 +34,19 @@ Operations: `create_component`, `add_instance`, `detach_instance`,
 `reset_overrides`, `set_variant_properties`, `set_instance_main`,
 `add_variant` (wraps a main outside a set in a new auto layout set and
 numbers the variants with a `Variante` property).
+
+# Local styles (schema 7)
+
+`document.styles` holds `colors` (`{ name, color }`) and `texts`
+(`{ name, style }`), keyed by a style id shared by both kinds. A layer's
+`styles` object links `fill`, `stroke` (color styles) and `text` (a text
+style). Every transaction first copies each linked style's value into the
+layer (a text keeps its own box mode), then rebuilds instances and resolves
+layout, so editing a style updates every linked layer and instance. Setting
+a linked fill, stroke or text style by hand unlinks it; deleting a style
+keeps the layers' values and removes the links. In an instance, linking a
+copy is an override and the link travels with it.
+
+Operations: `add_color_style`, `add_text_style`, `update_color_style`,
+`update_text_style`, `delete_style`, `link_style` (with `style: null` to
+unlink).
