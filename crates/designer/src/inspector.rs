@@ -1200,7 +1200,15 @@ mod tests {
             if matches!(field, Field::Gap | Field::Padding) {
                 n.layout.auto = Some(designer_core::AutoLayout::default());
             }
-            n.kind = if matches!(field, Field::Clips | Field::Gap | Field::Padding) {
+            if field == Field::Variants {
+                n.component = Some(ComponentRole::Main {
+                    properties: [("Estado".to_owned(), "Normal".to_owned())].into(),
+                });
+            }
+            n.kind = if matches!(
+                field,
+                Field::Clips | Field::Gap | Field::Padding | Field::Variants
+            ) {
                 NodeKind::Frame {
                     clips_content: true,
                 }
