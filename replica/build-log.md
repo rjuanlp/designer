@@ -183,3 +183,19 @@ failed compiling tests with gpui items unresolved in unchanged files
 (transient incremental-cache failure after clippy had passed); the rerun
 exited 0. Not yet exercised in the running app (the access request to
 designer.exe expired unanswered).
+
+## 2026-12-16 — Package 4 section D: MCP coverage and Figma import
+
+Figma structured import now maps auto layout (direction, item spacing,
+padding, alignment, distribution, hug via sizing modes; children's
+layoutGrow/layoutAlign/layoutSizing FILL and absolute positioning),
+constraints, COMPONENT/COMPONENT_SET (variant properties from
+"Prop=Value" names), INSTANCE (linked to its component; layers linked by
+the `I<instance>;<layer>` id, differences recorded as overrides; a
+component missing from the file leaves a frame and a warning) and local
+fill/stroke/text styles (created from their first use and linked). MCP
+capabilities list the new operations and no longer report components,
+styles, auto layout or text rendering as unsupported. New contract test
+`crates/designer-engine/tests/figma_components.rs` also edits the imported
+main and checks the instance follows while keeping its text.
+`scripts\verify.ps1`: exit 0.

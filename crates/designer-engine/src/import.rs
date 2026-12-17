@@ -1,7 +1,7 @@
 //! Import the supported subset of Figma's structured file JSON.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     error::Error,
     fmt, fs,
     io::{self, Read},
@@ -143,6 +143,8 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         next_node: 1,
         report: ImportReport::default(),
         source_ids: HashSet::new(),
+        instances: Vec::new(),
+        styled: Vec::new(),
     };
     let mut pages = Vec::with_capacity(source_pages.len());
     for (index, source_page) in source_pages.iter().enumerate() {
@@ -195,7 +197,7 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         );
         name = name.chars().take(MAX_NAME_CHARS).collect();
     }
-    let document = Document {
+    let mut document = Document {
         assets: Default::default(),
         fonts: Default::default(),
         styles: Default::default(),
@@ -203,6 +205,8 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         pages,
         next_node_id: context.next_node,
     };
+    context.resolve_components(&mut document);
+    context.resolve_styles(&mut document, &root);
     document.validate().map_err(ImportError::InvalidDocument)?;
     Ok(ImportResult {
         document,
@@ -214,6 +218,10 @@ struct ImportContext {
     next_node: u64,
     report: ImportReport,
     source_ids: HashSet<String>,
+    /// Instances and the Figma id of their component, resolved at the end.
+    instances: Vec<(NodeId, String)>,
+    /// Layers that use a Figma style: layer, slot and Figma style id.
+    styled: Vec<(NodeId, designer_core::StyleSlot, String)>,
 }
 
 impl ImportContext {
@@ -395,15 +403,6 @@ impl ImportContext {
                 NodeKind::Group
             }
         };
-        if matches!(
-            kind_name.as_str(),
-            "COMPONENT" | "INSTANCE" | "COMPONENT_SET"
-        ) {
-            self.warn(
-                source_path,
-                "Las referencias a componentes y sus propiedades no se importan.".to_owned(),
-            );
-        }
         if source.get("effects").is_some_and(|effects| {
             effects
                 .as_array()
@@ -418,12 +417,6 @@ impl ImportContext {
             self.warn(
                 source_path,
                 "La rotación se aproxima con los límites absolutos del nodo.".to_owned(),
-            );
-        }
-        if source.get("layoutMode").is_some() || source.get("constraints").is_some() {
-            self.warn(
-                source_path,
-                "Las reglas de auto-layout y constraints no se importan.".to_owned(),
             );
         }
         if source
@@ -520,6 +513,44 @@ impl ImportContext {
             .get("locked")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let frame = matches!(kind, NodeKind::Frame { .. });
+        let mut layout = designer_core::NodeLayout {
+            auto: if frame {
+                self.auto_layout(source, source_path)
+            } else {
+                None
+            },
+            ..Default::default()
+        };
+        self.constraints(source, &mut layout);
+        let component = match kind_name.as_str() {
+            "COMPONENT" => Some(designer_core::ComponentRole::Main {
+                properties: Default::default(),
+            }),
+            "COMPONENT_SET" => Some(designer_core::ComponentRole::Set),
+            "INSTANCE" => {
+                match string(source, "componentId") {
+                    Some(component) => self.instances.push((id, component)),
+                    None => self.warn(
+                        source_path,
+                        "La instancia no indica su componente y se importó como marco.".to_owned(),
+                    ),
+                }
+                None
+            }
+            _ => None,
+        };
+        for (key, slot) in [
+            ("fill", designer_core::StyleSlot::Fill),
+            ("fills", designer_core::StyleSlot::Fill),
+            ("stroke", designer_core::StyleSlot::Stroke),
+            ("strokes", designer_core::StyleSlot::Stroke),
+            ("text", designer_core::StyleSlot::Text),
+        ] {
+            if let Some(style) = source["styles"][key].as_str() {
+                self.styled.push((id, slot, style.to_owned()));
+            }
+        }
         let children = match source.get("children") {
             Some(value) => value
                 .as_array()
@@ -540,6 +571,12 @@ impl ImportContext {
                 }),
             None => Vec::new(),
         };
+        let mut children = children;
+        if let (Some(auto), Some(sources)) = (layout.auto, source["children"].as_array()) {
+            for (child, child_source) in children.iter_mut().zip(sources) {
+                child_fill(&mut child.layout, auto.direction, child_source);
+            }
+        }
         Ok(Node {
             stroke: if matches!(kind, NodeKind::Group) {
                 None
@@ -555,8 +592,8 @@ impl ImportContext {
             visible,
             locked,
             styles: Default::default(),
-            layout: Default::default(),
-            component: None,
+            layout,
+            component,
             children,
         })
     }
@@ -694,6 +731,388 @@ impl ImportContext {
             });
         } else {
             self.report.omitted_warnings += 1;
+        }
+    }
+}
+
+/// Fill and absolute settings of a child of an auto layout frame.
+fn child_fill(
+    layout: &mut designer_core::NodeLayout,
+    direction: designer_core::LayoutDirection,
+    source: &Value,
+) {
+    use designer_core::LayoutDirection;
+    let grows = number(source, "layoutGrow").is_some_and(|g| g > 0.0);
+    let stretches = source["layoutAlign"].as_str() == Some("STRETCH");
+    let (main_fill, cross_fill) = (grows, stretches);
+    match direction {
+        LayoutDirection::Horizontal => {
+            layout.fill_width = main_fill;
+            layout.fill_height = cross_fill;
+        }
+        LayoutDirection::Vertical => {
+            layout.fill_height = main_fill;
+            layout.fill_width = cross_fill;
+        }
+    }
+    // Newer files say it directly.
+    if source["layoutSizingHorizontal"].as_str() == Some("FILL") {
+        layout.fill_width = true;
+    }
+    if source["layoutSizingVertical"].as_str() == Some("FILL") {
+        layout.fill_height = true;
+    }
+    if source["layoutPositioning"].as_str() == Some("ABSOLUTE") {
+        layout.absolute = true;
+        layout.fill_width = false;
+        layout.fill_height = false;
+    }
+}
+
+/// Figma's variant names read as "Property=Value, Property=Value".
+fn variant_properties(name: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let mut properties = std::collections::BTreeMap::new();
+    for pair in name.split(',') {
+        let (key, value) = pair.split_once('=')?;
+        let (key, value) = (key.trim(), value.trim());
+        if key.is_empty() || value.is_empty() {
+            return None;
+        }
+        properties.insert(key.to_owned(), value.to_owned());
+    }
+    designer_core::components::valid_properties(&properties).then_some(properties)
+}
+
+/// The Figma id of the main component's layer an instance layer copies:
+/// the last part of "I<instance>;<layer>".
+fn copied_source(figma_id: &str) -> Option<&str> {
+    figma_id
+        .strip_prefix('I')
+        .and_then(|rest| rest.rsplit(';').next())
+}
+
+impl ImportContext {
+    fn auto_layout(&mut self, source: &Value, path: &str) -> Option<designer_core::AutoLayout> {
+        use designer_core::{AutoLayout, LayoutAlign, LayoutDirection, LayoutJustify, Padding};
+        let direction = match source["layoutMode"].as_str()? {
+            "HORIZONTAL" => LayoutDirection::Horizontal,
+            "VERTICAL" => LayoutDirection::Vertical,
+            _ => return None,
+        };
+        if source["layoutWrap"].as_str() == Some("WRAP") {
+            self.warn(
+                path,
+                "El auto layout con ajuste de línea se importa en una sola fila.".to_owned(),
+            );
+        }
+        let spacing = |key: &str| {
+            number(source, key)
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0)
+                .clamp(0.0, designer_core::layout::MAX_SPACING)
+        };
+        let gap = number(source, "itemSpacing")
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            .clamp(
+                -designer_core::layout::MAX_SPACING,
+                designer_core::layout::MAX_SPACING,
+            );
+        let justify = match source["primaryAxisAlignItems"].as_str() {
+            Some("CENTER") => LayoutJustify::Center,
+            Some("MAX") => LayoutJustify::End,
+            Some("SPACE_BETWEEN") => LayoutJustify::SpaceBetween,
+            _ => LayoutJustify::Start,
+        };
+        let align = match source["counterAxisAlignItems"].as_str() {
+            Some("CENTER") => LayoutAlign::Center,
+            Some("MAX") => LayoutAlign::End,
+            Some("BASELINE") => {
+                self.warn(
+                    path,
+                    "La alineación por línea base se importa como alineación al inicio.".to_owned(),
+                );
+                LayoutAlign::Start
+            }
+            _ => LayoutAlign::Start,
+        };
+        let hug = |mode: Option<&str>, sizing: Option<&str>| {
+            sizing == Some("HUG") || (sizing.is_none() && mode == Some("AUTO"))
+        };
+        let hug_main = hug(
+            source["primaryAxisSizingMode"].as_str(),
+            match direction {
+                LayoutDirection::Horizontal => source["layoutSizingHorizontal"].as_str(),
+                LayoutDirection::Vertical => source["layoutSizingVertical"].as_str(),
+            },
+        );
+        let hug_cross = hug(
+            source["counterAxisSizingMode"].as_str(),
+            match direction {
+                LayoutDirection::Horizontal => source["layoutSizingVertical"].as_str(),
+                LayoutDirection::Vertical => source["layoutSizingHorizontal"].as_str(),
+            },
+        );
+        let (hug_width, hug_height) = match direction {
+            LayoutDirection::Horizontal => (hug_main, hug_cross),
+            LayoutDirection::Vertical => (hug_cross, hug_main),
+        };
+        Some(AutoLayout {
+            direction,
+            gap,
+            padding: Padding {
+                top: spacing("paddingTop"),
+                right: spacing("paddingRight"),
+                bottom: spacing("paddingBottom"),
+                left: spacing("paddingLeft"),
+            },
+            align,
+            justify,
+            hug_width,
+            hug_height,
+        })
+    }
+
+    fn constraints(&mut self, source: &Value, layout: &mut designer_core::NodeLayout) {
+        use designer_core::{HorizontalConstraint as H, VerticalConstraint as V};
+        let constraints = &source["constraints"];
+        layout.horizontal = match constraints["horizontal"].as_str() {
+            Some("RIGHT") => H::Right,
+            Some("LEFT_RIGHT") => H::LeftRight,
+            Some("CENTER") => H::Center,
+            Some("SCALE") => H::Scale,
+            _ => H::Left,
+        };
+        layout.vertical = match constraints["vertical"].as_str() {
+            Some("BOTTOM") => V::Bottom,
+            Some("TOP_BOTTOM") => V::TopBottom,
+            Some("CENTER") => V::Center,
+            Some("SCALE") => V::Scale,
+            _ => V::Top,
+        };
+    }
+
+    /// Link instances to their components and their layers to the layers
+    /// they copy, recording what differs as overrides. Variant properties
+    /// come from the names of components inside sets.
+    fn resolve_components(&mut self, document: &mut Document) {
+        use designer_core::{ComponentRole, Overridable};
+        let by_figma: HashMap<String, NodeId> = self
+            .report
+            .id_map
+            .iter()
+            .map(|m| (m.source_id.clone(), m.node))
+            .collect();
+        let figma_of: HashMap<NodeId, String> = self
+            .report
+            .id_map
+            .iter()
+            .map(|m| (m.node, m.source_id.clone()))
+            .collect();
+        // Variant properties from names inside sets.
+        for page in &mut document.pages {
+            fn sets(nodes: &mut [Node]) {
+                for node in nodes {
+                    if matches!(node.component, Some(ComponentRole::Set)) {
+                        for child in &mut node.children {
+                            if let (Some(ComponentRole::Main { properties }), Some(parsed)) =
+                                (&mut child.component, variant_properties(&child.name))
+                            {
+                                *properties = parsed;
+                            }
+                        }
+                    }
+                    sets(&mut node.children);
+                }
+            }
+            sets(&mut page.nodes);
+        }
+        // Mains by id, to compare instance layers against.
+        let mut mains: HashMap<NodeId, Node> = HashMap::new();
+        for page in &document.pages {
+            fn collect(nodes: &[Node], out: &mut HashMap<NodeId, Node>) {
+                for node in nodes {
+                    if matches!(node.component, Some(ComponentRole::Main { .. })) {
+                        out.insert(node.id, node.clone());
+                    }
+                    collect(&node.children, out);
+                }
+            }
+            collect(&page.nodes, &mut mains);
+        }
+        fn find(node: &Node, id: NodeId) -> Option<&Node> {
+            if node.id == id {
+                return Some(node);
+            }
+            node.children.iter().find_map(|c| find(c, id))
+        }
+        let instances = std::mem::take(&mut self.instances);
+        for (instance, component) in instances {
+            let main = by_figma
+                .get(&component)
+                .copied()
+                .filter(|id| mains.contains_key(id));
+            let Some(page) = document
+                .pages
+                .iter_mut()
+                .find(|p| p.node(instance).is_some())
+            else {
+                continue;
+            };
+            let Some(main) = main else {
+                let name = page
+                    .node(instance)
+                    .map(|n| n.name.clone())
+                    .unwrap_or_default();
+                self.warn(
+                    &name,
+                    "El componente de esta instancia no está en el archivo; se importó como marco."
+                        .to_owned(),
+                );
+                continue;
+            };
+            let main_node = &mains[&main];
+            // An instance inside its own main cannot be represented.
+            if find(main_node, instance).is_some() {
+                continue;
+            }
+            let node = page.node_mut(instance).expect("found above");
+            node.component = Some(ComponentRole::Instance {
+                main,
+                overridden: Default::default(),
+            });
+            fn link(
+                nodes: &mut [Node],
+                main: &Node,
+                figma_of: &HashMap<NodeId, String>,
+                by_figma: &HashMap<String, NodeId>,
+            ) {
+                for node in nodes {
+                    let source = figma_of
+                        .get(&node.id)
+                        .and_then(|f| copied_source(f))
+                        .and_then(|s| by_figma.get(s))
+                        .copied()
+                        .filter(|s| find(main, *s).is_some());
+                    match source {
+                        Some(source) => {
+                            let original = find(main, source).expect("checked");
+                            let mut overridden = std::collections::BTreeSet::new();
+                            if node.fill != original.fill {
+                                overridden.insert(Overridable::Fill);
+                            }
+                            if node.stroke != original.stroke {
+                                overridden.insert(Overridable::Stroke);
+                            }
+                            if node.opacity != original.opacity {
+                                overridden.insert(Overridable::Opacity);
+                            }
+                            if node.visible != original.visible {
+                                overridden.insert(Overridable::Visible);
+                            }
+                            if let (
+                                NodeKind::Text {
+                                    content: a,
+                                    style: s,
+                                },
+                                NodeKind::Text {
+                                    content: b,
+                                    style: t,
+                                },
+                            ) = (&node.kind, &original.kind)
+                            {
+                                if a != b {
+                                    overridden.insert(Overridable::Text);
+                                }
+                                if s != t {
+                                    overridden.insert(Overridable::TextStyle);
+                                }
+                            }
+                            node.component = Some(ComponentRole::Copy { source, overridden });
+                            link(&mut node.children, main, figma_of, by_figma);
+                        }
+                        // Not linked: the next edit rebuilds it from the main.
+                        None => node.component = None,
+                    }
+                }
+            }
+            link(&mut node.children, main_node, &figma_of, &by_figma);
+        }
+    }
+
+    /// Create the local styles layers use, from the first layer using each,
+    /// and link the layers.
+    fn resolve_styles(&mut self, document: &mut Document, root: &Value) {
+        use designer_core::{ColorStyle, StyleId, StyleSlot, TextStyleDef};
+        let mut ids: HashMap<String, StyleId> = HashMap::new();
+        let styled = std::mem::take(&mut self.styled);
+        for (node_id, slot, figma) in styled {
+            let name = root["styles"][&figma]["name"]
+                .as_str()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(&figma)
+                .chars()
+                .take(designer_core::styles::MAX_STYLE_NAME_CHARS)
+                .collect::<String>();
+            let Some(page) = document
+                .pages
+                .iter_mut()
+                .find(|p| p.node(node_id).is_some())
+            else {
+                continue;
+            };
+            let node = page.node_mut(node_id).expect("found above");
+            let id = match ids.get(&figma) {
+                Some(id) => *id,
+                None => {
+                    let id = document.styles.next_id();
+                    let created = match (slot, &node.kind) {
+                        (StyleSlot::Text, NodeKind::Text { style, .. }) => {
+                            document.styles.texts.insert(
+                                id,
+                                TextStyleDef {
+                                    name,
+                                    style: style.clone(),
+                                },
+                            );
+                            true
+                        }
+                        (StyleSlot::Fill, _) => node.fill.is_some_and(|color| {
+                            document
+                                .styles
+                                .colors
+                                .insert(id, ColorStyle { name, color });
+                            true
+                        }),
+                        (StyleSlot::Stroke, _) => node.stroke.is_some_and(|s| {
+                            document.styles.colors.insert(
+                                id,
+                                ColorStyle {
+                                    name,
+                                    color: s.color,
+                                },
+                            );
+                            true
+                        }),
+                        _ => false,
+                    };
+                    if !created {
+                        continue;
+                    }
+                    ids.insert(figma, id);
+                    id
+                }
+            };
+            let fits = match slot {
+                StyleSlot::Text => document.styles.texts.contains_key(&id),
+                StyleSlot::Fill => document.styles.colors.contains_key(&id) && node.fill.is_some(),
+                StyleSlot::Stroke => {
+                    document.styles.colors.contains_key(&id) && node.stroke.is_some()
+                }
+            };
+            if fits {
+                node.styles.set(slot, Some(id));
+            }
         }
     }
 }
@@ -854,7 +1273,6 @@ mod tests {
             "rotación",
             "opacidad se limitó",
             "strokeWeight",
-            "auto-layout",
             "componentes incompletos",
             "Solo se importa",
             "máscaras",
@@ -935,6 +1353,8 @@ mod tests {
             next_node: 1,
             report: ImportReport::default(),
             source_ids: HashSet::new(),
+            instances: Vec::new(),
+            styled: Vec::new(),
         };
         for index in 0..MAX_WARNINGS + 3 {
             context.warn("page/node", format!("warning {index}"));
