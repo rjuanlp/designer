@@ -23,7 +23,7 @@ Instrucciones posteriores del usuario, todas vigentes:
 | 1 | Editor base: identidad, operaciones nuevas, recorte de marcos, inspector editable, iconos, zoom/pan, flechas, preferencias, recuperación | **hecho** (fusionado; ver abajo) |
 | 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **implementado, pendiente de prueba real** (rama `codex/paths-and-strokes`) |
 | 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **A, B, C y D implementadas, pendiente de prueba real** (rama `codex/text-and-images`) |
-| 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | sin empezar |
+| 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | **A–D implementadas**; falta probar componentes y estilos en la app (rama `codex/layout-components`) |
 | 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | sin empezar |
 
 Los encargos redactados para Codex (paquete 1 completo y la sección del
@@ -196,6 +196,32 @@ Pendiente del paquete 3:
    Guardar como.
 6. MCP: las operaciones nuevas ya están en las capacidades, pero no hay
    herramienta MCP específica para insertar imágenes desde un archivo.
+
+## Paquete 4: estado (rama `codex/layout-components`, sale de `codex/text-and-images`, sin fusionar)
+
+Commits: `f4c4e0a` y `65b0dbe` (A: auto layout y restricciones; probado en la
+app con entrada simulada), `561b89d`, `6e38f6f`, `236e6f8` (B: componentes,
+variantes e instancias), `4e4fdc1`, `c20e7f9` (C: estilos locales y pantalla
+Componentes S03), `c6803a6` (D: importación Figma de todo ello y capacidades
+MCP). Formato en `docs/layout-format.md` y `docs/components-format.md`
+(esquema 7). `verify.ps1` verde.
+
+Implementado por Claude: Codex se quedó sin cuota y después dejó de ofrecer
+`gpt-6-astra` a la cuenta (catálogo: gpt-reserve, gpt-6-luna,
+gpt-5.6-terra, gpt-5.6-luna). Decidir con el usuario si se delega en otro
+modelo; `CLAUDE.md` sigue pidiendo Astra.
+
+Pendiente del paquete 4:
+
+1. Probar componentes, variantes, instancias, estilos y la pantalla
+   Componentes en la app (la solicitud de acceso caducó sin respuesta).
+2. Reordenar arrastrando dentro de un auto layout; ajuste de línea (wrap).
+3. Las instancias se reconstruyen en cada transacción: medir el coste con
+   muchos componentes en el benchmark del paquete 5.
+4. Prueba con entrada real del usuario (paquetes 2, 3 y 4).
+
+Regla nueva del usuario (2026-12-16): no prepararle ejecutables ni zips salvo
+que los pida; compilar para probar sí.
 
 ## Decisiones de diseño para los paquetes siguientes
 

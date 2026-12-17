@@ -60,3 +60,13 @@ inspector's numeric fields (drag right to increase, left to decrease).
 After package 5 and before the release review, a visual polish pass over the
 whole interface (depth, hierarchy, interaction states, spacing) was requested
 by the user: the current UI looks too flat.
+
+Package 4 (branch `codex/layout-components`, implemented, awaiting checks in
+the running app): auto layout and resize constraints (schema 7); main
+components, variant sets and instances rebuilt in every transaction with
+automatic overrides, detach, reset and variant swaps; local color and text
+styles linked from layers; the Components screen (S03) with components,
+styles, missing dependencies and overrides; Figma import of all of the
+above; MCP capabilities cover the new operations. Auto layout was exercised
+in the GUI with simulated input; components and styles so far only by
+contract tests.
