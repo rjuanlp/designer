@@ -312,3 +312,188 @@ pub(super) fn inspector_row(
         .child(div().flex_1().min_w_0().child(value))
         .into_any_element()
 }
+
+impl Shell {
+    fn style_ops(&mut self, ops: Vec<Operation>, cx: &mut Context<Self>) {
+        if let Err(error) = self.session.apply(&ops) {
+            self.status = Some(strings::change_failed(&error).into());
+        }
+        self.redraw(cx);
+    }
+
+    /// Create a style from a layer's current value and link the layer to it,
+    /// as one transaction.
+    fn create_style(&mut self, id: NodeId, slot: designer_core::StyleSlot, cx: &mut Context<Self>) {
+        use designer_core::StyleSlot;
+        let document = self.session.document();
+        let Some(node) = document.page(self.page).and_then(|p| p.node(id)) else {
+            return;
+        };
+        let style = document.styles.next_id();
+        let add = match (slot, &node.kind) {
+            (StyleSlot::Text, NodeKind::Text { style: text, .. }) => Operation::AddTextStyle {
+                name: strings::new_style_name("Texto", document.styles.texts.len() + 1),
+                style: text.clone(),
+            },
+            (StyleSlot::Fill, _) => match node.fill {
+                Some(color) => Operation::AddColorStyle {
+                    name: strings::new_style_name("Color", document.styles.colors.len() + 1),
+                    color,
+                },
+                None => return,
+            },
+            (StyleSlot::Stroke, _) => match node.stroke {
+                Some(stroke) => Operation::AddColorStyle {
+                    name: strings::new_style_name("Color", document.styles.colors.len() + 1),
+                    color: stroke.color,
+                },
+                None => return,
+            },
+            _ => return,
+        };
+        let page = self.page;
+        self.style_ops(
+            vec![
+                add,
+                Operation::LinkStyle {
+                    page,
+                    node: id,
+                    slot,
+                    style: Some(style),
+                },
+            ],
+            cx,
+        );
+    }
+
+    /// Inspector rows linking the fill, stroke and text to local styles.
+    pub(super) fn style_rows(
+        &self,
+        node: &Node,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        use designer_core::StyleSlot;
+        let styles = &self.session.document().styles;
+        let id = node.id;
+        let enabled = !node.locked;
+        let mut rows = Vec::new();
+        let slots = [
+            (
+                StyleSlot::Fill,
+                strings::FILL_STYLE,
+                inspector::Field::Fill.available(node) && node.fill.is_some(),
+            ),
+            (
+                StyleSlot::Stroke,
+                strings::STROKE_STYLE,
+                node.stroke.is_some(),
+            ),
+            (
+                StyleSlot::Text,
+                strings::TEXT_STYLE,
+                matches!(node.kind, NodeKind::Text { .. }),
+            ),
+        ];
+        for (slot, label, shown) in slots {
+            if !shown {
+                continue;
+            }
+            let page = self.page;
+            let link = move |style: Option<designer_core::StyleId>| Operation::LinkStyle {
+                page,
+                node: id,
+                slot,
+                style,
+            };
+            let mut items: Vec<AnyElement> = Vec::new();
+            if let Some(linked) = node.styles.get(slot) {
+                let name = styles
+                    .colors
+                    .get(&linked)
+                    .map(|s| s.name.clone())
+                    .or_else(|| styles.texts.get(&linked).map(|s| s.name.clone()))
+                    .unwrap_or_default();
+                items.push(div().child(name).into_any_element());
+                items.push(command(
+                    SharedString::from(format!("unlink-{slot:?}")),
+                    Icon::Detach,
+                    strings::UNLINK_STYLE,
+                    enabled,
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.style_ops(vec![link(None)], cx)),
+                ));
+            } else {
+                if slot == StyleSlot::Text {
+                    for (style_id, style) in &styles.texts {
+                        let style_id = *style_id;
+                        let element = button(
+                            SharedString::from(format!("text-style-{}", style_id.0)),
+                            style.name.clone(),
+                            palette,
+                            false,
+                        );
+                        items.push(if enabled {
+                            element
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.style_ops(vec![link(Some(style_id))], cx)
+                                }))
+                                .into_any_element()
+                        } else {
+                            element.into_any_element()
+                        });
+                    }
+                } else {
+                    for (style_id, style) in &styles.colors {
+                        let style_id = *style_id;
+                        let c = style.color;
+                        let swatch = div()
+                            .id(SharedString::from(format!(
+                                "color-style-{slot:?}-{}",
+                                style_id.0
+                            )))
+                            .flex_none()
+                            .size(px(metrics::SWATCH + metrics::SPACE_XS))
+                            .rounded(px(metrics::SPACE_XS))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb((u32::from(c.r) << 16)
+                                | (u32::from(c.g) << 8)
+                                | u32::from(c.b)))
+                            .tooltip(tooltip(style.name.clone(), palette));
+                        items.push(if enabled {
+                            swatch
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.style_ops(vec![link(Some(style_id))], cx)
+                                }))
+                                .into_any_element()
+                        } else {
+                            swatch.into_any_element()
+                        });
+                    }
+                }
+                items.push(command(
+                    SharedString::from(format!("create-style-{slot:?}")),
+                    Icon::Plus,
+                    strings::CREATE_STYLE,
+                    enabled,
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.create_style(id, slot, cx)),
+                ));
+            }
+            rows.push(inspector_row(
+                SharedString::from(label),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(metrics::SPACE_XS))
+                    .children(items)
+                    .into_any_element(),
+                palette,
+            ));
+        }
+        rows
+    }
+}

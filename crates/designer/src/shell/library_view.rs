@@ -1,0 +1,427 @@
+//! The Components screen (S03): the document's local design system —
+//! components, color and text styles, instances whose main is missing and
+//! instances with overrides.
+use super::*;
+use crate::text_field::view::FieldView;
+use designer_core::{ComponentRole, StyleId};
+
+/// What an editable style field changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StyleField {
+    Name,
+    Color,
+}
+
+/// One instance found while scanning the document.
+struct InstanceInfo {
+    page: PageId,
+    id: NodeId,
+    name: String,
+    main: NodeId,
+    overrides: usize,
+}
+
+fn count_overrides(node: &Node) -> usize {
+    node.component
+        .as_ref()
+        .and_then(ComponentRole::overridden)
+        .map_or(0, |o| o.len())
+        + node.children.iter().map(count_overrides).sum::<usize>()
+}
+
+fn scan(
+    page: PageId,
+    nodes: &[Node],
+    mains: &mut Vec<(PageId, Node)>,
+    instances: &mut Vec<InstanceInfo>,
+) {
+    for node in nodes {
+        match &node.component {
+            Some(ComponentRole::Main { .. }) => mains.push((page, node.clone())),
+            Some(ComponentRole::Instance { main, .. }) => instances.push(InstanceInfo {
+                page,
+                id: node.id,
+                name: node.name.clone(),
+                main: *main,
+                overrides: count_overrides(node),
+            }),
+            _ => {}
+        }
+        // Instances nested in mains and sets are listed too.
+        if !matches!(node.component, Some(ComponentRole::Copy { .. })) {
+            scan(page, &node.children, mains, instances);
+        }
+    }
+}
+
+impl Shell {
+    /// Keep one name field (and, for colors, one hex field) per style.
+    pub(super) fn sync_style_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen != Screen::Components {
+            self.style_fields.clear();
+            return;
+        }
+        let styles = self.session.document().styles.clone();
+        let wanted: Vec<(StyleId, StyleField, String)> = styles
+            .colors
+            .iter()
+            .flat_map(|(id, s)| {
+                [
+                    (*id, StyleField::Name, s.name.clone()),
+                    (*id, StyleField::Color, s.color.hex()),
+                ]
+            })
+            .chain(
+                styles
+                    .texts
+                    .iter()
+                    .map(|(id, s)| (*id, StyleField::Name, s.name.clone())),
+            )
+            .collect();
+        self.style_fields
+            .retain(|(id, field, _)| wanted.iter().any(|(w, f, _)| w == id && f == field));
+        let palette = self.palette();
+        for (id, field, value) in wanted {
+            if let Some((_, _, view)) = self
+                .style_fields
+                .iter()
+                .find(|(i, f, _)| *i == id && *f == field)
+            {
+                view.update(cx, |v, _| v.sync(value, palette));
+                continue;
+            }
+            let shell = cx.weak_entity();
+            let view = cx.new(|cx| {
+                FieldView::new(value, palette, window, cx, move |text, _, cx| {
+                    shell
+                        .update(cx, |this, cx| this.commit_style_field(id, field, &text, cx))
+                        .unwrap_or(text)
+                })
+            });
+            self.style_fields.push((id, field, view));
+        }
+    }
+
+    /// Commit a style name or color typed in the Components screen; returns
+    /// the value to show.
+    fn commit_style_field(
+        &mut self,
+        id: StyleId,
+        field: StyleField,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let styles = &self.session.document().styles;
+        let op = if let Some(style) = styles.colors.get(&id) {
+            let mut name = style.name.clone();
+            let mut color = style.color;
+            match field {
+                StyleField::Name => name = text.trim().to_owned(),
+                StyleField::Color => match crate::inspector::parse_color(text) {
+                    Some(c) => color = c,
+                    None => {
+                        self.status = Some(strings::INVALID_PROPERTY.into());
+                        cx.notify();
+                        return style.color.hex();
+                    }
+                },
+            }
+            Operation::UpdateColorStyle {
+                style: id,
+                name,
+                color,
+            }
+        } else if let Some(style) = styles.texts.get(&id) {
+            Operation::UpdateTextStyle {
+                style: id,
+                name: text.trim().to_owned(),
+                text: style.style.clone(),
+            }
+        } else {
+            return text.to_owned();
+        };
+        if let Err(error) = self.session.apply(&[op]) {
+            self.status = Some(strings::change_failed(&error).into());
+        }
+        self.redraw(cx);
+        let styles = &self.session.document().styles;
+        match (field, styles.colors.get(&id), styles.texts.get(&id)) {
+            (StyleField::Color, Some(s), _) => s.color.hex(),
+            (StyleField::Name, Some(s), _) => s.name.clone(),
+            (_, _, Some(s)) => s.name.clone(),
+            _ => text.to_owned(),
+        }
+    }
+
+    fn apply_library_op(&mut self, op: Operation, cx: &mut Context<Self>) {
+        if let Err(error) = self.session.apply(&[op]) {
+            self.status = Some(strings::change_failed(&error).into());
+        }
+        self.redraw(cx);
+    }
+
+    /// Show a layer in the Design screen.
+    fn reveal(&mut self, page: PageId, id: NodeId, cx: &mut Context<Self>) {
+        self.page = page;
+        self.selection = Some(id);
+        self.select_screen(Screen::Design, cx);
+    }
+
+    /// The Components screen.
+    pub(super) fn library(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let document = self.session.document();
+        let mut mains = Vec::new();
+        let mut instances = Vec::new();
+        for page in &document.pages {
+            scan(page.id, &page.nodes, &mut mains, &mut instances);
+        }
+        let mut usage = std::collections::BTreeMap::new();
+        for page in &document.pages {
+            designer_core::styles::usage(&page.nodes, &mut usage);
+        }
+        let page_name = |id: PageId| {
+            document
+                .page(id)
+                .map_or_else(String::new, |p| p.name.clone())
+        };
+        let heading = |label: &'static str| div().pt(px(metrics::SPACE_M)).child(label);
+        let line = || {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(metrics::SPACE_S))
+                .py(px(metrics::SPACE_XS))
+        };
+        let mut frame = self.page_frame(Screen::Components.label());
+        if mains.is_empty() && document.styles.is_empty() && instances.is_empty() {
+            return frame
+                .child(div().child(strings::LIBRARY_EMPTY))
+                .child(muted(strings::LIBRARY_EMPTY_HINT, palette));
+        }
+
+        frame = frame.child(heading(strings::LIBRARY_COMPONENTS));
+        if mains.is_empty() {
+            frame = frame.child(muted(strings::LIBRARY_NO_COMPONENTS, palette));
+        }
+        for (index, (page, main)) in mains.iter().enumerate() {
+            let (page, id) = (*page, main.id);
+            let used = instances.iter().filter(|i| i.main == id).count();
+            let properties = match &main.component {
+                Some(ComponentRole::Main { properties }) if !properties.is_empty() => {
+                    crate::inspector::variant_label(properties)
+                }
+                _ => String::new(),
+            };
+            frame = frame.child(
+                line()
+                    .child(div().child(main.name.clone()))
+                    .child(muted(properties, palette))
+                    .child(muted(
+                        strings::library_place(&page_name(page), used),
+                        palette,
+                    ))
+                    .child(command(
+                        ("library-go", index as u64),
+                        Icon::GoToMain,
+                        strings::GO_TO_LAYER,
+                        true,
+                        palette,
+                        cx.listener(move |this, _, _, cx| this.reveal(page, id, cx)),
+                    ))
+                    .child(command(
+                        ("library-instance", index as u64),
+                        Icon::InstanceAdd,
+                        strings::INSERT_INSTANCE,
+                        true,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.select_screen(Screen::Design, cx);
+                            this.insert_instance(id, cx);
+                        }),
+                    )),
+            );
+        }
+
+        frame = frame.child(heading(strings::LIBRARY_COLORS));
+        if document.styles.colors.is_empty() {
+            frame = frame.child(muted(strings::LIBRARY_NO_COLORS, palette));
+        }
+        let field = |id: StyleId, kind: StyleField| {
+            self.style_fields
+                .iter()
+                .find(|(i, f, _)| *i == id && *f == kind)
+                .map(|(_, _, view)| view.clone())
+        };
+        for (id, style) in &document.styles.colors {
+            let id = *id;
+            let c = style.color;
+            frame = frame.child(
+                line()
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(metrics::SWATCH))
+                            .rounded(px(metrics::SPACE_XS))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb((u32::from(c.r) << 16)
+                                | (u32::from(c.g) << 8)
+                                | u32::from(c.b))),
+                    )
+                    .children(field(id, StyleField::Name).map(|v| div().w(px(180.0)).child(v)))
+                    .children(field(id, StyleField::Color).map(|v| div().w(px(100.0)).child(v)))
+                    .child(muted(
+                        strings::style_usage(usage.get(&id).copied().unwrap_or(0)),
+                        palette,
+                    ))
+                    .child(command(
+                        ("delete-style", id.0),
+                        Icon::Trash,
+                        strings::DELETE_STYLE,
+                        true,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.apply_library_op(Operation::DeleteStyle { style: id }, cx)
+                        }),
+                    )),
+            );
+        }
+
+        frame = frame.child(heading(strings::LIBRARY_TEXTS));
+        if document.styles.texts.is_empty() {
+            frame = frame.child(muted(strings::LIBRARY_NO_TEXTS, palette));
+        }
+        let selected_text = self
+            .selection
+            .and_then(|id| self.session.document().page(self.page)?.node(id))
+            .and_then(|n| match &n.kind {
+                NodeKind::Text { style, .. } => Some(style.clone()),
+                _ => None,
+            });
+        for (id, style) in &document.styles.texts {
+            let id = *id;
+            let s = &style.style;
+            let summary = format!(
+                "{} · {} · {}",
+                s.family,
+                crate::inspector::number(s.size),
+                crate::inspector::weight_label(s.weight)
+            );
+            let name = style.name.clone();
+            let from_selection = selected_text.clone();
+            frame = frame.child(
+                line()
+                    .children(field(id, StyleField::Name).map(|v| div().w(px(180.0)).child(v)))
+                    .child(muted(summary, palette))
+                    .child(muted(
+                        strings::style_usage(usage.get(&id).copied().unwrap_or(0)),
+                        palette,
+                    ))
+                    .child(command(
+                        ("text-style-update", id.0),
+                        Icon::Pencil,
+                        strings::UPDATE_TEXT_STYLE,
+                        from_selection.is_some(),
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(text) = from_selection.clone() {
+                                this.apply_library_op(
+                                    Operation::UpdateTextStyle {
+                                        style: id,
+                                        name: name.clone(),
+                                        text,
+                                    },
+                                    cx,
+                                );
+                            }
+                        }),
+                    ))
+                    .child(command(
+                        ("delete-style", id.0),
+                        Icon::Trash,
+                        strings::DELETE_STYLE,
+                        true,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.apply_library_op(Operation::DeleteStyle { style: id }, cx)
+                        }),
+                    )),
+            );
+        }
+
+        let missing: Vec<&InstanceInfo> = instances
+            .iter()
+            .filter(|i| !mains.iter().any(|(_, m)| m.id == i.main))
+            .collect();
+        if !missing.is_empty() {
+            frame = frame
+                .child(heading(strings::LIBRARY_MISSING))
+                .child(muted(strings::LIBRARY_MISSING_HINT, palette));
+            for (index, info) in missing.into_iter().enumerate() {
+                let (page, id) = (info.page, info.id);
+                frame = frame.child(
+                    line()
+                        .child(div().child(info.name.clone()))
+                        .child(muted(page_name(page), palette))
+                        .child(command(
+                            ("missing-go", index as u64),
+                            Icon::GoToMain,
+                            strings::GO_TO_LAYER,
+                            true,
+                            palette,
+                            cx.listener(move |this, _, _, cx| this.reveal(page, id, cx)),
+                        ))
+                        .child(command(
+                            ("missing-detach", index as u64),
+                            Icon::Detach,
+                            strings::DETACH_INSTANCE,
+                            true,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.apply_library_op(
+                                    Operation::DetachInstance { page, node: id },
+                                    cx,
+                                )
+                            }),
+                        )),
+                );
+            }
+        }
+
+        let changed: Vec<&InstanceInfo> = instances.iter().filter(|i| i.overrides > 0).collect();
+        if !changed.is_empty() {
+            frame = frame.child(heading(strings::LIBRARY_OVERRIDES));
+            for (index, info) in changed.into_iter().enumerate() {
+                let (page, id) = (info.page, info.id);
+                frame = frame.child(
+                    line()
+                        .child(div().child(info.name.clone()))
+                        .child(muted(strings::override_count(info.overrides), palette))
+                        .child(command(
+                            ("override-go", index as u64),
+                            Icon::GoToMain,
+                            strings::GO_TO_LAYER,
+                            true,
+                            palette,
+                            cx.listener(move |this, _, _, cx| this.reveal(page, id, cx)),
+                        ))
+                        .child(command(
+                            ("override-reset", index as u64),
+                            Icon::Reset,
+                            strings::RESET_OVERRIDES,
+                            true,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.apply_library_op(
+                                    Operation::ResetOverrides { page, node: id },
+                                    cx,
+                                )
+                            }),
+                        )),
+                );
+            }
+        }
+        frame
+    }
+}

@@ -3,6 +3,7 @@
 mod component_view;
 mod font_view;
 mod inspector_view;
+mod library_view;
 mod path_view;
 mod text_view;
 mod timeline_view;
@@ -266,6 +267,12 @@ pub struct Shell {
     field_target: Option<(PageId, NodeId, Option<PrototypeStateId>)>,
     /// Installed font families, filled in the background after start.
     font_families: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
+    /// Name and color fields of the Components screen's styles.
+    style_fields: Vec<(
+        designer_core::StyleId,
+        library_view::StyleField,
+        gpui::Entity<crate::text_field::view::FieldView>,
+    )>,
     /// Drag adjustment of a numeric inspector field in progress.
     scrub: Option<inspector_view::Scrub>,
     /// Text being typed on the canvas.
@@ -424,6 +431,7 @@ impl Shell {
                 families
             },
             scrub: None,
+            style_fields: Vec::new(),
             text_edit: None,
             text_focus: cx.focus_handle(),
             text_press: None,
@@ -2999,12 +3007,6 @@ impl Shell {
             )
     }
 
-    fn pending(&self, screen: Screen, palette: &Palette) -> Div {
-        self.page_frame(screen.label())
-            .child(div().child(strings::PENDING_TITLE))
-            .child(muted(screen.pending_description(), palette))
-    }
-
     fn import_screen(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let report = self
             .import_preview
@@ -3392,13 +3394,14 @@ impl Render for Shell {
         self.register_document_fonts();
         self.sync_fields(window, cx);
         self.sync_easing_fields(window, cx);
+        self.sync_style_fields(window, cx);
         let content = match self.screen {
             Screen::Documents => self.documents(&palette, cx),
             Screen::Design => self.workspace(mode, &palette, cx),
             Screen::Preview => self.preview(mode, &palette, cx),
             Screen::Import => self.import_screen(&palette, cx),
             Screen::Preferences => self.preferences(&palette, cx),
-            screen => self.pending(screen, &palette),
+            Screen::Components => self.library(&palette, cx),
         };
         div()
             .key_context(KEY_CONTEXT)

@@ -509,7 +509,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
     }
     if screen == Screen::Components {
         let mut note = A11yNode::new(A11yRole::Label);
-        note.set_value(screen.pending_description());
+        note.set_value(strings::LIBRARY_DESCRIPTION);
         content_children.push(A11yNodeId(A11Y_NOTE));
         nodes.push((A11yNodeId(A11Y_NOTE), note));
     }

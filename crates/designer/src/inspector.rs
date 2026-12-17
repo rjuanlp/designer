@@ -269,6 +269,23 @@ pub(crate) fn parse_line_height(input: &str) -> Option<LineHeight> {
     }
 }
 
+/// A color typed as `#RRGGBB` or `#RRGGBBAA`; the `#` is optional.
+pub(crate) fn parse_color(input: &str) -> Option<Color> {
+    let input = input.trim();
+    let hex = input.strip_prefix('#').unwrap_or(input);
+    if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
+        return None;
+    }
+    let v = u32::from_str_radix(hex, 16).ok()?;
+    let v = if hex.len() == 6 { (v << 8) | 255 } else { v };
+    Some(Color {
+        r: (v >> 24) as u8,
+        g: (v >> 16) as u8,
+        b: (v >> 8) as u8,
+        a: v as u8,
+    })
+}
+
 /// Variant properties as typed in the inspector: "Estado=Hover, Tamaño=L".
 pub(crate) fn variant_label(properties: &std::collections::BTreeMap<String, String>) -> String {
     properties
@@ -481,19 +498,7 @@ pub(crate) fn operation(
             let fill = if input.is_empty() {
                 None
             } else {
-                // The leading `#` is optional when typing.
-                let hex = input.strip_prefix('#').unwrap_or(input);
-                if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
-                    return Err(());
-                }
-                let v = u32::from_str_radix(hex, 16).map_err(|_| ())?;
-                let v = if hex.len() == 6 { (v << 8) | 255 } else { v };
-                Some(Color {
-                    r: (v >> 24) as u8,
-                    g: (v >> 16) as u8,
-                    b: (v >> 8) as u8,
-                    a: v as u8,
-                })
+                Some(parse_color(input).ok_or(())?)
             };
             if field == Field::StrokeColor {
                 Operation::SetStroke {

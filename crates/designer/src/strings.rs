@@ -51,10 +51,11 @@ impl Screen {
     /// What the section will do, shown while it is not implemented.
     pub fn pending_description(self) -> &'static str {
         match self {
-            Self::Documents | Self::Design | Self::Preview | Self::Preferences => "",
-            Self::Components => {
-                "Aquí vivirán los componentes, las variantes y los estilos locales del documento."
-            }
+            Self::Documents
+            | Self::Design
+            | Self::Components
+            | Self::Preview
+            | Self::Preferences => "",
             Self::Import => {
                 "Aquí se importarán paquetes de datos estructurados y se mostrará el informe de pérdidas."
             }
@@ -367,7 +368,6 @@ pub fn dialog_failed(error: &dyn Display) -> String {
 }
 pub const OPEN_SAMPLE: &str = "Abrir el documento de ejemplo";
 
-pub const PENDING_TITLE: &str = "Sección pendiente";
 pub const APPEARANCE: &str = "Apariencia";
 pub const THEME: &str = "Tema";
 pub const THEME_DARK: &str = "Oscuro";
@@ -547,6 +547,59 @@ pub const INSIDE_INSTANCE: &str = "Parte de una instancia";
 pub const MAIN_MISSING: &str = "Principal no encontrado";
 pub const VARIANTS: &str = "Propiedades";
 
+pub const LIBRARY_DESCRIPTION: &str =
+    "Componentes, estilos locales, dependencias perdidas e instancias con cambios del documento.";
+pub const LIBRARY_EMPTY: &str = "Este documento aún no tiene componentes ni estilos.";
+pub const LIBRARY_EMPTY_HINT: &str = "En Diseño, selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K), o crea un estilo desde el relleno o el texto de una capa.";
+pub const LIBRARY_COMPONENTS: &str = "Componentes";
+pub const LIBRARY_NO_COMPONENTS: &str = "Sin componentes.";
+pub const LIBRARY_COLORS: &str = "Estilos de color";
+pub const LIBRARY_NO_COLORS: &str = "Sin estilos de color.";
+pub const LIBRARY_TEXTS: &str = "Estilos de texto";
+pub const LIBRARY_NO_TEXTS: &str = "Sin estilos de texto.";
+pub const LIBRARY_MISSING: &str = "Dependencias perdidas";
+pub const LIBRARY_MISSING_HINT: &str =
+    "Estas instancias siguen a un componente que ya no existe; conservan su último contenido.";
+pub const LIBRARY_OVERRIDES: &str = "Instancias con cambios";
+pub const GO_TO_LAYER: &str = "Mostrar en Diseño";
+pub const DELETE_STYLE: &str = "Eliminar estilo";
+pub const UPDATE_TEXT_STYLE: &str = "Tomar el estilo del texto seleccionado";
+pub const FILL_STYLE: &str = "Estilo relleno";
+pub const STROKE_STYLE: &str = "Estilo trazo";
+pub const TEXT_STYLE: &str = "Estilo texto";
+pub const CREATE_STYLE: &str = "Crear estilo con este valor";
+pub const UNLINK_STYLE: &str = "Desvincular estilo";
+
+/// A component's page and how many instances use it.
+pub fn library_place(page: &str, instances: usize) -> String {
+    match instances {
+        1 => format!("{page} · 1 instancia"),
+        n => format!("{page} · {n} instancias"),
+    }
+}
+
+/// How many layers use a style.
+pub fn style_usage(layers: usize) -> String {
+    match layers {
+        0 => "Sin uso".to_owned(),
+        1 => "1 capa".to_owned(),
+        n => format!("{n} capas"),
+    }
+}
+
+/// How many properties an instance overrides.
+pub fn override_count(count: usize) -> String {
+    match count {
+        1 => "1 cambio".to_owned(),
+        n => format!("{n} cambios"),
+    }
+}
+
+/// Default name of a new style.
+pub fn new_style_name(kind: &str, number: usize) -> String {
+    format!("{kind} {number}")
+}
+
 /// Which main component an instance follows.
 pub fn instance_of(main: &str) -> String {
     format!("Instancia de «{main}»")
@@ -642,7 +695,11 @@ mod tests {
         for screen in Screen::ALL {
             let implemented = matches!(
                 screen,
-                Screen::Documents | Screen::Design | Screen::Preview | Screen::Preferences
+                Screen::Documents
+                    | Screen::Design
+                    | Screen::Components
+                    | Screen::Preview
+                    | Screen::Preferences
             );
             assert_eq!(screen.pending_description().is_empty(), implemented);
         }

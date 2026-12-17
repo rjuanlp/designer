@@ -167,3 +167,19 @@ implementing. The user asked not to generate executables unless asked, so
 this commit was checked only with `cargo check`/`cargo clippy --workspace
 --all-targets -D warnings` (clean); tests were not run and the app was not
 built or exercised.
+
+## 2026-12-16 — Package 4 section C: local styles and the Components screen
+
+Core (`4e4fdc1`): color and text styles, layer links (fill, stroke, text)
+applied in every transaction before components and layout, hand edits
+unlink, deleting keeps values; 3 contract tests. UI (this commit):
+inspector rows "Estilo relleno/trazo/texto" (link, unlink, create from the
+current value) and the Components screen (S03): components with page and
+instance count (show in Design, insert instance), color styles with
+editable name and color and usage, text styles with editable name, "take
+from selected text" and delete, missing dependencies (show, detach) and
+instances with overrides (show, reset). `scripts\verify.ps1`: a first run
+failed compiling tests with gpui items unresolved in unchanged files
+(transient incremental-cache failure after clippy had passed); the rerun
+exited 0. Not yet exercised in the running app (the access request to
+designer.exe expired unanswered).
