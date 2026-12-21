@@ -17,7 +17,12 @@ fn find_main(document: &Document, id: NodeId) -> Option<(PageId, &Node)> {
 impl Shell {
     /// Apply one component operation, reporting a refusal in the status bar.
     fn apply_component_op(&mut self, op: Operation, cx: &mut Context<Self>) -> bool {
-        let ok = match self.session.apply(&[op]) {
+        self.apply_component_ops(&[op], cx)
+    }
+
+    /// Apply component operations as one transaction.
+    fn apply_component_ops(&mut self, ops: &[Operation], cx: &mut Context<Self>) -> bool {
+        let ok = match self.session.apply(ops) {
             Ok(_) => {
                 self.status = None;
                 true
@@ -74,9 +79,16 @@ impl Shell {
         }
     }
 
+    /// Add a variant and, in the same transaction, move right the layers the
+    /// grown set would now cover.
     pub(super) fn add_variant(&mut self, id: NodeId, cx: &mut Context<Self>) {
         let page = self.page;
-        self.apply_component_op(Operation::AddVariant { page, node: id }, cx);
+        let document = self.session.document();
+        let mut ops = vec![Operation::AddVariant { page, node: id }];
+        if let Ok((after, _)) = document.transact(&ops) {
+            ops.extend(variant_clearance(document, &after, page, id));
+        }
+        self.apply_component_ops(&ops, cx);
     }
 
     pub(super) fn detach_instance(&mut self, id: NodeId, cx: &mut Context<Self>) {
@@ -277,6 +289,72 @@ impl Shell {
             .map(|(label, value)| inspector_row(label, value, palette))
             .collect()
     }
+}
+
+/// Moves that keep a component set from covering its siblings after a
+/// variant of `main` was added.
+///
+/// The set grows to the right. Siblings in the same row that were right of
+/// the old set (or of the lone main) shift by the growth, so the row keeps
+/// its spacing; nothing moves unless one of them is now covered. Siblings
+/// placed by an auto layout parent are left to the layout.
+fn variant_clearance(
+    before: &Document,
+    after: &Document,
+    page: PageId,
+    main: NodeId,
+) -> Vec<Operation> {
+    let (Some(old_page), Some(new_page)) = (before.page(page), after.page(page)) else {
+        return Vec::new();
+    };
+    // The old extent: the set holding the main, or the main itself.
+    let old = match inspector::parent_of(old_page, main) {
+        Some(parent) if matches!(parent.component, Some(ComponentRole::Set)) => parent.bounds,
+        _ => match old_page.node(main) {
+            Some(node) => node.bounds,
+            None => return Vec::new(),
+        },
+    };
+    let Some(set) = inspector::parent_of(new_page, main) else {
+        return Vec::new();
+    };
+    let set_bounds = set.bounds;
+    let set_id = set.id;
+    let parent = inspector::parent_of(new_page, set_id);
+    if parent.is_some_and(|p| p.layout.auto.is_some()) {
+        return Vec::new();
+    }
+    let siblings = parent.map_or(new_page.nodes.as_slice(), |p| p.children.as_slice());
+    let old_right = old.x + old.width;
+    let new_right = set_bounds.x + set_bounds.width;
+    let delta = new_right - old_right;
+    if delta <= 0.0 {
+        return Vec::new();
+    }
+    let in_row: Vec<&Node> = siblings
+        .iter()
+        .filter(|s| s.id != set_id && s.bounds.x >= old_right - 0.5)
+        .filter(|s| {
+            s.bounds.y < set_bounds.y + set_bounds.height
+                && s.bounds.y + s.bounds.height > set_bounds.y
+        })
+        .collect();
+    if !in_row.iter().any(|s| s.bounds.x < new_right) {
+        return Vec::new();
+    }
+    in_row
+        .into_iter()
+        .map(|s| Operation::SetBounds {
+            page,
+            node: s.id,
+            bounds: designer_core::Rect::new(
+                s.bounds.x + delta,
+                s.bounds.y,
+                s.bounds.width,
+                s.bounds.height,
+            ),
+        })
+        .collect()
 }
 
 /// Whether any layer in a tree overrides a property.
@@ -495,5 +573,110 @@ impl Shell {
             ));
         }
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use designer_core::{Rect, sample_document};
+
+    /// A main frame at (1000, 1000) with an instance 40 to its right.
+    fn main_and_instance() -> (Document, PageId, NodeId, NodeId) {
+        let mut document = sample_document();
+        let page = document.pages[0].id;
+        let main = NodeId(document.next_node_id);
+        document = document
+            .transact(&[
+                Operation::AddNode {
+                    page,
+                    parent: None,
+                    name: "Botón".into(),
+                    kind: NodeKind::Frame {
+                        clips_content: false,
+                    },
+                    bounds: Rect::new(1000.0, 1000.0, 100.0, 40.0),
+                    fill: None,
+                },
+                Operation::CreateComponent { page, node: main },
+            ])
+            .expect("a component")
+            .0;
+        let instance = NodeId(document.next_node_id);
+        document = document
+            .transact(&[Operation::AddInstance {
+                page,
+                parent: None,
+                main,
+                x: 1140.0,
+                y: 1000.0,
+            }])
+            .expect("an instance")
+            .0;
+        (document, page, main, instance)
+    }
+
+    fn bounds(document: &Document, page: PageId, id: NodeId) -> Rect {
+        document
+            .page(page)
+            .and_then(|p| p.node(id))
+            .expect("node")
+            .bounds
+    }
+
+    #[test]
+    fn a_new_variant_pushes_a_covered_instance_right_keeping_the_gap() {
+        let (document, page, main, instance) = main_and_instance();
+        let mut ops = vec![Operation::AddVariant { page, node: main }];
+        let (after, _) = document.transact(&ops).expect("a variant");
+        let clearance = variant_clearance(&document, &after, page, main);
+        assert_eq!(clearance.len(), 1);
+        ops.extend(clearance);
+        let (after, _) = document.transact(&ops).expect("one transaction");
+        let set = inspector::parent_of(after.page(page).expect("page"), main)
+            .expect("a set")
+            .bounds;
+        let moved = bounds(&after, page, instance);
+        assert_eq!(moved.x, set.x + set.width + 40.0);
+        assert_eq!(moved.y, 1000.0);
+
+        // A second variant grows the set again and moves it once more.
+        let mut ops = vec![Operation::AddVariant { page, node: main }];
+        let (grown, _) = after.transact(&ops).expect("another variant");
+        ops.extend(variant_clearance(&after, &grown, page, main));
+        let (grown, _) = after.transact(&ops).expect("one transaction");
+        let set = inspector::parent_of(grown.page(page).expect("page"), main)
+            .expect("a set")
+            .bounds;
+        assert_eq!(bounds(&grown, page, instance).x, set.x + set.width + 40.0);
+    }
+
+    #[test]
+    fn layers_outside_the_row_or_already_clear_stay_put() {
+        let (document, page, main, instance) = main_and_instance();
+        // Below the row: the instance is not in the set's band.
+        let (below, _) = document
+            .transact(&[Operation::SetBounds {
+                page,
+                node: instance,
+                bounds: Rect::new(1140.0, 1500.0, 100.0, 40.0),
+            }])
+            .expect("moved");
+        let (after, _) = below
+            .transact(&[Operation::AddVariant { page, node: main }])
+            .expect("a variant");
+        assert!(variant_clearance(&below, &after, page, main).is_empty());
+        // Far right: the grown set does not reach it.
+        let (far, _) = document
+            .transact(&[Operation::SetBounds {
+                page,
+                node: instance,
+                bounds: Rect::new(2000.0, 1000.0, 100.0, 40.0),
+            }])
+            .expect("moved");
+        let (after, _) = far
+            .transact(&[Operation::AddVariant { page, node: main }])
+            .expect("a variant");
+        assert!(variant_clearance(&far, &after, page, main).is_empty());
     }
 }

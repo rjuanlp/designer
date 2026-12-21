@@ -132,6 +132,8 @@ pub enum Icon {
     AutoLayout,
     /// Make a component.
     Component,
+    /// An instance of a component, in the layers panel.
+    Instance,
     /// Insert an instance of a component.
     InstanceAdd,
     /// Add a variant to a component.
@@ -144,8 +146,9 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 66] = [
         Self::Component,
+        Self::Instance,
         Self::InstanceAdd,
         Self::VariantAdd,
         Self::GoToMain,
@@ -437,6 +440,10 @@ impl Icon {
             Self::Component => (
                 "icons/component.svg",
                 r#"<path d="M8 1.8 10.4 4.2 8 6.6 5.6 4.2ZM8 9.4l2.4 2.4L8 14.2l-2.4-2.4ZM4.2 5.6l2.4 2.4-2.4 2.4L1.8 8ZM11.8 5.6 14.2 8l-2.4 2.4L9.4 8Z"/>"#,
+            ),
+            Self::Instance => (
+                "icons/instance.svg",
+                r#"<path d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/>"#,
             ),
             Self::InstanceAdd => (
                 "icons/instance-add.svg",

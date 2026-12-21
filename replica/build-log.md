@@ -221,3 +221,20 @@ fields and constraint rows whose edits are refused; (2) a new variant can
 land on top of an existing instance (the set grows to the right of the
 main); (3) in the layers panel an instance is listed above its main with the
 same name, which is easy to confuse.
+
+## 2026-12-21 — Package 4: the three usability fixes
+
+(1) Layers inside an instance (`e2fb68c`): in the running app, Trazado
+inside the Paleta instance shows Name, X, Y, Ancho and Alto as read-only
+text, no constraint rows, and "Parte de una instancia". (2) "Añadir
+variante" now also moves right, in the same transaction, the siblings in
+the set's row that the grown set would cover (`variant_clearance` in
+`shell/component_view.rs`; skipped under an auto layout parent): with an
+instance placed 40 right of Paleta, adding a variant left the instance 40
+right of the new set; one "Deshacer" reverted both, one "Rehacer" applied
+both. (3) The layers panel marks mains and sets with the component icon and
+instances with a new hollow diamond (`Icon::Instance`, 12 px). New tests:
+two for the clearance, one for the layer mark (73 in `designer`).
+`scripts\verify.ps1`: exit 0. Once during the session an undo seemed to
+apply twice (the instance disappeared too); repeating the sequence did not
+reproduce it, so it is noted as unconfirmed.

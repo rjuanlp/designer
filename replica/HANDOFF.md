@@ -23,7 +23,7 @@ Instrucciones posteriores del usuario, todas vigentes:
 | 1 | Editor base: identidad, operaciones nuevas, recorte de marcos, inspector editable, iconos, zoom/pan, flechas, preferencias, recuperación | **hecho** (fusionado; ver abajo) |
 | 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **implementado, pendiente de prueba real** (rama `codex/paths-and-strokes`) |
 | 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **A, B, C y D implementadas, pendiente de prueba real** (rama `codex/text-and-images`) |
-| 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | **A–D implementadas**; falta probar componentes y estilos en la app (rama `codex/layout-components`) |
+| 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | **A–D implementadas y probadas en la app** con entrada simulada; pendiente de prueba real (rama `codex/layout-components`) |
 | 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | sin empezar |
 
 Los encargos redactados para Codex (paquete 1 completo y la sección del
@@ -213,10 +213,13 @@ modelo; `CLAUDE.md` sigue pidiendo Astra.
 
 Pendiente del paquete 4:
 
-1. Probado en la app el 2026-12-21 (ver `build-log.md`). Arreglar: las
-   copias de una instancia muestran campos de geometría y restricciones que
-   se rechazan; una variante nueva puede caer encima de una instancia; en
-   capas, la instancia y su principal se llaman igual.
+1. Probado en la app el 2026-12-21 (ver `build-log.md`). Los tres
+   detalles de usabilidad que salieron están arreglados y vistos en la app
+   (`e2fb68c` y el commit siguiente): las capas dentro de una instancia
+   muestran la geometría como texto y no ofrecen restricciones ni arrastre;
+   una variante nueva desplaza a la derecha, en la misma transacción, las
+   capas de su fila que el conjunto taparía; en capas un icono distingue
+   principal/conjunto (componente) de instancia (rombo hueco).
 2. Reordenar arrastrando dentro de un auto layout; ajuste de línea (wrap).
 3. Las instancias se reconstruyen en cada transacción: medir el coste con
    muchos componentes en el benchmark del paquete 5.

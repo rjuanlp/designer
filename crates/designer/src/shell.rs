@@ -2183,6 +2183,18 @@ fn tooltip(
     }
 }
 
+/// The mark before a layer's name that tells a main component (or a set)
+/// from its instances, which share its name.
+fn layer_role_icon(node: &Node) -> Option<Icon> {
+    match node.component {
+        Some(designer_core::ComponentRole::Main { .. } | designer_core::ComponentRole::Set) => {
+            Some(Icon::Component)
+        }
+        Some(designer_core::ComponentRole::Instance { .. }) => Some(Icon::Instance),
+        _ => None,
+    }
+}
+
 /// An icon tinted with an interface color.
 fn icon_image(icon: Icon, color: u32) -> gpui::Svg {
     svg()
@@ -2606,6 +2618,14 @@ impl Shell {
             .pl(px(metrics::SPACE_S + metrics::INDENT * depth as f32))
             .when(!node.visible && !selected, |this| {
                 this.text_color(rgb(palette.text_muted))
+            })
+            .when_some(layer_role_icon(node), |this, icon| {
+                let color = if selected {
+                    palette.selected_text
+                } else {
+                    palette.text_muted
+                };
+                this.child(icon_image(icon, color).size(px(metrics::ICON_SMALL)))
             })
             .child(
                 // `min_w_0` lets a long name shrink and end in an ellipsis
@@ -3503,6 +3523,24 @@ mod tests {
         assert_eq!(rows[0].1.id, page.nodes.last().expect("nodes").id);
         assert_eq!(rows[0].0, 0);
         assert!(rows.iter().any(|(depth, _)| *depth == 2));
+    }
+
+    #[test]
+    fn layers_mark_mains_sets_and_instances_apart() {
+        use designer_core::ComponentRole;
+        let mut node = sample_document().pages[0].nodes[0].clone();
+        assert_eq!(layer_role_icon(&node), None);
+        node.component = Some(ComponentRole::Main {
+            properties: Default::default(),
+        });
+        assert_eq!(layer_role_icon(&node), Some(Icon::Component));
+        node.component = Some(ComponentRole::Set);
+        assert_eq!(layer_role_icon(&node), Some(Icon::Component));
+        node.component = Some(ComponentRole::Instance {
+            main: NodeId(1),
+            overridden: Default::default(),
+        });
+        assert_eq!(layer_role_icon(&node), Some(Icon::Instance));
     }
 
     const PAGE: PageId = PageId(1);

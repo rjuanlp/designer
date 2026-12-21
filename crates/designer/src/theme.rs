@@ -83,6 +83,8 @@ pub mod metrics {
     pub const ZOOM_LABEL_WIDTH: f32 = 56.0;
     /// Side of an interface icon.
     pub const ICON: f32 = 16.0;
+    /// Side of an icon that marks a row, such as a layer's component role.
+    pub const ICON_SMALL: f32 = 12.0;
     /// Width of a property label column.
     pub const LABEL_WIDTH: f32 = 84.0;
 
