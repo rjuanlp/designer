@@ -242,6 +242,10 @@ Pendiente del paquete 4:
   cabecera PE).
 - Guía de fork (`docs/forking.md`), procedimiento (`docs/releases.md`) y
   revisión (`replica/release-review.md`: no publicable todavía).
+- MCP probado contra el release (tienda de ejemplo con fotos e interacciones;
+  ver build-log). Arreglado: la vista previa no pasaba los eventos a las capas
+  padre. El archivo de prueba quedó en el scratchpad de la sesión, fuera del
+  repo.
 - Pulido visual hecho (ver build-log). Pendiente de rendimiento: caché de la escena
   Vello cuando solo se mueve la vista (escenas de 5.000+ capas).
 

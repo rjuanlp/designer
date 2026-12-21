@@ -1571,8 +1571,10 @@ impl Shell {
             return;
         }
         if self.screen == Screen::Preview {
-            self.prototype_preview
-                .pointer_down(self.preview_hit(event.position));
+            let hit = self.preview_hit(event.position);
+            if let Some(page) = self.session.document().page(self.page) {
+                self.prototype_preview.pointer_down(page, hit);
+            }
             return;
         }
         if self.animation.preview {

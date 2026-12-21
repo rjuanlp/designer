@@ -307,3 +307,39 @@ Restarted to confirm the canvas still fits the page at launch. One
 `hover style already set` panic, caused by setting hover twice on a row while
 writing this, was found in the app and fixed before the check.
 `scripts\verify.ps1`: exit 0 (222 tests).
+
+## 2026-12-21 — MCP checked against the release build; preview event fix
+
+A stdio MCP client (newline-delimited JSON-RPC, written for the test, not in
+the repository) drove the release `designer-mcp.exe --connect` against the
+release GUI. It built a simple shop home page on "Página vacía": 6 JPEG
+photos from Unsplash (store, sneaker, watch, headphones, instant camera,
+sunglasses) added with `add_image_asset` in the same 81-operation transaction
+(444 KB) as the 74 layers; a second transaction cleared frame fills; a stale
+`expected_revision` returned "revision conflict: expected 0, current revision
+is 1"; undo and redo worked; `save_as` wrote a 325 KB `.dsg`; a headless
+`--open` of that file was refused while the GUI held it ("document is locked
+by another session"); a copy reopened with 6 assets and 74 layers;
+`render_snapshot` returned the evaluated page. The GUI showed the
+"documento se actualizó desde un cliente MCP" status at the end of the tool
+bar and drew the page with its photos.
+
+Interactions were then added the same way: two hidden texts, then
+`set_prototype` with 22 states and 40 transitions (card hover lifts the card
+and darkens its button; click on "Añadir al carrito" shows "Añadido ✓" and
+the cart goes from 2 to 3; the 3 is kept by duplicated states; hover on the
+two call-to-action buttons). Choosing the states from the preview list drew
+them correctly, but hovering and clicking did nothing: the preview fired
+events only on the exact layer under the pointer, which was always a child
+(photo, background, text) of the card or button that had the interaction.
+`PrototypePreview` now sends pointer events to the hit layer and its
+ancestors (leave innermost first, enter outermost first; a click fires on the
+innermost layer under both press and release that has a click transition).
+New test `events_on_children_reach_the_layer_with_the_interaction` (it fails
+without the change). Rechecked in the release app with the saved file:
+hover on the watch card, click "Añadir", then hover on the headphones keeps
+"Carrito (3)".
+
+`docs/mcp.md` no longer says images, components, styles and auto layout are
+unavailable, and documents `render_snapshot`'s parameters, id allocation and
+event bubbling. `scripts\verify.ps1`: exit 0 (223 tests).

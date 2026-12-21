@@ -10,6 +10,8 @@
 - Add `scripts/package.ps1`: release zip with both executables, license,
   notices, per-crate license texts from Cargo.lock, version metadata and
   SHA-256 checksums. The release `designer.exe` no longer opens a console.
+- Fire preview interactions on the layer under the pointer and on its
+  ancestors, so a hover or click set on a card works over its photo or text.
 - Give the interface depth: bars, panels and floating surfaces on distinct
   tiers, a soft shadow under tooltips and the active tab, a quiet tint for
   the selected page or layer, semibold section titles, and the status

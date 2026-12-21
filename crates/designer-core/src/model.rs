@@ -268,7 +268,7 @@ pub enum NodeKind {
         /// Path geometry.
         path: PathData,
     },
-    /// A text layer. Text is stored but not rendered yet.
+    /// A text layer.
     Text {
         /// The text content.
         content: String,
@@ -276,7 +276,7 @@ pub enum NodeKind {
         #[serde(default = "legacy_text_style")]
         style: TextStyle,
     },
-    /// Encoded image; rendering is pending.
+    /// An encoded image.
     Image {
         /// Content-addressed image asset.
         asset: AssetId,
