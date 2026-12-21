@@ -10,6 +10,10 @@
 - Add `scripts/package.ps1`: release zip with both executables, license,
   notices, per-crate license texts from Cargo.lock, version metadata and
   SHA-256 checksums. The release `designer.exe` no longer opens a console.
+- Give the interface depth: bars, panels and floating surfaces on distinct
+  tiers, a soft shadow under tooltips and the active tab, a quiet tint for
+  the selected page or layer, semibold section titles, and the status
+  message at the end of the tool bar instead of an empty band.
 - Build only the visible rows of the layers panel, rebuild the accessibility
   tree only when its inputs change and compute raise/lower availability for
   the selected layer only: 5,000-layer panning went from 784 ms to about

@@ -184,7 +184,12 @@ impl Shell {
                 .page(id)
                 .map_or_else(String::new, |p| p.name.clone())
         };
-        let heading = |label: &'static str| div().pt(px(metrics::SPACE_M)).child(label);
+        let heading = |label: &'static str| {
+            div()
+                .pt(px(metrics::SPACE_M))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(label)
+        };
         let line = || {
             div()
                 .flex()

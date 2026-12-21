@@ -284,3 +284,26 @@ the focus fix: the arrows did nothing). Release benchmark, RTX 4050 Laptop
 784 ms at 5,000); accessibility p95 0.01 ms (was 263 ms at 5,000); canvas
 work p95 19.6 ms at 5,000 now sets the pace. `scripts\verify.ps1`: exit 0
 (222 tests).
+
+## 2026-12-21 — Visual polish: surface tiers and hierarchy
+
+Answer to "todo se ve muy plano". Behavior is unchanged; the look comes from
+new tokens in `theme.rs`. Surfaces now have tiers: `app` (recessed window and
+field wells), `chrome` (navigation and tool bars), `panel` (side panels and
+timeline) and `raised` (tooltips and the active navigation tab, with a soft
+offset shadow from the `shadow` token). The accent stays for the active tool
+and commands. Selected pages and layers take `selected_soft`, a quiet tint,
+and keep the panel's text color. Inactive navigation tabs recede to muted
+text. Section titles, the timeline header, settings headings and page titles
+are semibold. A border separates Pages from Layers. In the wide layout the
+status message moves to the end of the tool bar, so the empty status band
+under it is gone; the narrow layout keeps the fixed row. The contrast test
+now covers text and muted text on `chrome`, `raised` and `selected_soft`, and
+the focus ring on every surface.
+
+Checked in the debug app at 1440×900, dark and light: bars, tabs, tooltip
+(Marco), selected page and layer, inspector with a text layer, Preferencias.
+Restarted to confirm the canvas still fits the page at launch. One
+`hover style already set` panic, caused by setting hover twice on a row while
+writing this, was found in the app and fixed before the check.
+`scripts\verify.ps1`: exit 0 (222 tests).

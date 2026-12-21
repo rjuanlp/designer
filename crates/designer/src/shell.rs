@@ -2206,6 +2206,43 @@ fn button(
     control(id, palette, active).child(label.into())
 }
 
+/// A row of a list (a page or a layer). The selected row takes a quiet tint
+/// of the accent, which stays for the active tool and commands.
+fn list_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stateful<Div> {
+    // `control` already gives the unselected row its hover; the selected one
+    // trades the accent for the tint.
+    let (soft, text) = (palette.selected_soft, palette.text);
+    control(id, palette, selected).when(selected, |this| this.bg(rgb(soft)).text_color(rgb(text)))
+}
+
+/// A navigation tab: the active one is raised out of the bar, the others
+/// recede.
+fn tab(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    palette: &Palette,
+    active: bool,
+) -> Stateful<Div> {
+    control(id, palette, active)
+        .child(label.into())
+        .when(active, |this| {
+            this.bg(rgb(palette.raised))
+                .text_color(rgb(palette.text))
+                .shadow(vec![raised_shadow(palette, 0.5)])
+        })
+        .when(!active, |this| this.text_color(rgb(palette.text_muted)))
+}
+
+/// The shadow under a raised surface; `weight` scales its reach.
+fn raised_shadow(palette: &Palette, weight: f32) -> gpui::BoxShadow {
+    gpui::BoxShadow {
+        color: gpui::rgba(palette.shadow).into(),
+        offset: gpui::point(px(0.0), px(metrics::SHADOW_OFFSET * weight)),
+        blur_radius: px(metrics::SHADOW_BLUR * weight),
+        spread_radius: px(0.0),
+    }
+}
+
 /// Name of a control, shown while the pointer rests on it.
 struct Tooltip {
     text: SharedString,
@@ -2220,7 +2257,8 @@ impl Render for Tooltip {
             .rounded(px(metrics::RADIUS))
             .border_1()
             .border_color(rgb(self.palette.border))
-            .bg(rgb(self.palette.panel))
+            .bg(rgb(self.palette.raised))
+            .shadow(vec![raised_shadow(&self.palette, 1.0)])
             .text_color(rgb(self.palette.text))
             .text_size(px(metrics::TEXT_S))
             .child(self.text.clone())
@@ -2350,6 +2388,7 @@ fn section_title(label: &'static str, palette: &Palette) -> Div {
         .pt(px(metrics::SPACE_M))
         .pb(px(metrics::SPACE_XS))
         .text_size(px(metrics::TEXT_S))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.text_muted))
         .child(label)
 }
@@ -2434,11 +2473,11 @@ impl Shell {
             .min_h(px(metrics::BAR_HEIGHT))
             .px(px(metrics::SPACE_S))
             .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.panel))
+            .bg(rgb(palette.chrome))
             .border_b_1()
             .border_color(rgb(palette.border))
             .children(Screen::ALL.into_iter().enumerate().map(|(index, screen)| {
-                button(
+                tab(
                     ("screen", index),
                     screen.label(),
                     palette,
@@ -2461,7 +2500,7 @@ impl Shell {
             .min_h(px(metrics::BAR_HEIGHT))
             .px(px(metrics::SPACE_S))
             .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.panel))
+            .bg(rgb(palette.chrome))
             .border_b_1()
             .border_color(rgb(palette.border))
             .children(Tool::ALL.into_iter().enumerate().map(|(index, tool)| {
@@ -2571,7 +2610,10 @@ impl Shell {
                         .pl(px(metrics::SPACE_M))
                         .text_size(px(metrics::TEXT_S))
                         .text_color(rgb(palette.text_muted))
-                        .child(self.title()),
+                        // In the wide layout the bar has room for the last
+                        // command's message, so no separate status row is
+                        // kept; the document name is also in the title bar.
+                        .child(self.status.clone().unwrap_or_else(|| self.title().into())),
                 )
             })
     }
@@ -2584,10 +2626,11 @@ impl Shell {
             .overflow_hidden()
             .px(px(metrics::SPACE_M))
             .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.panel))
+            .bg(rgb(palette.chrome))
             .border_b_1()
             .border_color(rgb(palette.border))
             .text_size(px(metrics::TEXT_S))
+            .text_color(rgb(palette.text_muted))
             .child(self.status.clone().unwrap_or_default())
     }
     fn layers_panel(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -2599,7 +2642,8 @@ impl Shell {
             .iter()
             .map(|page| {
                 let id = page.id;
-                button(("page", id.0), page.name.clone(), palette, self.page == id)
+                list_row(("page", id.0), palette, self.page == id)
+                    .child(page.name.clone())
                     .mx(px(metrics::SPACE_XS))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.discard_paths();
@@ -2671,6 +2715,9 @@ impl Shell {
                     .flex_none()
                     .items_center()
                     .justify_between()
+                    .mt(px(metrics::SPACE_S))
+                    .border_t_1()
+                    .border_color(rgb(palette.border))
                     .child(section_title(strings::LAYERS, palette))
                     .child(self.layer_order_controls(palette, cx)),
             )
@@ -2701,7 +2748,7 @@ impl Shell {
     ) -> AnyElement {
         let id = node.id;
         let selected = self.shown_selection() == Some(id);
-        control(("layer", id.0), palette, selected)
+        list_row(("layer", id.0), palette, selected)
             .track_focus(&self.item_handle(FocusItem::Layer(id), cx))
             .mx(px(metrics::SPACE_XS))
             .gap(px(metrics::SPACE_XS))
@@ -2710,26 +2757,15 @@ impl Shell {
                 this.text_color(rgb(palette.text_muted))
             })
             .when_some(layer_role_icon(node), |this, icon| {
-                let color = if selected {
-                    palette.selected_text
-                } else {
-                    palette.text_muted
-                };
-                this.child(icon_image(icon, color).size(px(metrics::ICON_SMALL)))
+                this.child(icon_image(icon, palette.text_muted).size(px(metrics::ICON_SMALL)))
             })
             .child(
                 // `min_w_0` lets a long name shrink and end in an ellipsis
                 // instead of pushing the state labels out of the panel.
                 div().flex_1().min_w_0().truncate().child(node.name.clone()),
             )
-            .child(self.layer_toggle(
-                node,
-                crate::inspector::Field::Visible,
-                selected,
-                palette,
-                cx,
-            ))
-            .child(self.layer_toggle(node, crate::inspector::Field::Locked, selected, palette, cx))
+            .child(self.layer_toggle(node, crate::inspector::Field::Visible, palette, cx))
+            .child(self.layer_toggle(node, crate::inspector::Field::Locked, palette, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_layer(id, cx);
             }))
@@ -2891,7 +2927,14 @@ impl Shell {
                     .gap(px(metrics::SPACE_S))
                     .min_h(px(metrics::BAR_HEIGHT))
                     .px(px(metrics::SPACE_S))
-                    .child(div().px(px(metrics::SPACE_XS)).child(strings::TIMELINE))
+                    .child(
+                        div()
+                            .px(px(metrics::SPACE_XS))
+                            .text_size(px(metrics::TEXT_S))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_muted))
+                            .child(strings::TIMELINE),
+                    )
                     .child(
                         icon_button(
                             "timeline-toggle",
@@ -2953,12 +2996,12 @@ impl Shell {
                         .gap(px(metrics::SPACE_XS))
                         .px(px(metrics::SPACE_S))
                         .py(px(metrics::SPACE_XS))
-                        .bg(rgb(palette.panel))
+                        .bg(rgb(palette.chrome))
                         .border_b_1()
                         .border_color(rgb(palette.border))
                         .children(NarrowPanel::ALL.into_iter().enumerate().map(
                             |(index, panel)| {
-                                button(
+                                tab(
                                     ("panel", index),
                                     panel.label(),
                                     palette,
@@ -2992,7 +3035,9 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .child(self.tool_bar(mode, palette, cx))
-            .child(self.status_bar(palette))
+            .when(mode == LayoutMode::Narrow, |this| {
+                this.child(self.status_bar(palette))
+            })
             .child(body)
             .child(self.timeline(palette, cx))
     }
@@ -3005,7 +3050,12 @@ impl Shell {
             .min_h_0()
             .gap(px(metrics::SPACE_M))
             .p(px(metrics::SPACE_L))
-            .child(div().text_size(px(metrics::TEXT_L)).child(title))
+            .child(
+                div()
+                    .text_size(px(metrics::TEXT_L))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title),
+            )
     }
 
     fn documents(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -3371,7 +3421,12 @@ impl Shell {
     }
 
     fn preferences(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let heading = |label: &'static str| div().pt(px(metrics::SPACE_M)).child(label);
+        let heading = |label: &'static str| {
+            div()
+                .pt(px(metrics::SPACE_M))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(label)
+        };
         let themes = [(strings::THEME_DARK, true), (strings::THEME_LIGHT, false)];
         let host = self.canvas.borrow();
         let adapter = match (host.adapter(), host.error()) {

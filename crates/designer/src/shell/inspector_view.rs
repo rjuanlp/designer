@@ -852,7 +852,6 @@ impl Shell {
         &self,
         node: &Node,
         field: Field,
-        selected: bool,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -887,11 +886,6 @@ impl Shell {
                 "layer-locked",
             ),
         };
-        let color = if selected {
-            palette.selected_text
-        } else {
-            palette.text
-        };
         // The resting state of both toggles (visible, unlocked) is faint.
         let resting = on == (field == Field::Visible);
         let enabled = !node.locked || field == Field::Locked;
@@ -914,7 +908,7 @@ impl Shell {
                         this.commit_field(id, field, &(!on).to_string(), false, cx);
                     }))
             })
-            .child(icon_image(icon, color))
+            .child(icon_image(icon, palette.text))
             .into_any_element()
     }
 

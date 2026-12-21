@@ -242,7 +242,7 @@ Pendiente del paquete 4:
   cabecera PE).
 - Guía de fork (`docs/forking.md`), procedimiento (`docs/releases.md`) y
   revisión (`replica/release-review.md`: no publicable todavía).
-- Siguiente: pulido visual. Pendiente de rendimiento: caché de la escena
+- Pulido visual hecho (ver build-log). Pendiente de rendimiento: caché de la escena
   Vello cuando solo se mueve la vista (escenas de 5.000+ capas).
 
 Regla nueva del usuario (2026-12-16): no prepararle ejecutables ni zips salvo
@@ -272,7 +272,11 @@ que los pida; compilar para probar sí.
   etiqueta) y mover a la derecha sube el valor poco a poco, a la izquierda lo
   baja; un solo paso de deshacer por arrastre; Mayús acelera y Alt afina; un
   clic sin mover sigue entrando a editar el texto.
-- **Pulido visual final (pedido del usuario el 2026-11-18)**: "todo se ve muy
+- **Pulido visual final (pedido del usuario el 2026-11-18)**: hecho el
+  2026-12-21 (niveles de superficie `app`/`chrome`/`panel`/`raised`, sombra
+  suave en lo elevado, selección de lista con tinte `selected_soft`, títulos
+  en seminegrita, estado al final de la barra de herramientas). Pedido
+  original: "todo se ve muy
   plano". Al terminar el paquete 5 (antes de la revisión de release), una
   pasada de diseño sobre toda la interfaz: jerarquía, profundidad (capas,
   sombras suaves, separadores), estados hover/pulsado/foco, espaciado y
