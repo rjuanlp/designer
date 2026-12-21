@@ -1,3 +1,4 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Designer application shell.
 //!
 //! Navigation, panels, themes and a Vello canvas on which frames, rectangles
@@ -12,6 +13,10 @@
 //! `--size 1440x900`, `--screen documents|design|components|preview|import|preferences`,
 //! `--page N` (zero-based), `--select NODE_ID`, `--panel layers|canvas|inspector`,
 //! `--timeline`, `--light`, `--open FILE.dsg`.
+//!
+//! Hardware benchmark: `--benchmark LAYERS [--frames N] [--report FILE.json]`
+//! opens a generated scene, pans it for N measured frames, writes the report
+//! and quits. See `benchmark.rs`.
 
 mod easing_editor;
 mod icons;
@@ -31,6 +36,8 @@ mod timeline;
 #[cfg(windows)]
 mod accessibility;
 #[cfg(windows)]
+mod benchmark;
+#[cfg(windows)]
 mod bridge;
 #[cfg(windows)]
 mod canvas;
@@ -41,6 +48,22 @@ mod shell;
 
 use strings::{NarrowPanel, Screen};
 use theme::metrics;
+
+/// Frames measured when `--frames` is not given.
+pub const DEFAULT_BENCHMARK_FRAMES: u32 = 600;
+/// Largest `--frames` accepted.
+pub const MAX_BENCHMARK_FRAMES: u32 = 100_000;
+
+/// A hardware benchmark run requested with `--benchmark`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BenchmarkOptions {
+    /// Layers in the generated scene.
+    pub layers: usize,
+    /// Frames measured after the warm-up.
+    pub frames: u32,
+    /// Where the JSON report is written.
+    pub report: std::path::PathBuf,
+}
 
 /// Initial interface state requested on the command line.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +86,8 @@ pub struct LaunchOptions {
     pub light: bool,
     /// Document file opened at start instead of the sample document.
     pub open: Option<std::path::PathBuf>,
+    /// Run the hardware benchmark instead of opening a document.
+    pub benchmark: Option<BenchmarkOptions>,
 }
 
 impl Default for LaunchOptions {
@@ -77,6 +102,7 @@ impl Default for LaunchOptions {
             timeline: false,
             light: false,
             open: None,
+            benchmark: None,
         }
     }
 }
@@ -84,6 +110,7 @@ impl Default for LaunchOptions {
 /// Parse launch options. Every problem is reported instead of ignored.
 pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<LaunchOptions, String> {
     let mut options = LaunchOptions::default();
+    let (mut layers, mut frames, mut report) = (None, None, None);
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         let mut value = |name: &str| {
@@ -95,6 +122,31 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
             "--timeline" => options.timeline = true,
             "--light" => options.light = true,
             "--open" => options.open = Some(value("--open")?.into()),
+            "--benchmark" => {
+                let text = value("--benchmark")?;
+                let max = designer_core::benchmark::MAX_LAYERS;
+                let min = designer_core::benchmark::LAYERS_PER_CARD;
+                layers = Some(
+                    text.parse::<usize>()
+                        .ok()
+                        .filter(|n| (min..=max).contains(n))
+                        .ok_or_else(|| {
+                            format!("--benchmark needs {min} to {max} layers, got {text}")
+                        })?,
+                );
+            }
+            "--frames" => {
+                let text = value("--frames")?;
+                frames = Some(
+                    text.parse::<u32>()
+                        .ok()
+                        .filter(|n| (1..=MAX_BENCHMARK_FRAMES).contains(n))
+                        .ok_or_else(|| {
+                            format!("--frames needs 1 to {MAX_BENCHMARK_FRAMES}, got {text}")
+                        })?,
+                );
+            }
+            "--report" => report = Some(value("--report")?.into()),
             "--size" => {
                 let text = value("--size")?;
                 let parsed = text.split_once('x').and_then(|(width, height)| {
@@ -155,6 +207,23 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
             }
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+    match layers {
+        Some(layers) => {
+            if options.open.is_some() {
+                return Err("--benchmark and --open cannot be combined".into());
+            }
+            options.benchmark = Some(BenchmarkOptions {
+                layers,
+                frames: frames.unwrap_or(DEFAULT_BENCHMARK_FRAMES),
+                report: report
+                    .unwrap_or_else(|| format!("designer-benchmark-{layers}.json").into()),
+            });
+        }
+        None if frames.is_some() || report.is_some() => {
+            return Err("--frames and --report need --benchmark".into());
+        }
+        None => {}
     }
     Ok(options)
 }
@@ -351,6 +420,23 @@ mod tests {
     }
 
     #[test]
+    fn reads_benchmark_options_with_defaults() {
+        let options = parse(&["--benchmark", "1000"]).expect("valid options");
+        assert_eq!(
+            options.benchmark,
+            Some(BenchmarkOptions {
+                layers: 1000,
+                frames: DEFAULT_BENCHMARK_FRAMES,
+                report: "designer-benchmark-1000.json".into(),
+            })
+        );
+        let options = parse(&["--frames", "30", "--benchmark", "100", "--report", "r.json"])
+            .expect("valid options");
+        let benchmark = options.benchmark.expect("a benchmark");
+        assert_eq!((benchmark.frames, benchmark.report), (30, "r.json".into()));
+    }
+
+    #[test]
     fn rejects_bad_input_instead_of_guessing() {
         for arguments in [
             &["--size"][..],
@@ -363,6 +449,13 @@ mod tests {
             &["--select", "abc"],
             &["--open"],
             &["--fast"],
+            &["--benchmark", "4"],
+            &["--benchmark", "50001"],
+            &["--benchmark", "many"],
+            &["--benchmark", "100", "--frames", "0"],
+            &["--frames", "10"],
+            &["--report", "r.json"],
+            &["--benchmark", "100", "--open", "a.dsg"],
         ] {
             assert!(parse(arguments).is_err(), "{arguments:?} was accepted");
         }

@@ -7,6 +7,7 @@
 //! `.dsg` persistence live in `designer-engine`.
 
 mod animation;
+pub mod benchmark;
 mod command;
 pub mod components;
 pub mod fonts;

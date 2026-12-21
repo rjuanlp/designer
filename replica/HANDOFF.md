@@ -24,7 +24,7 @@ Instrucciones posteriores del usuario, todas vigentes:
 | 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **implementado, pendiente de prueba real** (rama `codex/paths-and-strokes`) |
 | 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **A, B, C y D implementadas, pendiente de prueba real** (rama `codex/text-and-images`) |
 | 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | **A–D implementadas y probadas en la app** con entrada simulada; pendiente de prueba real (rama `codex/layout-components`) |
-| 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | sin empezar |
+| 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | **hecho en `codex/layout-components`**; el benchmark revela que la interfaz no escala (ver abajo) |
 
 Los encargos redactados para Codex (paquete 1 completo y la sección del
 inspector) están en el directorio temporal de la sesión y pueden perderse; su
@@ -224,6 +224,25 @@ Pendiente del paquete 4:
 3. Las instancias se reconstruyen en cada transacción: medir el coste con
    muchos componentes en el benchmark del paquete 5.
 4. Prueba con entrada real del usuario (paquetes 2, 3 y 4).
+
+## Paquete 5 (hito 6): estado (misma rama, sin fusionar)
+
+- Benchmark: `designer --benchmark N [--frames N] [--report F]`
+  (`crates/designer/src/benchmark.rs`, `shell/benchmark_run.rs`, escena en
+  `designer_core::benchmark`). Resultados en `docs/benchmark.md` y
+  `replica/benchmarks/`: fluido con 100 capas; 116 ms de intervalo medio con
+  1.000 y 784 ms con 5.000. Lo limita la interfaz (panel de capas sin
+  virtualizar, árbol de accesibilidad completo en cada render), no Vello ni
+  la sincronización de instancias.
+- `scripts/package.ps1` escrito y revisado (sintaxis e inventario de
+  licencias); **no se ha ejecutado** (regla del usuario). Textos estándar en
+  `licenses/`. `designer.exe` release sin consola (comprobado en la
+  cabecera PE).
+- Guía de fork (`docs/forking.md`), procedimiento (`docs/releases.md`) y
+  revisión (`replica/release-review.md`: no publicable todavía).
+- Siguiente propuesto: arreglar el rendimiento de la interfaz (lista de
+  capas virtualizada, árbol de accesibilidad solo cuando cambia) y volver a
+  medir; luego el pulido visual.
 
 Regla nueva del usuario (2026-12-16): no prepararle ejecutables ni zips salvo
 que los pida; compilar para probar sí.

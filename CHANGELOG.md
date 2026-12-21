@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add a hardware benchmark through the application's own canvas path:
+  `designer --benchmark N [--frames N] [--report FILE]` with a generated
+  scene (`designer_core::benchmark`), frame-interval, canvas, shell and
+  accessibility distributions, adapter and driver, and transaction cost with
+  and without instance propagation. First results in `docs/benchmark.md`.
+- Add `scripts/package.ps1`: release zip with both executables, license,
+  notices, per-crate license texts from Cargo.lock, version metadata and
+  SHA-256 checksums. The release `designer.exe` no longer opens a console.
+- Rewrite the fork guide around the identity module and the release
+  procedure around the package script; add a release review.
+- Keep new variants from covering siblings and mark mains and instances in
+  the layers panel; layers inside instances show read-only geometry.
 - Add a pure single-line editing state with UTF-16 replacement ranges,
   composition replacement, selection, deletion, commit and cancellation tests.
   Connect it to a GPUI input handler and editable inspector, with clipboard,

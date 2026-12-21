@@ -1,5 +1,6 @@
 //! The application shell: navigation, the design workspace and its panels.
 
+mod benchmark_run;
 mod component_view;
 mod font_view;
 mod inspector_view;
@@ -257,6 +258,8 @@ fn with_extension(path: PathBuf) -> PathBuf {
 
 /// Root view of the application.
 pub struct Shell {
+    /// The hardware benchmark, when the command line asked for one.
+    benchmark: Option<benchmark_run::BenchmarkRun>,
     easing_target: Option<timeline_view::EasingTarget>,
     easing_fields: Vec<gpui::Entity<crate::text_field::view::FieldView>>,
     easing_draft: Option<(usize, Easing, Point<Pixels>)>,
@@ -355,7 +358,18 @@ impl Shell {
             .problem
             .as_ref()
             .map(|error| strings::preferences_load_failed(error).into());
+        let benchmark = options.benchmark.as_ref().and_then(|options| {
+            benchmark_run::BenchmarkRun::new(options)
+                .inspect_err(|error| eprintln!("{error}"))
+                .ok()
+        });
         let mut session = match &options.open {
+            _ if benchmark.is_some() => Session::new(
+                benchmark
+                    .as_ref()
+                    .map(benchmark_run::BenchmarkRun::document)
+                    .expect("a benchmark"),
+            ),
             Some(path) => Session::open(path).unwrap_or_else(|error| {
                 status = Some(strings::open_failed(path, &error).into());
                 Session::new(Document::empty(strings::UNTITLED))
@@ -416,6 +430,7 @@ impl Shell {
         })
         .detach();
         let shell = Self {
+            benchmark,
             session,
             easing_target: None,
             easing_fields: Vec::new(),
@@ -495,6 +510,11 @@ impl Shell {
         cx.defer_in(window, |this, window, cx| {
             this.offer_next_recovery(window, cx);
         });
+        if let Some(options) = &options.benchmark
+            && shell.benchmark.is_some()
+        {
+            shell.canvas.borrow_mut().start_benchmark(options.frames);
+        }
         shell
     }
 
@@ -3376,11 +3396,13 @@ impl Render for Shell {
                 eprintln!("Screen-reader action channel is closed");
             }
         });
+        let accessibility_began = Instant::now();
         let tree = self.accessibility_tree(window);
         if self.a11y_cache.as_ref() != Some(&tree) {
             self.a11y_cache = Some(tree.clone());
             window.update_accessibility_tree(tree);
         }
+        let accessibility = accessibility_began.elapsed();
         if self.screen != Screen::Design || !self.timeline_open {
             self.animation.pause();
         }
@@ -3397,6 +3419,7 @@ impl Render for Shell {
         if self.animation.is_playing() {
             window.request_animation_frame();
         }
+        self.benchmark_tick(window, cx);
         let now = Instant::now();
         if self.screen == Screen::Preview && self.prototype_preview.has_transition() {
             self.generation += 1;
@@ -3411,6 +3434,7 @@ impl Render for Shell {
             window.set_window_title(&title);
             self.window_title = title;
         }
+        let build_began = Instant::now();
         let palette = self.palette();
         let mode = layout_mode(f32::from(window.viewport_size().width));
         self.register_document_fonts();
@@ -3425,6 +3449,9 @@ impl Render for Shell {
             Screen::Preferences => self.preferences(&palette, cx),
             Screen::Components => self.library(&palette, cx),
         };
+        if let Some(recorder) = self.canvas.borrow_mut().benchmark_mut() {
+            recorder.record_ui(accessibility, build_began.elapsed());
+        }
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)

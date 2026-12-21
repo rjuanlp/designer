@@ -61,12 +61,19 @@ After package 5 and before the release review, a visual polish pass over the
 whole interface (depth, hierarchy, interaction states, spacing) was requested
 by the user: the current UI looks too flat.
 
-Package 4 (branch `codex/layout-components`, implemented, awaiting checks in
-the running app): auto layout and resize constraints (schema 7); main
+Package 4 (branch `codex/layout-components`, implemented and exercised in
+the running app with simulated input, awaiting the user's real-input check): auto layout and resize constraints (schema 7); main
 components, variant sets and instances rebuilt in every transaction with
 automatic overrides, detach, reset and variant swaps; local color and text
 styles linked from layers; the Components screen (S03) with components,
 styles, missing dependencies and overrides; Figma import of all of the
-above; MCP capabilities cover the new operations. Auto layout was exercised
-in the GUI with simulated input; components and styles so far only by
-contract tests.
+above; MCP capabilities cover the new operations.
+
+Package 5 (**hito 6**, roadmap item 6, same branch): a hardware benchmark
+through the real canvas path (`designer --benchmark N`,
+[results](docs/benchmark.md)), `scripts/package.ps1` with license inventory
+and checksums (written, not yet run), a fork guide built on the identity
+module and a [release review](replica/release-review.md). The benchmark shows
+smooth panning at 100 layers and an interface-bound 116 ms (1,000 layers) and
+784 ms (5,000 layers) mean frame interval on an RTX 4050 Laptop; roadmap item
+6 stays partial until that is addressed and the review's open checks pass.

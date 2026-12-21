@@ -1,13 +1,48 @@
 # Release procedure
 
-No application release can be produced from the current feasibility milestone.
+No release has been published. This page is the procedure and the checklist;
+[the release review](../replica/release-review.md) records where the project
+stands against it.
 
-Before the first release: complete the graphics gate and vertical slice; freeze
-the .dsg schema; verify MCP examples; audit dependencies/assets; test a clean
-Windows checkout and fork configuration; run the documented hardware benchmark.
-Publish measured results rather than an unqualified 60 FPS claim.
+## Package
 
-The future manual packaging workflow must bundle the three executables, license
-texts, required notices, version metadata and SHA-256 checksums. Keep GPU tests
-separate from hosted CI. Enable private security reporting before publication.
-Do not publish empty binaries or a probe as the finished application.
+`scripts\package.ps1` builds the release executables and writes
+`target\package\designer-<version>-windows-x64.zip` and its `.sha256`. The zip
+contains:
+
+- `designer.exe` (built without a console window) and `designer-mcp.exe` (a
+  console program: MCP clients talk to it over stdio). The script checks the
+  PE subsystem of both.
+- `LICENSE`, `README.md`, `CHANGELOG.md`, `SECURITY.md`,
+  `THIRD_PARTY_NOTICES.md`.
+- `THIRD_PARTY_LICENSES.md`: every crate linked into either executable, from
+  `Cargo.lock`, with its license and where its text is; `licenses/<crate>-<version>/`
+  holds the license files from the crate's own source. Crates that publish no
+  license file get a generated notice naming their authors and the standard
+  MIT/Apache-2.0 texts in `licenses/common`. The script stops if any other
+  crate has no text.
+- `licenses/gpui-patch-README.md`: the vendored GPUI patch and its upstream.
+- `VERSION.txt`: version, commit, whether the tree had uncommitted changes,
+  compiler and build time.
+- `SHA256SUMS.txt` for every file in the package.
+
+The script refuses a dirty working tree unless `-AllowDirty` is given. It
+publishes, uploads and tags nothing.
+
+## Checklist before a release
+
+1. Graphics gate and vertical slice complete; `.dsg` schema frozen.
+2. `scripts\verify.ps1 -Gpu` green on a clean checkout.
+3. [Benchmark](benchmark.md) run on the release build, results recorded with
+   adapter and driver. Publish the measured distributions, never an
+   unqualified "60 FPS".
+4. MCP examples in [mcp.md](mcp.md) checked against the release
+   `designer-mcp.exe`.
+5. Dependency and asset audit: read `THIRD_PARTY_LICENSES.md` of the package;
+   embedded or downloaded fonts and images reviewed.
+6. A fork configuration tested ([forking](forking.md)).
+7. Private security reporting enabled ([SECURITY.md](../SECURITY.md)).
+8. `CHANGELOG.md` and honest release notes; known limitations listed.
+
+Keep GPU tests separate from hosted CI. Do not publish empty binaries or a
+probe as the finished application.

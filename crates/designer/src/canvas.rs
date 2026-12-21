@@ -14,7 +14,7 @@ use designer_render::document::CanvasOverlay;
 use designer_render::document::{ViewTransform, content_bounds, fit_view, page_scene};
 use vello::{AaConfig, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
 
-use crate::theme::metrics;
+use crate::{benchmark::Recorder, theme::metrics};
 
 /// Old canvases are kept for this many frame requests after a resize, so
 /// frames already handed to the compositor can still be opened.
@@ -25,6 +25,7 @@ struct Gpu {
     queue: wgpu::Queue,
     renderer: Renderer,
     adapter: String,
+    driver: String,
 }
 
 /// Smallest zoom: 5%.
@@ -64,6 +65,10 @@ pub struct CanvasHost {
     placement: Option<Placement>,
     /// Changes whenever the view is zoomed, panned or fitted by the user.
     view_revision: u64,
+    /// Frame measurements while the hardware benchmark runs.
+    benchmark: Option<Recorder>,
+    /// The view the benchmark pans around.
+    benchmark_base: Option<ViewTransform>,
 }
 
 /// Where the canvas element is in the window.
@@ -95,6 +100,8 @@ impl CanvasHost {
             view: None,
             placement: None,
             view_revision: 0,
+            benchmark: None,
+            benchmark_base: None,
         }
     }
 
@@ -227,6 +234,43 @@ impl CanvasHost {
         self.gpu.as_ref().ok().map(|gpu| gpu.adapter.as_str())
     }
 
+    /// Driver name and version of the adapter used for rendering.
+    pub fn driver(&self) -> Option<&str> {
+        self.gpu.as_ref().ok().map(|gpu| gpu.driver.as_str())
+    }
+
+    /// Start measuring frames for the hardware benchmark: from now on every
+    /// frame pans the view slightly, so every frame is rendered again.
+    pub fn start_benchmark(&mut self, frames: u32) {
+        self.benchmark = Some(Recorder::new(frames));
+        self.benchmark_base = None;
+    }
+
+    /// The benchmark measurements, for recording interface work.
+    pub fn benchmark_mut(&mut self) -> Option<&mut Recorder> {
+        self.benchmark.as_mut()
+    }
+
+    /// The benchmark measurements, while or after it runs.
+    pub fn benchmark(&self) -> Option<&Recorder> {
+        self.benchmark.as_ref()
+    }
+
+    /// Move the view for the next benchmark frame.
+    fn advance_benchmark(&mut self) {
+        let Some(recorder) = self.benchmark.as_mut().filter(|r| !r.finished()) else {
+            return;
+        };
+        let Some((epoch, page, view)) = self.view else {
+            return;
+        };
+        let base = *self.benchmark_base.get_or_insert(view);
+        let mut view = base;
+        view.offset_x += recorder.next_offset();
+        self.view = Some((epoch, page, view));
+        self.view_revision += 1;
+    }
+
     /// Why the canvas cannot render, if it cannot.
     pub fn error(&self) -> Option<&str> {
         self.gpu.as_ref().err().map(String::as_str)
@@ -250,7 +294,12 @@ impl CanvasHost {
         width: u32,
         height: u32,
     ) -> Result<CanvasFrame> {
+        let began = std::time::Instant::now();
+        self.advance_benchmark();
         let result = self.frame_inner(page, assets, overlay, generation, view_epoch, width, height);
+        if let (Some(recorder), Ok(frame)) = (self.benchmark.as_mut(), &result) {
+            recorder.record(began, began.elapsed(), frame.retry, (width, height));
+        }
         if let Err(error) = &result {
             self.gpu = Err(format!("{error:#}"));
             self.canvas = None;
@@ -381,6 +430,9 @@ async fn create_gpu() -> Result<Gpu> {
         device,
         queue,
         renderer,
+        driver: format!("{} {}", info.driver, info.driver_info)
+            .trim()
+            .to_owned(),
         adapter: info.name,
     })
 }

@@ -238,3 +238,28 @@ two for the clearance, one for the layer mark (73 in `designer`).
 `scripts\verify.ps1`: exit 0. Once during the session an undo seemed to
 apply twice (the instance disappeared too); repeating the sequence did not
 reproduce it, so it is noted as unconfirmed.
+
+## 2026-12-21 — Package 5 (hito 6): benchmark, packaging, forks, release review
+
+Benchmark through the application's real canvas path:
+`designer --benchmark N [--frames N] [--report F]` opens a generated scene
+(`designer_core::benchmark`: five-layer cards, one in ten an instance), pans
+it on every frame and writes a JSON report (frame interval, canvas work,
+shell build and accessibility distributions, late frames, adapter, driver,
+transaction cost with and without instance propagation). Release build on
+NVIDIA GeForce RTX 4050 Laptop GPU, driver 32.0.16.2147, canvas 928×751:
+100 layers 16.7 ms mean interval (p99 21.8); 1,000 layers 115.7 ms (p99
+177.0); 5,000 layers 783.6 ms (p99 1065.1, 120 frames). Canvas work p95
+2.4 / 5.9 / 32.6 ms; accessibility tree p95 0.6 / 11.4 / 263.1 ms; edits to
+the main and to an ordinary layer cost the same (p95 10.2 vs 9.3 ms at
+5,000). The interface, not Vello, limits large scenes. Reports in
+`replica/benchmarks/`, analysis in `docs/benchmark.md`. An earlier run at
+1,000 layers gave 74 ms mean (machine-state noise).
+
+`scripts/package.ps1` written; PowerShell parser reports no errors; its
+license walk, replayed with Node on `cargo metadata`, finds 503 linked
+crates, 22 without a license file (all MIT/Apache-2.0, covered by
+`licenses/`). Not run, per the user's rule. Release `designer.exe` has PE
+subsystem 2 (GUI, no console), `designer-mcp.exe` 3 (console). Fork guide,
+release procedure and `replica/release-review.md` (not releasable yet)
+written. `scripts\verify.ps1`: exit 0 (222 tests).
