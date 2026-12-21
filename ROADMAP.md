@@ -73,7 +73,8 @@ Package 5 (**hito 6**, roadmap item 6, same branch): a hardware benchmark
 through the real canvas path (`designer --benchmark N`,
 [results](docs/benchmark.md)), `scripts/package.ps1` with license inventory
 and checksums (written, not yet run), a fork guide built on the identity
-module and a [release review](replica/release-review.md). The benchmark shows
-smooth panning at 100 layers and an interface-bound 116 ms (1,000 layers) and
-784 ms (5,000 layers) mean frame interval on an RTX 4050 Laptop; roadmap item
-6 stays partial until that is addressed and the review's open checks pass.
+module and a [release review](replica/release-review.md). On an RTX 4050 Laptop,
+after virtualizing the layers panel and caching the accessibility tree,
+panning keeps a 7 ms mean frame interval up to 1,000 layers and 19 ms at
+5,000 (canvas-bound). Roadmap item 6 stays partial until the review's open
+checks pass and other hardware is measured.

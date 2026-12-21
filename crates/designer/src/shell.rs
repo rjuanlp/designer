@@ -305,6 +305,9 @@ pub struct Shell {
     prompt_pending: bool,
     a11y_focus: A11yNodeId,
     a11y_cache: Option<TreeUpdate>,
+    /// What the cached tree was built from: the content generation, the
+    /// session revision, the page and the rest of the snapshot.
+    a11y_inputs: Option<(u64, u64, PageId, A11ySnapshot<'static>)>,
     /// Changes whenever the canvas content or the selection changes.
     generation: u64,
     /// Changes whenever the canvas view must be fitted again.
@@ -316,7 +319,11 @@ pub struct Shell {
     recent_documents: Vec<PathBuf>,
     recent_selection: Option<usize>,
     item_focus: RefCell<HashMap<FocusItem, FocusHandle>>,
-    layers_scroll: gpui::ScrollHandle,
+    /// Scroll position of the virtualized layer list.
+    layers_scroll: gpui::UniformListScrollHandle,
+    /// Focus of the layer list itself, which keeps its keyboard context when
+    /// the focused row scrolls out of the virtualized list.
+    layers_focus: FocusHandle,
     recovery: RecoveryStore,
     recovery_queue: VecDeque<Orphan>,
     autosave_clock: AutosaveClock,
@@ -463,6 +470,7 @@ impl Shell {
             prompt_pending: false,
             a11y_focus: A11yNodeId(0),
             a11y_cache: None,
+            a11y_inputs: None,
             generation: 0,
             view_epoch: 0,
             status,
@@ -472,7 +480,8 @@ impl Shell {
             recent_documents: preferences.preferences.recent.clone(),
             recent_selection: None,
             item_focus: RefCell::new(HashMap::new()),
-            layers_scroll: gpui::ScrollHandle::new(),
+            layers_scroll: gpui::UniformListScrollHandle::new(),
+            layers_focus: cx.focus_handle(),
             recovery,
             recovery_queue,
             autosave_clock: AutosaveClock::default(),
@@ -765,9 +774,9 @@ impl Shell {
         }
     }
 
-    fn accessibility_tree(&self, window: &Window) -> TreeUpdate {
+    fn accessibility_snapshot(&self, window: &Window) -> A11ySnapshot<'_> {
         let bounds = window.bounds();
-        build_accessibility_tree(A11ySnapshot {
+        A11ySnapshot {
             dark: self.dark,
             timeline: self.timeline_open,
             timeline_state: Some((
@@ -801,7 +810,7 @@ impl Shell {
             page: self.current_page(),
             can_undo: self.session.can_undo(),
             can_redo: self.session.can_redo(),
-            status: self.status.as_deref().map(|status| &**status),
+            status: self.status.as_ref().map(|status| status.to_string()),
             title: format!("{} — {}", self.title(), strings::APP_NAME),
             bounds: A11yRect::new(
                 f64::from(f32::from(bounds.origin.x)),
@@ -809,7 +818,28 @@ impl Shell {
                 f64::from(f32::from(bounds.origin.x + bounds.size.width)),
                 f64::from(f32::from(bounds.origin.y + bounds.size.height)),
             ),
-        })
+        }
+    }
+
+    /// Rebuild the screen-reader tree only when what it describes changed:
+    /// building it walks every layer.
+    fn update_accessibility(&mut self, window: &mut Window) {
+        let snapshot = self.accessibility_snapshot(window);
+        let inputs = (
+            self.generation,
+            self.session.revision(),
+            self.page,
+            snapshot.without_page(),
+        );
+        if self.a11y_inputs.as_ref() == Some(&inputs) {
+            return;
+        }
+        let tree = build_accessibility_tree(snapshot);
+        self.a11y_inputs = Some(inputs);
+        if self.a11y_cache.as_ref() != Some(&tree) {
+            self.a11y_cache = Some(tree.clone());
+            window.update_accessibility_tree(tree);
+        }
     }
 
     /// Drop a selection that no longer exists, as after undo.
@@ -2029,12 +2059,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = items.iter().position(|item| {
-            self.item_focus
-                .borrow()
-                .get(item)
-                .is_some_and(|handle| handle.contains_focused(window, cx))
-        });
+        let current = items
+            .iter()
+            .position(|item| {
+                self.item_focus
+                    .borrow()
+                    .get(item)
+                    .is_some_and(|handle| handle.contains_focused(window, cx))
+            })
+            // A layer row scrolled out of the virtualized list is not built,
+            // so it cannot hold focus: continue from the selected layer.
+            .or_else(|| {
+                let id = self.selection?;
+                items.iter().position(|item| *item == FocusItem::Layer(id))
+            });
         let next = if wrap {
             let ListMove::Delta(delta) = movement else {
                 return;
@@ -2048,7 +2086,8 @@ impl Shell {
         match item {
             FocusItem::Layer(id) => {
                 self.select_layer(id, cx);
-                self.layers_scroll.scroll_to_item(index);
+                self.layers_scroll
+                    .scroll_to_item(index, gpui::ScrollStrategy::Center);
             }
             FocusItem::Recent(_) => {}
             FocusItem::State(id) => self.select_prototype_state(id, cx),
@@ -2582,17 +2621,41 @@ impl Shell {
             .iter()
             .map(|(_, node)| FocusItem::Layer(node.id))
             .collect();
-        let layers: Vec<AnyElement> = if rows.is_empty() {
-            vec![
-                muted(strings::NO_LAYERS, palette)
-                    .px(px(metrics::SPACE_M))
-                    .py(px(metrics::SPACE_S))
-                    .into_any_element(),
-            ]
+        // Only the rows in view are built: a page can have thousands of
+        // layers, and every built row costs layout and paint on each frame.
+        let layers = if rows.is_empty() {
+            muted(strings::NO_LAYERS, palette)
+                .px(px(metrics::SPACE_M))
+                .py(px(metrics::SPACE_S))
+                .into_any_element()
         } else {
-            rows.into_iter()
-                .map(|(depth, node)| self.layer_row(depth, node, palette, cx))
-                .collect()
+            gpui::uniform_list(
+                "layer-rows",
+                rows.len(),
+                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                    let palette = this.palette();
+                    let mut rows = Vec::new();
+                    if let Some(page) = this.current_page() {
+                        flatten(&page.nodes, 0, &mut rows);
+                    }
+                    let end = range.end.min(rows.len());
+                    rows[range.start.min(end)..end]
+                        .iter()
+                        .map(|(depth, node)| {
+                            // List items are sized to their content; the
+                            // column makes the row span the panel width.
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .child(this.layer_row(*depth, node, &palette, cx))
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(self.layers_scroll.clone())
+            .size_full()
+            .into_any_element()
         };
 
         div()
@@ -2613,12 +2676,19 @@ impl Shell {
             )
             .child(
                 self.vertical_list(layer_items, cx)
-                    .id("layers-scroll")
-                    .track_scroll(&self.layers_scroll)
+                    .track_focus(&self.layers_focus)
+                    .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, window, cx| {
+                        // The focused row may scroll out and stop being
+                        // built; keep the arrows working from the list.
+                        if this.layers_focus.contains_focused(window, cx)
+                            && !this.layers_focus.is_focused(window)
+                        {
+                            window.focus(&this.layers_focus);
+                        }
+                    }))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .children(layers),
+                    .child(layers),
             )
     }
 
@@ -3397,11 +3467,7 @@ impl Render for Shell {
             }
         });
         let accessibility_began = Instant::now();
-        let tree = self.accessibility_tree(window);
-        if self.a11y_cache.as_ref() != Some(&tree) {
-            self.a11y_cache = Some(tree.clone());
-            window.update_accessibility_tree(tree);
-        }
+        self.update_accessibility(window);
         let accessibility = accessibility_began.elapsed();
         if self.screen != Screen::Design || !self.timeline_open {
             self.animation.pause();

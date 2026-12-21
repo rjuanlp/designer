@@ -121,7 +121,7 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) page: Option<&'a Page>,
     pub(crate) can_undo: bool,
     pub(crate) can_redo: bool,
-    pub(crate) status: Option<&'a str>,
+    pub(crate) status: Option<String>,
     pub(crate) title: String,
     pub(crate) bounds: A11yRect,
     pub(crate) focus: A11yNodeId,
@@ -142,6 +142,61 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) import_summary: String,
     /// Canvas zoom, where 1.0 is 100%.
     pub(crate) zoom: Option<f64>,
+}
+
+impl A11ySnapshot<'_> {
+    /// The snapshot without its page, to compare renders cheaply. The caller
+    /// pairs it with a value that changes whenever the page does.
+    pub(crate) fn without_page(&self) -> A11ySnapshot<'static> {
+        let A11ySnapshot {
+            page: _,
+            screen,
+            tool,
+            selection,
+            can_undo,
+            can_redo,
+            status,
+            title,
+            bounds,
+            focus,
+            dark,
+            timeline,
+            timeline_state,
+            playing,
+            time_ms,
+            can_play,
+            narrow,
+            panel,
+            prototype_state,
+            can_import,
+            import_summary,
+            zoom,
+        } = self.clone();
+        A11ySnapshot {
+            page: None,
+            screen,
+            tool,
+            selection,
+            can_undo,
+            can_redo,
+            status,
+            title,
+            bounds,
+            focus,
+            dark,
+            timeline,
+            timeline_state,
+            playing,
+            time_ms,
+            can_play,
+            narrow,
+            panel,
+            prototype_state,
+            can_import,
+            import_summary,
+            zoom,
+        }
+    }
 }
 
 pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate {
@@ -515,7 +570,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
     }
     if let Some(status) = status {
         let mut status_node = A11yNode::new(A11yRole::Status);
-        status_node.set_label(status);
+        status_node.set_label(status.as_str());
         status_node.set_live(accesskit::Live::Polite);
         content_children.push(A11yNodeId(A11Y_STATUS_NODE));
         nodes.push((A11yNodeId(A11Y_STATUS_NODE), status_node));
@@ -527,24 +582,31 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         flatten(&page.nodes, 0, &mut rows);
         if screen == Screen::Design {
             for (_, n) in rows {
+                // Raise and lower exist only for the selected layer; finding
+                // a layer's siblings walks the tree, so only do it there.
+                let selected = selection == Some(n.id);
                 for (index, label, enabled, toggled) in [
                     (0, strings::VISIBLE, !n.locked, Some(n.visible)),
                     (1, strings::LOCKED, true, Some(n.locked)),
                     (
                         2,
                         strings::RAISE_LAYER,
-                        !n.locked && crate::inspector::reorder(&page.nodes, n.id, true).is_some(),
+                        selected
+                            && !n.locked
+                            && crate::inspector::reorder(&page.nodes, n.id, true).is_some(),
                         None,
                     ),
                     (
                         3,
                         strings::LOWER_LAYER,
-                        !n.locked && crate::inspector::reorder(&page.nodes, n.id, false).is_some(),
+                        selected
+                            && !n.locked
+                            && crate::inspector::reorder(&page.nodes, n.id, false).is_some(),
                         None,
                     ),
                 ] {
                     // Raise and lower exist only for the selected layer.
-                    if index >= 2 && selection != Some(n.id) {
+                    if index >= 2 && !selected {
                         continue;
                     }
                     let id = A11Y_LAYER_CONTROL_BASE + n.id.0 * 4 + index;
@@ -1073,7 +1135,7 @@ mod tests {
             page: None,
             can_undo: false,
             can_redo: false,
-            status: Some("ready"),
+            status: Some("ready".into()),
             title: "test".into(),
             bounds: A11yRect::new(0.0, 0.0, 800.0, 600.0),
             focus: A11yNodeId(u64::MAX),

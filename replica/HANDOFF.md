@@ -230,19 +230,20 @@ Pendiente del paquete 4:
 - Benchmark: `designer --benchmark N [--frames N] [--report F]`
   (`crates/designer/src/benchmark.rs`, `shell/benchmark_run.rs`, escena en
   `designer_core::benchmark`). Resultados en `docs/benchmark.md` y
-  `replica/benchmarks/`: fluido con 100 capas; 116 ms de intervalo medio con
-  1.000 y 784 ms con 5.000. Lo limita la interfaz (panel de capas sin
-  virtualizar, árbol de accesibilidad completo en cada render), no Vello ni
-  la sincronización de instancias.
+  `replica/benchmarks/`. Primera medición: 116 ms de intervalo medio con
+  1.000 capas y 784 ms con 5.000, limitado por la interfaz. Arreglado (panel
+  de capas virtualizado con `uniform_list`, árbol de accesibilidad cacheado
+  por generación+revisión+snapshot, subir/bajar solo para la selección):
+  ahora 7 ms hasta 1.000 capas y 19 ms con 5.000, limitado por la
+  codificación del lienzo.
 - `scripts/package.ps1` escrito y revisado (sintaxis e inventario de
   licencias); **no se ha ejecutado** (regla del usuario). Textos estándar en
   `licenses/`. `designer.exe` release sin consola (comprobado en la
   cabecera PE).
 - Guía de fork (`docs/forking.md`), procedimiento (`docs/releases.md`) y
   revisión (`replica/release-review.md`: no publicable todavía).
-- Siguiente propuesto: arreglar el rendimiento de la interfaz (lista de
-  capas virtualizada, árbol de accesibilidad solo cuando cambia) y volver a
-  medir; luego el pulido visual.
+- Siguiente: pulido visual. Pendiente de rendimiento: caché de la escena
+  Vello cuando solo se mueve la vista (escenas de 5.000+ capas).
 
 Regla nueva del usuario (2026-12-16): no prepararle ejecutables ni zips salvo
 que los pida; compilar para probar sí.

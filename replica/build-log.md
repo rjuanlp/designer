@@ -263,3 +263,24 @@ crates, 22 without a license file (all MIT/Apache-2.0, covered by
 subsystem 2 (GUI, no console), `designer-mcp.exe` 3 (console). Fork guide,
 release procedure and `replica/release-review.md` (not releasable yet)
 written. `scripts\verify.ps1`: exit 0 (222 tests).
+
+## 2026-12-21 — Interface performance with large scenes
+
+The layers panel now builds only the rows in view (`gpui::uniform_list`,
+rows wrapped to span the panel); the accessibility tree is rebuilt only when
+its inputs change (content generation, session revision, page and the
+snapshot without the page); raise/lower availability is computed only for
+the selected layer (it walked the tree for every layer). The list keeps its
+keyboard context when the focused row scrolls out: the wheel moves focus to
+the list, and arrows continue from the selected layer.
+
+Exercised in the release app on a 1,000-layer scene with simulated input:
+rows span the panel; click selects; ↓ moves Título → Contorno → Punto;
+End scrolls to and selects the last layer; after Home and a 30-tick wheel
+scroll, ↓ selects the next layer and scrolls back to it (this failed before
+the focus fix: the arrows did nothing). Release benchmark, RTX 4050 Laptop
+(display at 144 Hz during these runs): mean interval 7.0 / 6.9 / 19.0 /
+33.8 ms at 100 / 1,000 / 5,000 / 10,000 layers (was 116 ms at 1,000 and
+784 ms at 5,000); accessibility p95 0.01 ms (was 263 ms at 5,000); canvas
+work p95 19.6 ms at 5,000 now sets the pace. `scripts\verify.ps1`: exit 0
+(222 tests).

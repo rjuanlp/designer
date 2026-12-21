@@ -10,6 +10,10 @@
 - Add `scripts/package.ps1`: release zip with both executables, license,
   notices, per-crate license texts from Cargo.lock, version metadata and
   SHA-256 checksums. The release `designer.exe` no longer opens a console.
+- Build only the visible rows of the layers panel, rebuild the accessibility
+  tree only when its inputs change and compute raise/lower availability for
+  the selected layer only: 5,000-layer panning went from 784 ms to about
+  19 ms per frame on the reference machine.
 - Rewrite the fork guide around the identity module and the release
   procedure around the package script; add a release review.
 - Keep new variants from covering siblings and mark mains and instances in
