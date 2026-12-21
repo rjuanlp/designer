@@ -535,7 +535,7 @@ impl Shell {
         )];
         for (field, view) in self.fields.iter().filter(|(f, _)| f.available(&node)) {
             let field = *field;
-            let enabled = !node.locked || field == Field::Locked;
+            let enabled = field.editable_on(&node);
             let value = if field.is_toggle() {
                 let yes = field.value(&node) == "true";
                 command(
@@ -713,7 +713,7 @@ impl Shell {
             .current_page()
             .and_then(|p| inspector::parent_of(p, id))
             .cloned();
-        if matches!(node.kind, NodeKind::Frame { .. }) {
+        if matches!(node.kind, NodeKind::Frame { .. }) && !inspector::is_copy(&node) {
             let on = node.layout.auto.is_some();
             let toggle = icon_button(
                 "auto-layout",
@@ -817,7 +817,7 @@ impl Shell {
                 "convert-path",
                 Icon::Pen,
                 strings::CONVERT_PATH,
-                !node.locked,
+                !node.locked && !inspector::is_copy(&node),
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     if let Err(error) = this.session.apply(&[Operation::ConvertToPath {

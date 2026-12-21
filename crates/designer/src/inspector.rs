@@ -152,6 +152,30 @@ impl Field {
         )
     }
 
+    /// Whether the field changes structure that a layer inside an instance
+    /// takes from its main component, so it cannot be edited there.
+    pub(crate) fn follows_main(self) -> bool {
+        matches!(
+            self,
+            Self::Name
+                | Self::X
+                | Self::Y
+                | Self::Width
+                | Self::Height
+                | Self::Radius
+                | Self::Clips
+                | Self::Gap
+                | Self::Padding
+                | Self::Variants
+        )
+    }
+
+    /// Whether the field can be edited on this node: unlocked (except the
+    /// lock itself) and, inside an instance, not structural.
+    pub(crate) fn editable_on(self, node: &Node) -> bool {
+        (!node.locked || self == Self::Locked) && !(is_copy(node) && self.follows_main())
+    }
+
     /// Whether the field holds a number that can be adjusted by dragging or
     /// with the arrow keys.
     pub(crate) fn is_numeric(self) -> bool {
@@ -679,6 +703,11 @@ pub(crate) enum Choice {
     Vertical(VerticalConstraint),
 }
 
+/// Whether a node is a layer inside an instance, which follows its main.
+pub(crate) fn is_copy(node: &Node) -> bool {
+    matches!(node.component, Some(ComponentRole::Copy { .. }))
+}
+
 /// The node that contains `id`, if it is not top level.
 pub(crate) fn parent_of(page: &Page, id: NodeId) -> Option<&Node> {
     fn find(nodes: &[Node], id: NodeId) -> Option<&Node> {
@@ -764,6 +793,10 @@ impl Choice {
     /// Whether the choice applies to the node inside `parent`.
     pub(crate) fn available_in(self, node: &Node, parent: Option<&Node>) -> bool {
         let auto = node.layout.auto.is_some();
+        // Layout belongs to the main component inside an instance.
+        if is_copy(node) && !matches!(self, Self::Align(_) | Self::Sizing(_) | Self::Scale(_)) {
+            return false;
+        }
         match self {
             Self::Width(mode) | Self::Height(mode) => match mode {
                 SizeMode::Fixed => auto || in_auto_layout(parent),

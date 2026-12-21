@@ -1324,10 +1324,12 @@ impl Shell {
 
     fn pointer_operations(&self, point: (f64, f64), finished: bool) -> Option<Vec<Operation>> {
         if let Some(Drag::Move { node, .. }) = self.drag
-            && !self
-                .current_page()
-                .is_some_and(|p| crate::inspector::editable(&p.nodes, node))
+            && !self.current_page().is_some_and(|p| {
+                crate::inspector::editable(&p.nodes, node)
+                    && !p.node(node).is_some_and(crate::inspector::is_copy)
+            })
         {
+            // Locked layers and layers inside an instance stay put.
             return None;
         }
         drag_operations(

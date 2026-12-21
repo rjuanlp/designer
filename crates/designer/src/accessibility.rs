@@ -597,7 +597,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             {
                 use crate::inspector::Field;
                 let toggle = field.is_toggle();
-                let enabled = !n.locked || field == Field::Locked;
+                let enabled = field.editable_on(n);
                 let mut control = A11yNode::new(if toggle {
                     A11yRole::CheckBox
                 } else {
@@ -669,7 +669,9 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                     content_children.push(A11yNodeId(id));
                 }
             }
-            if matches!(n.kind, designer_core::NodeKind::Frame { .. }) {
+            if matches!(n.kind, designer_core::NodeKind::Frame { .. })
+                && !crate::inspector::is_copy(n)
+            {
                 nodes.push(accessible_button(
                     A11Y_AUTO_LAYOUT,
                     strings::AUTO_LAYOUT,
