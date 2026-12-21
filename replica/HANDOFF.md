@@ -213,8 +213,10 @@ modelo; `CLAUDE.md` sigue pidiendo Astra.
 
 Pendiente del paquete 4:
 
-1. Probar componentes, variantes, instancias, estilos y la pantalla
-   Componentes en la app (la solicitud de acceso caducó sin respuesta).
+1. Probado en la app el 2026-12-21 (ver `build-log.md`). Arreglar: las
+   copias de una instancia muestran campos de geometría y restricciones que
+   se rechazan; una variante nueva puede caer encima de una instancia; en
+   capas, la instancia y su principal se llaman igual.
 2. Reordenar arrastrando dentro de un auto layout; ajuste de línea (wrap).
 3. Las instancias se reconstruyen en cada transacción: medir el coste con
    muchos componentes en el benchmark del paquete 5.

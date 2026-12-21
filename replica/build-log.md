@@ -199,3 +199,25 @@ styles, auto layout or text rendering as unsupported. New contract test
 `crates/designer-engine/tests/figma_components.rs` also edits the imported
 main and checks the instance follows while keeping its text.
 `scripts\verify.ps1`: exit 0.
+
+## 2026-12-21 — Package 4: components and styles in the running app
+
+With the user's permission, exercised in `target\debug\designer.exe`
+(fresh `DESIGNER_DATA_DIR`, simulated input): "+" on Tarjeta's fill
+created and linked "Color 1"; Ctrl+Alt+K made Paleta a main ("Principal",
+Propiedades field, instance and variant buttons); "Insertar instancia"
+placed and selected an instance ("Instancia de «Paleta»"); the main's Tinta
+set to green reached the instance; the instance's Tinta set to red showed
+"Parte de una instancia" with reset enabled and stayed red after the main
+changed to blue; "Añadir variante" wrapped Paleta in a set
+(Variante=1/2); the instance's "Variante" row switched it to 2 ("Instancia
+de «Paleta 2»") keeping the red override by name; the Components screen
+listed both variants with instance counts, Color 1 (editable, "1 capa") and
+the instance with "1 cambio"; editing Color 1 to #FFE082 there turned
+Tarjeta yellow, and one Ctrl+Z restored it.
+
+Usability issues found: (1) a copy inside an instance still shows geometry
+fields and constraint rows whose edits are refused; (2) a new variant can
+land on top of an existing instance (the set grows to the right of the
+main); (3) in the layers panel an instance is listed above its main with the
+same name, which is easy to confuse.
