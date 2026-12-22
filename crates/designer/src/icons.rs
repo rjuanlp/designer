@@ -494,13 +494,28 @@ impl Icon {
     }
 }
 
-/// Serves the embedded icons to GPUI.
+/// Asset path of the application logo.
+#[cfg(windows)]
+pub const LOGO_PATH: &str = "logo.svg";
+/// Asset path of the logo simplified for small sizes.
+#[cfg(windows)]
+pub const LOGO_SMALL_PATH: &str = "logo-small.svg";
+
+/// Serves the embedded icons and the logo to GPUI.
 #[cfg(windows)]
 pub struct Assets;
 
 #[cfg(windows)]
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO_PATH {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/logo.svg"))));
+        }
+        if path == LOGO_SMALL_PATH {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/logo-small.svg"
+            ))));
+        }
         Ok(Icon::from_path(path).map(|icon| Cow::Owned(icon.svg().into_bytes())))
     }
 

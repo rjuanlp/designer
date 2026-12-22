@@ -285,6 +285,7 @@ pub const DELETE_SELECTION: &str = "Eliminar capa seleccionada";
 pub const SAVE: &str = "Guardar";
 
 pub const CANVAS_PREPARING: &str = "Preparando el lienzo…";
+pub const SPLASH_SKIP: &str = "Haz clic o pulsa una tecla para entrar ya";
 pub const CANVAS_UNAVAILABLE: &str = "No se puede mostrar el lienzo";
 pub const EMPTY_PAGE: &str = "Página vacía";
 

@@ -250,6 +250,10 @@ Pendiente del paquete 4:
 Regla nueva del usuario (2026-12-16): no prepararle ejecutables ni zips salvo
 que los pida; compilar para probar sí.
 
+Logo y splash (2026-12-21, a petición del usuario): `assets/logo.svg` es la
+fuente; `examples/app_icon.rs` genera `logo.ico`; `shell/splash.rs` cubre la
+ventana mientras se prepara la GPU y se salta con un clic o una tecla.
+
 ## Decisiones de diseño para los paquetes siguientes
 
 - **2**: `Node.stroke: Option<{color,width}>`; `SetPath` y `ConvertToPath`;

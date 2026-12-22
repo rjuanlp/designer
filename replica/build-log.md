@@ -376,3 +376,19 @@ relleno, Añadir trazo and the style button.
 old file lacked the accessibility changes.
 
 `scripts\verify.ps1` with these changes: exit 0.
+
+## 2026-12-21 — Logo and start screen
+
+Requested by the user. The logo is an original drawing: a D traced as a vector
+path with two square anchors and an active node. `logo.svg` serves 32 px and
+up, `logo-small.svg` the small sizes; `examples/app_icon.rs` writes
+`logo.ico` (16 to 256 px), embedded as resource 1, which GPUI uses for the
+window.
+
+The start screen covers the window until the GPU is ready, then fades in
+180 ms; it is not shown in benchmarks. Checked in the debug app with window
+captures: executable, title bar and navigation icons; start screen in dark at
+1440x900 and light at 390x844; the editor after it; a click and a key posted
+to the window skip it while the canvas is still being prepared.
+
+`scripts\verify.ps1`: exit 0 (224 tests).

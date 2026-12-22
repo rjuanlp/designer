@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add the Designer logo as window and executable icon and in the navigation
+  bar, and a start screen while the canvas is prepared; a click or a key skips
+  it.
 - Start in about 0.6 s instead of 13 to 17 s in the release build: the GPU and
   its shaders are prepared away from the interface thread, and only for the
   antialiasing mode in use. The canvas follows about 4 s after launch.

@@ -26,7 +26,8 @@ there.
 | Executable and crate names | `[package] name` of `crates/designer` and `crates/designer-mcp` | `designer`, `designer-mcp` | Optional; also update `scripts/package.ps1` (`$binaries`, package name) and the client commands shown in Preferences (`AGENT_CONNECT_COMMAND`, `AGENT_OPEN_COMMAND` in `strings.rs`) |
 | Package file name | `scripts/package.ps1` | `designer-<version>-windows-x64.zip` | Yes |
 | Interface texts | `crates/designer/src/strings.rs` (`APP_NAME` comes from `DISPLAY_NAME`) | Spanish strings | As needed |
-| Icons | `crates/designer/src/icons.rs` (drawn in code) | Original | As needed |
+| Logo and application icon | `crates/designer/assets/logo.svg` and `logo-small.svg` (up to 24 px); then `cargo run -p designer --example app_icon` rewrites `logo.ico` | Designer's logo | Yes |
+| Interface icons | `crates/designer/src/icons.rs` (drawn in code) | Original | As needed |
 
 Not part of the identity, keep them unless you break compatibility:
 

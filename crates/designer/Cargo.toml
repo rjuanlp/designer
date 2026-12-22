@@ -27,3 +27,8 @@ tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 image.workspace = true
+# Draws the icon file; the same version GPUI uses.
+resvg = { version = "=0.45.1", default-features = false }
+
+[build-dependencies]
+embed-resource = "3.0"

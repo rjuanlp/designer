@@ -6,6 +6,7 @@ mod font_view;
 mod inspector_view;
 mod library_view;
 mod path_view;
+mod splash;
 mod text_view;
 mod timeline_view;
 
@@ -342,6 +343,7 @@ pub struct Shell {
     dark: bool,
     narrow_panel: NarrowPanel,
     canvas: Rc<RefCell<CanvasHost>>,
+    splash: splash::Splash,
     focus: FocusHandle,
     accessibility_sender: tokio::sync::mpsc::UnboundedSender<ActionRequest>,
 }
@@ -443,11 +445,19 @@ impl Shell {
             let gpu = gpu.await;
             let _ = this.update(cx, |this, cx| {
                 this.canvas.borrow_mut().set_gpu(gpu);
+                this.leave_splash(cx);
                 cx.notify();
             });
         })
         .detach();
+        cx.observe_keystrokes(|this, _, _, cx| this.leave_splash(cx))
+            .detach();
         let shell = Self {
+            splash: if benchmark.is_some() {
+                splash::Splash::Gone
+            } else {
+                splash::Splash::Shown
+            },
             benchmark,
             session,
             easing_target: None,
@@ -2489,6 +2499,11 @@ impl Shell {
             .bg(rgb(palette.chrome))
             .border_b_1()
             .border_color(rgb(palette.border))
+            .child(
+                div()
+                    .px(px(metrics::SPACE_XS))
+                    .child(splash::logo(metrics::LOGO)),
+            )
             .children(Screen::ALL.into_iter().enumerate().map(|(index, screen)| {
                 tab(
                     ("screen", index),
@@ -3593,6 +3608,9 @@ impl Render for Shell {
         if let Some(recorder) = self.canvas.borrow_mut().benchmark_mut() {
             recorder.record_ui(accessibility, build_began.elapsed());
         }
+        let splash = self.splash_view(&palette, cx);
+        // Under an opaque start screen there is nothing to draw.
+        let covered = self.splash == splash::Splash::Shown;
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
@@ -3652,8 +3670,10 @@ impl Render for Shell {
             .bg(rgb(palette.app))
             .text_color(rgb(palette.text))
             .text_size(px(metrics::TEXT_M))
-            .child(self.navigation(&palette, cx))
-            .child(content)
+            .when(!covered, |this| {
+                this.child(self.navigation(&palette, cx)).child(content)
+            })
+            .children(splash)
     }
 }
 

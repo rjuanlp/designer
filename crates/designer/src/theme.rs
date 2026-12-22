@@ -133,6 +133,19 @@ pub mod metrics {
     pub const TEXT_M: f32 = 13.0;
     /// Type scale.
     pub const TEXT_L: f32 = 18.0;
+    /// Type scale.
+    pub const TEXT_XL: f32 = 24.0;
+
+    /// Side of the logo in the navigation bar.
+    pub const LOGO: f32 = 20.0;
+    /// Smallest side at which the logo keeps its details.
+    pub const LOGO_DETAILED: f32 = 32.0;
+    /// Side of the logo on the start screen.
+    pub const SPLASH_LOGO: f32 = 104.0;
+    /// Width of the start screen's progress bar.
+    pub const SPLASH_BAR_WIDTH: f32 = 144.0;
+    /// Height of the start screen's progress bar.
+    pub const SPLASH_BAR_HEIGHT: f32 = 3.0;
 
     /// Free space kept around the page content when it is fitted to the
     /// canvas, in physical pixels.
