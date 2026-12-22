@@ -496,7 +496,14 @@ impl ImportContext {
             .and_then(Value::as_str)
             .is_some_and(|mode| mode != "NORMAL")
         {
-            self.warn(source_path, "El modo de fusión no se importa.".to_owned());
+            self.warn(
+                source_path,
+                pick(
+                    "El modo de fusión no se importa.",
+                    "The blend mode is not imported.",
+                )
+                .to_owned(),
+            );
         }
         if source.get("isMask").and_then(Value::as_bool) == Some(true) {
             self.warn(
@@ -784,7 +791,14 @@ impl ImportContext {
                 continue;
             }
             let Some(color) = paint.get("color") else {
-                self.warn(path, "Un relleno sólido no tiene color válido.".to_owned());
+                self.warn(
+                    path,
+                    pick(
+                        "Un relleno sólido no tiene color válido.",
+                        "A solid fill has no valid color.",
+                    )
+                    .to_owned(),
+                );
                 continue;
             };
             if ["r", "g", "b"]
@@ -839,7 +853,14 @@ impl ImportContext {
             let paint_opacity = match number(paint, "opacity") {
                 Some(opacity) if opacity.is_finite() => {
                     if !(0.0..=1.0).contains(&opacity) {
-                        self.warn(path, "La opacidad del relleno se limitó a 0–1.".to_owned());
+                        self.warn(
+                            path,
+                            pick(
+                                "La opacidad del relleno se limitó a 0–1.",
+                                "The fill opacity was limited to 0–1.",
+                            )
+                            .to_owned(),
+                        );
                     }
                     opacity.clamp(0.0, 1.0)
                 }
@@ -1118,8 +1139,7 @@ impl ImportContext {
                     .unwrap_or_default();
                 self.warn(
                     &name,
-                    "El componente de esta instancia no está en el archivo; se importó como marco."
-                        .to_owned(),
+                    pick("El componente de esta instancia no está en el archivo; se importó como marco.", "The component of this instance is not in the file; it was imported as a frame.").to_owned(),
                 );
                 continue;
             };

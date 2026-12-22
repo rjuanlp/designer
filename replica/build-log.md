@@ -607,3 +607,25 @@ the settings and the right-click menu in English. Not checked: Shift, Alt and
 Ctrl while dragging, pasting between two windows, and real input.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (307 tests).
+
+## 2026-12-22 — Import of a real Figma design
+
+A shop design (3 pages, 2,938 layers, 411 instances, 11 text styles) was read
+through Figma's plugin API, rewritten in the layout of the REST API and imported
+with `import_figma_json`. It is not a file from the REST API itself.
+
+- Kept: all layers, with the same position and size within 1 px; all 1,101 texts
+  and 1,068 text style links; all 380 solid fills of non-text layers; all 411
+  instances linked to their components.
+- Reported as lost: 377 vector shapes, 124 image fills, 18 wrapping layouts, 17
+  rotations, 5 layers with effects.
+- Lost without a warning: radii of 145 frames, components and instances;
+  one-sided borders of 97 layers; underlines; page color; missing fonts.
+- Changing the opacity of one frame afterwards moved or resized 1,016 layers.
+  With the 18 wrapping layouts taken out of the source it was still 1,005, by
+  instances going back to the sizes of their component.
+
+Compared side by side in the application: the catalog and one product screen.
+Four import warnings that were still only in Spanish now have English.
+
+`scripts\verify.ps1`: exit 0 (302 tests, without the graphics ones).

@@ -6,8 +6,7 @@ Designer: versión preliminar para probar
 2. Necesitas Windows de 64 bits y una tarjeta gráfica con DirectX 12. El lienzo
    puede tardar unos segundos en aparecer.
 3. El formato .dsg todavía puede cambiar: guarda copias de lo que te importe.
-4. Guarda con Ctrl+S antes de cerrar: a veces la aplicación termina con un
-   error al cerrarse.
+4. Guarda a menudo con Ctrl+S: es una versión preliminar.
 
 Qué probar:
 - Dibuja formas y un trazado con la pluma. Con doble clic editas sus puntos y

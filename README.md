@@ -36,16 +36,16 @@ What works today:
 
 Known limitations:
 
-- Layers cannot be resized by handles on the canvas; use the properties panel.
-  Inside auto layout they are reordered in the layers panel, not on the canvas.
+- Layers cannot be rotated. Inside auto layout they are reordered in the layers
+  panel, not on the canvas.
 - Only fills take gradients, and gradients of imported Figma files are not read.
   The color palette's areas are not exposed to screen readers.
 - The interface creates interactions from the initial state only. Longer chains need MCP.
 - Performance has been measured on one machine only (RTX 4050 Laptop); see the
   [benchmark](docs/benchmark.md). Integrated, hybrid and other vendors' GPUs
   are untested, and so are changes of display scale while running.
-- The application can end with an access violation (`0xC0000005`) when it is
-  closed. The cause is not known yet; save before closing.
+- Preview 3 can end with an access violation (`0xC0000005`) when it is closed
+  with unsaved changes. This is fixed for the next preview.
 - Screen-reader speech has not been validated.
 - The executables are not signed, so Windows shows a warning.
 

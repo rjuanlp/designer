@@ -47,3 +47,16 @@ A successful migration includes the resulting .dsg, mapping/loss report, reopene
 document validation and before/after screenshots. This importer is a migration starting point, not a round-trip Figma bridge.
 Binary `.fig` files, vector paths, gradients, images, font files, effects and
 animation are not imported.
+
+## Known problems
+
+Found on 2026-12-22 with a real shop design of 2,938 layers (see the
+[build log](../replica/build-log.md)):
+
+- **The first edit moves layers.** Frames with wrapping auto layout become one
+  row, and instances whose inner layers have their own size go back to the size
+  in the component. The imported file looks right until then.
+- **Not in the report:** corner radii of frames, components and instances;
+  borders on some sides only, which are drawn on all four; text underlines; the
+  page color; and fonts that are not installed.
+
