@@ -3,10 +3,11 @@
 Designer is pre-alpha and has no supported production release. Do not treat
 untrusted files as safe simply because they have a .dsg extension.
 
-Private vulnerability reporting is not enabled in the repository yet. Until it
-is, do not publish exploit details: open an issue that only asks for a private
-contact. Then include the affected revision, a minimal reproduction and the
-impact, without credentials or private files.
+Report vulnerabilities privately with
+[Report a vulnerability](https://github.com/rjuanlp/designer/security/advisories/new)
+in the Security tab of the repository. Do not publish exploit details in an
+issue. Include the affected revision, a minimal reproduction and the impact,
+without credentials or private files.
 
 Maintain bounded archive decoding, path validation, asset size limits, version
 validation and current-user-only local IPC. MCP must never provide arbitrary
