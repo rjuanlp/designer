@@ -205,6 +205,10 @@ try {
         "Crates: $($rows.Count) third-party"
     )
 
+    # Some crates ship files dated 1970, which a zip cannot store.
+    $now = Get-Date
+    Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object { $_.LastWriteTime = $now }
+
     # Checksums of every file in the package, then of the zip itself.
     $sums = Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
         $relative = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
