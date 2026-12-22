@@ -19,6 +19,51 @@ impl Field {
             Self::Visible => strings::VISIBLE,
             Self::Locked => strings::LOCKED,
             Self::Clips => strings::CLIPS_CONTENT,
+            Self::FontFamily => strings::FONT_FAMILY,
+            Self::FontSize => strings::FONT_SIZE,
+            Self::FontWeight => strings::FONT_WEIGHT,
+            Self::Italic => strings::ITALIC,
+            Self::LineHeight => strings::LINE_HEIGHT,
+            Self::LetterSpacing => strings::LETTER_SPACING,
+        }
+    }
+
+    /// The label shown next to the field for this node.
+    pub(crate) fn label_for(self, node: &Node) -> &'static str {
+        if self == Self::Fill && matches!(node.kind, NodeKind::Text { .. }) {
+            strings::TEXT_COLOR
+        } else {
+            self.label()
+        }
+    }
+}
+
+/// A press on a numeric field's label that becomes a drag adjustment once
+/// the pointer travels [`inspector::SCRUB_THRESHOLD`].
+#[derive(Clone, Copy)]
+pub(super) struct Scrub {
+    field: Field,
+    target: (PageId, NodeId, Option<PrototypeStateId>),
+    origin_x: f32,
+    start: f64,
+    percent: bool,
+    active: bool,
+}
+
+impl inspector::Choice {
+    pub(crate) fn icon(self) -> Icon {
+        use designer_core::{ImageScaleMode, TextAlign, TextSizing};
+        match self {
+            Self::Align(TextAlign::Left) => Icon::AlignLeft,
+            Self::Align(TextAlign::Center) => Icon::AlignCenter,
+            Self::Align(TextAlign::Right) => Icon::AlignRight,
+            Self::Align(TextAlign::Justify) => Icon::AlignJustify,
+            Self::Sizing(TextSizing::AutoWidth) => Icon::AutoWidth,
+            Self::Sizing(TextSizing::AutoHeight) => Icon::AutoHeight,
+            Self::Sizing(TextSizing::Fixed) => Icon::FixedSize,
+            Self::Scale(ImageScaleMode::Fill) => Icon::ImageFill,
+            Self::Scale(ImageScaleMode::Fit) => Icon::ImageFit,
+            Self::Scale(ImageScaleMode::Stretch) => Icon::ImageStretch,
         }
     }
 }
@@ -83,6 +128,22 @@ impl Shell {
             }
             return true;
         }
+        if (A11Y_CHOICE_BASE..A11Y_CHOICE_BASE + inspector::Choice::ALL.len() as u64)
+            .contains(&target)
+            && request.action == A11yAction::Click
+        {
+            let choice = inspector::Choice::ALL[(target - A11Y_CHOICE_BASE) as usize];
+            if let Some(id) = self.selection {
+                self.apply_choice(id, choice, cx);
+            }
+            return true;
+        }
+        if target == A11Y_ORIGINAL_SIZE && request.action == A11yAction::Click {
+            if let Some(id) = self.selection {
+                self.restore_original_size(id, cx);
+            }
+            return true;
+        }
         if target == A11Y_NO_FILL && request.action == A11yAction::Click {
             if let Some(n) = self.selection.and_then(|id| self.effective_node(id)) {
                 self.commit_field(
@@ -130,15 +191,159 @@ impl Shell {
         }
         false
     }
+    fn scrub_start(&mut self, field: Field, x: f32) {
+        let Some(id) = self.selection else {
+            return;
+        };
+        let Some(node) = self.effective_node(id) else {
+            return;
+        };
+        if node.locked {
+            return;
+        }
+        if let Some((start, percent)) = inspector::numeric_value(field, &node) {
+            self.scrub = Some(Scrub {
+                field,
+                target: (self.page, id, self.edit_state()),
+                origin_x: x,
+                start,
+                percent,
+                active: false,
+            });
+        }
+    }
+
+    /// The operations the scrub stands for with the pointer at `x`.
+    fn scrub_operations(
+        &self,
+        scrub: Scrub,
+        x: f32,
+        shift: bool,
+        alt: bool,
+    ) -> Option<Vec<Operation>> {
+        let (page_id, id, state) = scrub.target;
+        let delta = f64::from(x - scrub.origin_x).round();
+        let value =
+            inspector::adjusted_value(scrub.field, scrub.start, scrub.percent, delta, shift, alt);
+        let text = inspector::numeric_text(scrub.field, value, scrub.percent);
+        let page = self.session.document().page(page_id)?;
+        inspector::edit_operation(page, id, state, scrub.field, &text, false).ok()
+    }
+
+    /// Follow the pointer during a scrub. Returns whether one is in progress.
+    pub(super) fn scrub_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
+        let Some(mut scrub) = self.scrub else {
+            return false;
+        };
+        if !event.dragging() {
+            self.scrub = None;
+            return false;
+        }
+        let x = f32::from(event.position.x);
+        if !scrub.active && (x - scrub.origin_x).abs() < inspector::SCRUB_THRESHOLD {
+            return true;
+        }
+        scrub.active = true;
+        self.scrub = Some(scrub);
+        let (shift, alt) = (event.modifiers.shift, event.modifiers.alt);
+        // An invalid intermediate value is simply not shown.
+        self.preview = self
+            .scrub_operations(scrub, x, shift, alt)
+            .and_then(|ops| self.session.document().transact(&ops).ok())
+            .map(|(document, _)| document);
+        self.redraw(cx);
+        true
+    }
+
+    /// Commit a scrub as one transaction, or focus the field after a click
+    /// that did not move. Returns whether a scrub was in progress.
+    pub(super) fn scrub_end(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(scrub) = self.scrub.take() else {
+            return false;
+        };
+        self.preview = None;
+        if scrub.active {
+            let ops = self.scrub_operations(
+                scrub,
+                f32::from(event.position.x),
+                event.modifiers.shift,
+                event.modifiers.alt,
+            );
+            if let Some(ops) = ops
+                && let Err(error) = self.session.apply(&ops)
+            {
+                self.status = Some(strings::change_failed(&error).into());
+            }
+        } else if let Some((_, view)) = self.fields.iter().find(|(f, _)| *f == scrub.field) {
+            window.focus(&view.read(cx).focus);
+        }
+        self.redraw(cx);
+        true
+    }
+
+    /// Escape during a scrub restores the value. Returns whether it did.
+    pub(super) fn scrub_cancel(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.scrub.take().is_none() {
+            return false;
+        }
+        self.preview = None;
+        self.redraw(cx);
+        true
+    }
+
+    /// Apply an alignment, text box or image scale choice as one transaction.
+    pub(super) fn apply_choice(
+        &mut self,
+        id: NodeId,
+        choice: inspector::Choice,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self
+            .current_page()
+            .ok_or(())
+            .and_then(|page| choice.operation(page, id))
+            .and_then(|op| self.session.apply(&[op]).map(|_| ()).map_err(|_| ()));
+        self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+        self.redraw(cx);
+    }
+
+    /// Resize an image to its pixel size as one transaction.
+    pub(super) fn restore_original_size(&mut self, id: NodeId, cx: &mut Context<Self>) {
+        let document = self.session.document();
+        let result = document
+            .page(self.page)
+            .ok_or(())
+            .and_then(|page| inspector::original_size_operation(document, page, id))
+            .and_then(|op| self.session.apply(&[op]).map(|_| ()).map_err(|_| ()));
+        self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+        self.redraw(cx);
+    }
+
+    /// Whether a family is installed. Unknown until the list is loaded, in
+    /// which case it counts as installed so no false warning is shown.
+    fn font_installed(&self, family: &str) -> bool {
+        let family = family.trim();
+        self.session
+            .document()
+            .fonts
+            .values()
+            .any(|f| f.family.eq_ignore_ascii_case(family))
+            || self
+                .font_families
+                .get()
+                .is_none_or(|families| families.iter().any(|f| f.eq_ignore_ascii_case(family)))
+    }
+
     fn edit_state(&self) -> Option<PrototypeStateId> {
         (self.screen == Screen::Preview).then_some(self.prototype_preview.state())
     }
     fn effective_node(&self, id: NodeId) -> Option<Node> {
-        inspector::effective_node(
-            self.session.document().page(self.page)?,
-            id,
-            self.edit_state(),
-        )
+        inspector::effective_node(self.document().page(self.page)?, id, self.edit_state())
     }
     pub(super) fn commit_field(
         &mut self,
@@ -161,8 +366,8 @@ impl Shell {
         let (page_id, id, state) = target;
         let result = (|| {
             let page = self.session.document().page(page_id).ok_or(())?;
-            let op = inspector::edit_operation(page, id, state, field, value, reset)?;
-            self.session.apply(&[op]).map_err(|_| ())?;
+            let ops = inspector::edit_operation(page, id, state, field, value, reset)?;
+            self.session.apply(&ops).map_err(|_| ())?;
             if self.page == page_id
                 && self.edit_state() == state
                 && let Some(state) = state
@@ -207,8 +412,9 @@ impl Shell {
                 view.update(cx, |v, _| v.sync(field.value(&node), palette));
             } else {
                 let shell = cx.weak_entity();
+                let nudge_shell = shell.clone();
                 let view = cx.new(|cx| {
-                    FieldView::new(
+                    let view = FieldView::new(
                         field.value(&node),
                         palette,
                         window,
@@ -224,7 +430,26 @@ impl Shell {
                                 })
                                 .unwrap_or(value)
                         },
-                    )
+                    );
+                    if !field.is_numeric() {
+                        return view;
+                    }
+                    view.with_nudge(move |delta, shift, _, cx| {
+                        nudge_shell
+                            .update(cx, |this, cx| {
+                                let target = target?;
+                                let node = this.effective_node(id)?;
+                                let (start, percent) = inspector::numeric_value(field, &node)?;
+                                let value = inspector::adjusted_value(
+                                    field, start, percent, delta, shift, false,
+                                );
+                                let text = inspector::numeric_text(field, value, percent);
+                                this.commit_target(target, field, &text, false, cx);
+                                Some(field.value(&this.effective_node(id)?))
+                            })
+                            .ok()
+                            .flatten()
+                    })
                 });
                 self.fields.push((field, view));
             }
@@ -370,6 +595,25 @@ impl Shell {
                         )
                     })
                     .into_any_element()
+            } else if field == Field::FontFamily {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(metrics::SPACE_XS))
+                    .child(div().flex_1().min_w_0().child(view.clone()))
+                    .child(
+                        icon_button(
+                            "font-catalog",
+                            Icon::FontCatalog,
+                            strings::FONT_CATALOG,
+                            palette,
+                            self.font_picker.is_some(),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_font_picker(window, cx)),
+                        ),
+                    )
+                    .into_any_element()
             } else {
                 view.clone().into_any_element()
             };
@@ -394,7 +638,92 @@ impl Shell {
             } else {
                 value
             };
-            rows.push(row(field.label(), value));
+            if field.is_numeric() && enabled {
+                // Dragging the label right increases the value, left
+                // decreases it.
+                let label = div()
+                    .id(("scrub", field as u64))
+                    .flex_none()
+                    .w(px(metrics::LABEL_WIDTH))
+                    .text_color(rgb(palette.text_muted))
+                    .cursor(gpui::CursorStyle::ResizeLeftRight)
+                    .hover(|style| style.text_color(rgb(palette.text)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.scrub_start(field, f32::from(event.position.x));
+                        }),
+                    )
+                    .child(field.label_for(&node));
+                rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(metrics::SPACE_S))
+                        .px(px(metrics::SPACE_M))
+                        .py(px(metrics::SPACE_XS))
+                        .child(label)
+                        .child(div().flex_1().min_w_0().child(value))
+                        .into_any_element(),
+                );
+            } else {
+                rows.push(row(field.label_for(&node), value));
+            }
+            if field == Field::FontFamily
+                && let NodeKind::Text { style, .. } = &node.kind
+                && !self.font_installed(&style.family)
+            {
+                rows.push(row(
+                    "",
+                    muted(strings::FONT_NOT_INSTALLED, palette).into_any_element(),
+                ));
+            }
+            if field == Field::FontFamily
+                && enabled
+                && let Some(panel) = self.font_picker_panel(id, palette, cx)
+            {
+                rows.push(panel);
+            }
+        }
+        for (label, group) in [
+            (strings::TEXT_ALIGN, &inspector::Choice::ALIGNS[..]),
+            (strings::TEXT_BOX, &inspector::Choice::SIZINGS[..]),
+            (strings::IMAGE_SCALE, &inspector::Choice::SCALES[..]),
+        ] {
+            if !group.iter().any(|c| c.available(&node)) {
+                continue;
+            }
+            let mut buttons = div().flex().items_center().gap(px(metrics::SPACE_XS));
+            for (index, choice) in group.iter().copied().enumerate() {
+                let button = icon_button(
+                    (label, index as u64),
+                    choice.icon(),
+                    strings::choice_label(choice),
+                    palette,
+                    choice.active(&node),
+                );
+                buttons = buttons.child(if node.locked {
+                    button.opacity(0.4).into_any_element()
+                } else {
+                    button
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.apply_choice(id, choice, cx)),
+                        )
+                        .into_any_element()
+                });
+            }
+            if group == &inspector::Choice::SCALES[..] {
+                buttons = buttons.child(command(
+                    "original-size",
+                    Icon::OriginalSize,
+                    strings::ORIGINAL_SIZE,
+                    !node.locked,
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.restore_original_size(id, cx)),
+                ));
+            }
+            rows.push(row(label, buttons.into_any_element()));
         }
         if matches!(node.kind, NodeKind::Rectangle { .. } | NodeKind::Ellipse) {
             rows.push(command(

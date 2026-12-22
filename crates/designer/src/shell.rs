@@ -1,7 +1,9 @@
 //! The application shell: navigation, the design workspace and its panels.
 
+mod font_view;
 mod inspector_view;
 mod path_view;
+mod text_view;
 mod timeline_view;
 
 use std::{
@@ -91,6 +93,8 @@ actions!(
         ZoomFit,
         /// Show the canvas at 100%.
         ZoomReset,
+        /// Choose image files and insert them on the page.
+        InsertImage,
         /// Cancel the current drag, or clear the selection.
         Cancel
     ]
@@ -255,6 +259,24 @@ pub struct Shell {
         gpui::Entity<crate::text_field::view::FieldView>,
     )>,
     field_target: Option<(PageId, NodeId, Option<PrototypeStateId>)>,
+    /// Installed font families, filled in the background after start.
+    font_families: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
+    /// Drag adjustment of a numeric inspector field in progress.
+    scrub: Option<inspector_view::Scrub>,
+    /// Text being typed on the canvas.
+    text_edit: Option<crate::text_edit::TextEdit>,
+    /// Keyboard focus while typing on the canvas.
+    text_focus: FocusHandle,
+    /// Where a press with the text tool started, in page coordinates.
+    text_press: Option<(f64, f64)>,
+    /// Layout used for the caret, selection and live measurement.
+    text_ctx: RefCell<designer_render::RenderContext>,
+    /// The open font picker.
+    font_picker: Option<font_view::FontPicker>,
+    /// The online font catalog, loaded on first use.
+    catalog: font_view::Catalog,
+    /// Catalog family being downloaded.
+    font_download: Option<String>,
     session: Session,
     /// The uncommitted result of the drag in progress, shown instead of the
     /// session document.
@@ -321,13 +343,14 @@ impl Shell {
             .problem
             .as_ref()
             .map(|error| strings::preferences_load_failed(error).into());
-        let session = match &options.open {
+        let mut session = match &options.open {
             Some(path) => Session::open(path).unwrap_or_else(|error| {
                 status = Some(strings::open_failed(path, &error).into());
                 Session::new(Document::empty(strings::UNTITLED))
             }),
             None => Session::new(sample_document()),
         };
+        crate::text_measurer::register(&mut session);
         if let Some(path) = session.path() {
             preferences.preferences.remember(path);
             if let Err(error) = preferences.preferences.save(&data_dir) {
@@ -387,6 +410,22 @@ impl Shell {
             easing_draft: None,
             fields: Vec::new(),
             field_target: None,
+            font_families: {
+                let families = std::sync::Arc::new(std::sync::OnceLock::new());
+                let fill = families.clone();
+                std::thread::spawn(move || {
+                    let _ = fill.set(designer_render::text::system_font_families());
+                });
+                families
+            },
+            scrub: None,
+            text_edit: None,
+            text_focus: cx.focus_handle(),
+            text_press: None,
+            text_ctx: RefCell::default(),
+            font_picker: None,
+            catalog: font_view::Catalog::default(),
+            font_download: None,
             preview: None,
             drag: None,
             pen: crate::path_edit::Draft::default(),
@@ -477,6 +516,7 @@ impl Shell {
 
     /// Repaint after the canvas content or the selection changed.
     fn redraw(&mut self, cx: &mut Context<Self>) {
+        self.register_document_fonts();
         self.easing_draft = None;
         let is_path = self
             .selection
@@ -509,6 +549,7 @@ impl Shell {
             .pages
             .first()
             .map_or(PageId(0), |page| page.id);
+        // `succeeding` keeps the previous session's text measurer.
         self.session = session.succeeding(&self.session);
         if let Some(page) = self.session.document().page(self.page) {
             self.prototype_preview = PrototypePreview::new(page);
@@ -763,7 +804,9 @@ impl Shell {
         self.redraw(cx);
     }
 
-    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        // Typing in progress becomes one step first, so undo removes it.
+        self.finish_text_edit(Some(window), cx);
         self.a11y_focus = A11yNodeId(A11Y_UNDO);
         if self.session.undo() {
             self.status = None;
@@ -772,7 +815,8 @@ impl Shell {
         self.settle(cx);
     }
 
-    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_text_edit(Some(window), cx);
         self.a11y_focus = A11yNodeId(A11Y_REDO);
         if self.session.redo() {
             self.status = None;
@@ -805,6 +849,9 @@ impl Shell {
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.scrub_cancel(cx) {
+            return;
+        }
         if self.path_edit.is_some() || !self.pen.anchors.is_empty() {
             self.discard_paths();
             self.redraw(cx);
@@ -901,6 +948,85 @@ impl Shell {
             .ok();
         })
         .detach();
+    }
+
+    /// Choose PNG or JPEG files and insert them centered in the view.
+    pub(crate) fn insert_image_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.screen != Screen::Design {
+            return;
+        }
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(strings::INSERT_IMAGE_CONFIRM.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = chosen.await;
+            this.update(cx, |this, cx| match result {
+                Ok(Ok(Some(paths))) => this.insert_images(paths, None, cx),
+                Ok(Ok(None)) | Err(_) => {}
+                Ok(Err(error)) => {
+                    this.status = Some(strings::dialog_failed(&error).into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Insert image files as one transaction, centered on `at` (page
+    /// coordinates) or on the visible canvas. Other files are skipped.
+    pub(crate) fn insert_images(
+        &mut self,
+        paths: Vec<PathBuf>,
+        at: Option<(f64, f64)>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::image_insert;
+        if self.screen != Screen::Design {
+            return;
+        }
+        let mut status = None;
+        let mut images = Vec::new();
+        for path in &paths {
+            if !image_insert::is_image_path(path) {
+                status = Some(strings::NOT_AN_IMAGE.to_owned());
+                continue;
+            }
+            match designer_engine::images::import_image_file(path) {
+                Ok(image) => images.push((image_insert::layer_name(path), image)),
+                Err(error) => status = Some(strings::image_failed(path, &error)),
+            }
+        }
+        let viewport = self.canvas.borrow().visible_page_rect();
+        if let (false, Some(page)) = (images.is_empty(), self.current_page().cloned()) {
+            let viewport = viewport.unwrap_or(Rect::new(0.0, 0.0, 1000.0, 800.0));
+            let center = at.unwrap_or((
+                viewport.x + viewport.width / 2.0,
+                viewport.y + viewport.height / 2.0,
+            ));
+            let first_id = self.session.document().next_node_id;
+            let ops = image_insert::insert_operations(
+                &page,
+                self.page,
+                self.selection,
+                &images,
+                viewport,
+                center,
+            );
+            match self.session.apply(&ops) {
+                Ok(_) => {
+                    self.discard_paths();
+                    self.tool = Tool::Move;
+                    self.selection = Some(NodeId(first_id + images.len() as u64 - 1));
+                }
+                Err(error) => status = Some(strings::change_failed(&error)),
+            }
+        }
+        self.status = status.map(Into::into);
+        self.redraw(cx);
     }
 
     fn open_import(&mut self, cx: &mut Context<Self>) {
@@ -1149,7 +1275,22 @@ impl Shell {
 
     /// Space held down turns a left drag on the canvas into a pan.
     fn track_space(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_text() {
+            return;
+        }
         if self.focus.is_focused(window) && event.keystroke.key == "enter" {
+            let text = self.selection.filter(|id| {
+                self.current_page()
+                    .and_then(|p| p.node(*id))
+                    .is_some_and(|n| matches!(n.kind, NodeKind::Text { .. }))
+            });
+            if let Some(id) = text
+                && self.screen == Screen::Design
+                && !self.animation.preview
+                && self.edit_text_node(id, window, cx)
+            {
+                return;
+            }
             self.path_enter(cx);
             return;
         }
@@ -1386,10 +1527,24 @@ impl Shell {
         let Some(point) = self.pointer(event.position) else {
             return;
         };
+        if self.text_mouse_down(point, event.modifiers.shift, window, cx) {
+            return;
+        }
         self.status = None;
         self.preview = None;
         if self.path_down(point, event.click_count, cx) {
             return;
+        }
+        if self.tool == Tool::Move && event.click_count >= 2 {
+            let text = self.session.document().page(self.page).and_then(|page| {
+                let node = page.node(hit_test(page, point.0, point.1)?)?;
+                matches!(node.kind, NodeKind::Text { .. }).then_some(node.id)
+            });
+            if let Some(id) = text
+                && self.edit_text_node(id, window, cx)
+            {
+                return;
+            }
         }
         self.drag = match self.tool {
             Tool::Move => {
@@ -1406,10 +1561,11 @@ impl Shell {
                 })
             }
             Tool::Frame | Tool::Rectangle | Tool::Ellipse => Some(Drag::Create { start: point }),
-            Tool::Text | Tool::Pen => {
-                self.status = Some(strings::TOOL_PENDING.into());
+            Tool::Text => {
+                self.text_press = Some(point);
                 None
             }
+            Tool::Pen => None,
         };
         self.redraw(cx);
     }
@@ -1455,8 +1611,25 @@ impl Shell {
         self.redraw(cx);
     }
 
-    fn canvas_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn canvas_mouse_up(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.pan.take().is_some() {
+            return;
+        }
+        if let Some(start) = self.text_press.take() {
+            let end = self.pointer(event.position).unwrap_or(start);
+            let (point, width) = text_view::text_placement(start, end);
+            let parent = self
+                .session
+                .document()
+                .page(self.page)
+                .and_then(|page| text_view::frame_at(page, point));
+            let edit = crate::text_edit::TextEdit::new_text(point, width, parent);
+            self.start_text_edit(edit, window, cx);
             return;
         }
         if self.screen == Screen::Preview {
@@ -1501,6 +1674,7 @@ impl Shell {
     }
 
     fn select_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.finish_text_edit(None, cx);
         self.discard_paths();
         self.a11y_focus = A11yNodeId(
             A11Y_NAV_BASE + Screen::ALL.iter().position(|s| *s == screen).unwrap_or(0) as u64,
@@ -1514,6 +1688,7 @@ impl Shell {
         self.redraw(cx);
     }
     fn select_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.finish_text_edit(None, cx);
         self.discard_paths();
         self.a11y_focus = A11yNodeId(
             A11Y_TOOL_BASE + Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0) as u64,
@@ -2215,6 +2390,14 @@ impl Shell {
                     this.select_tool(tool, cx);
                 }))
             }))
+            .child(command(
+                "insert-image",
+                Icon::InsertImage,
+                strings::INSERT_IMAGE,
+                self.screen == Screen::Design,
+                palette,
+                cx.listener(|this, _, _, cx| this.insert_image_dialog(cx)),
+            ))
             .child(
                 div()
                     .flex_none()
@@ -2433,6 +2616,9 @@ impl Shell {
             .relative()
             .size_full()
             .overflow_hidden()
+            .track_focus(&self.text_focus)
+            .key_context("TextField")
+            .on_key_down(cx.listener(Self::text_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::canvas_mouse_down))
             .on_mouse_move(cx.listener(Self::canvas_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::canvas_mouse_up))
@@ -2440,7 +2626,14 @@ impl Shell {
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::pan_start))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::pan_end))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::pan_end))
-            .on_scroll_wheel(cx.listener(Self::canvas_scroll));
+            .on_scroll_wheel(cx.listener(Self::canvas_scroll))
+            .on_drop(
+                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    let point = window.mouse_position();
+                    let point = this.pointer(point);
+                    this.insert_images(paths.paths().to_vec(), point, cx);
+                }),
+            );
         let centered = |children: Vec<AnyElement>| {
             div()
                 .absolute()
@@ -2477,12 +2670,20 @@ impl Shell {
         let selection = (self.screen != Screen::Preview)
             .then(|| self.shown_selection())
             .flatten();
-        let overlay = self.path_overlay(selection);
+        let mut overlay = self.path_overlay(selection);
+        self.text_overlay(&mut overlay);
+        let text_input = self
+            .editing_text()
+            .then(|| (cx.entity(), self.text_focus.clone()));
         let (generation, view_epoch) = (self.generation, self.view_epoch);
         let host = self.canvas.clone();
+        let assets = self.session.document().assets.clone();
         let vello_canvas = canvas(
             |_, _, _| (),
-            move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+                if let Some((entity, focus)) = &text_input {
+                    Shell::register_text_input(entity.clone(), focus, bounds, window, cx);
+                }
                 let scale = window.scale_factor();
                 let width = (f32::from(bounds.size.width) * scale).round() as u32;
                 let height = (f32::from(bounds.size.height) * scale).round() as u32;
@@ -2498,7 +2699,9 @@ impl Shell {
                     width,
                     height,
                 );
-                match host.frame(&page, &overlay, generation, view_epoch, width, height) {
+                match host.frame(
+                    &page, &assets, &overlay, generation, view_epoch, width, height,
+                ) {
                     Ok(result) => {
                         if let Some(frame) = result.frame {
                             window.paint_external_texture(bounds, to_external(frame));
@@ -3181,6 +3384,7 @@ impl Render for Shell {
         }
         let palette = self.palette();
         let mode = layout_mode(f32::from(window.viewport_size().width));
+        self.register_document_fonts();
         self.sync_fields(window, cx);
         self.sync_easing_fields(window, cx);
         let content = match self.screen {
@@ -3210,6 +3414,22 @@ impl Render for Shell {
             .on_action(cx.listener(Self::zoom_out))
             .on_action(cx.listener(Self::zoom_fit))
             .on_action(cx.listener(Self::zoom_reset))
+            .on_action(cx.listener(|this, _: &InsertImage, _, cx| this.insert_image_dialog(cx)))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.scrub_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.scrub_end(event, window, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.scrub_end(event, window, cx);
+                }),
+            )
             .on_key_down(cx.listener(Self::track_space))
             .on_key_up(cx.listener(Self::release_space))
             .size_full()

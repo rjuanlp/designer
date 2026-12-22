@@ -196,6 +196,8 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         name = name.chars().take(MAX_NAME_CHARS).collect();
     }
     let document = Document {
+        assets: Default::default(),
+        fonts: Default::default(),
         name,
         pages,
         next_node_id: context.next_node,
@@ -214,6 +216,61 @@ struct ImportContext {
 }
 
 impl ImportContext {
+    fn text_style(&mut self, source: &Value, path: &str) -> designer_core::TextStyle {
+        use designer_core::{LineHeight, TextAlign, TextSizing, TextStyle};
+        let value = &source["style"];
+        let mut style = TextStyle::default();
+        if let Some(family) = value["fontFamily"].as_str() {
+            if family.trim().is_empty() {
+                self.warn(path, "Empty font family replaced with Segoe UI.".into());
+            } else {
+                style.family = family.chars().take(200).collect();
+                if family.chars().count() > 200 {
+                    self.warn(path, "Font family truncated to 200 characters.".into());
+                }
+            }
+        }
+        let mut number = |key: &str, default: f64, min: f64, max: f64| {
+            let v = value[key].as_f64().unwrap_or(default);
+            let clamped = v.clamp(min, max);
+            if clamped != v {
+                self.warn(path, format!("Text style {key} clamped to {min}..={max}."));
+            }
+            clamped
+        };
+        style.size = number("fontSize", 16.0, 1.0, 1000.0);
+        style.weight = number("fontWeight", 400.0, 1.0, 1000.0).round() as u16;
+        style.letter_spacing = number("letterSpacing", 0.0, -1000.0, 1000.0);
+        style.line_height = match value["lineHeightUnit"].as_str() {
+            Some("AUTO") => LineHeight::Auto,
+            Some("FONT_SIZE_%") => {
+                LineHeight::Percent(number("lineHeightPercentFontSize", 100.0, 1.0, 1000.0))
+            }
+            _ if value["lineHeightPx"].is_number() => {
+                LineHeight::Pixels(number("lineHeightPx", 16.0, 1.0, 10000.0))
+            }
+            _ if value["lineHeightPercentFontSize"].is_number() => {
+                LineHeight::Percent(number("lineHeightPercentFontSize", 100.0, 1.0, 1000.0))
+            }
+            _ => LineHeight::Auto,
+        };
+        style.italic = value["italic"].as_bool().unwrap_or(false);
+        style.align = match value["textAlignHorizontal"].as_str() {
+            Some("CENTER") => TextAlign::Center,
+            Some("RIGHT") => TextAlign::Right,
+            Some("JUSTIFIED") => TextAlign::Justify,
+            _ => TextAlign::Left,
+        };
+        style.sizing = match value["textAutoResize"]
+            .as_str()
+            .or_else(|| source["textAutoResize"].as_str())
+        {
+            Some("WIDTH_AND_HEIGHT") => TextSizing::AutoWidth,
+            Some("HEIGHT") => TextSizing::AutoHeight,
+            _ => TextSizing::Fixed,
+        };
+        style
+    }
     fn nodes(
         &mut self,
         source_nodes: &[Value],
@@ -307,11 +364,10 @@ impl ImportContext {
             }
             "ELLIPSE" => NodeKind::Ellipse,
             "TEXT" => {
-                if source.get("style").is_some() || source.get("characterStyleOverrides").is_some()
-                {
+                if source.get("characterStyleOverrides").is_some() {
                     self.warn(
                         source_path,
-                        "Se conserva el texto, pero no su tipografía ni estilo.".to_owned(),
+                        "Per-character text style overrides are not imported.".to_owned(),
                     );
                 }
                 let mut content = string(source, "characters").unwrap_or_default();
@@ -322,7 +378,10 @@ impl ImportContext {
                     );
                     content = content.chars().take(MAX_TEXT_CHARS).collect();
                 }
-                NodeKind::Text { content }
+                NodeKind::Text {
+                    content,
+                    style: self.text_style(source, source_path),
+                }
             }
             "DOCUMENT" | "CANVAS" => {
                 return Err(ImportError::MissingDocument);
@@ -773,7 +832,7 @@ mod tests {
         assert_eq!(imported.name.chars().count(), MAX_NAME_CHARS);
         assert!(matches!(
             &imported.kind,
-            NodeKind::Text { content } if content.chars().count() == MAX_TEXT_CHARS
+            NodeKind::Text { content, style } if content.chars().count() == MAX_TEXT_CHARS && style.family == "Example"
         ));
         assert_eq!(imported.opacity, 1.0);
         assert_eq!(
@@ -788,7 +847,6 @@ mod tests {
         for expected in [
             "nombre se acortó",
             "texto se acortó",
-            "tipografía",
             "rotación",
             "opacidad se limitó",
             "strokeWeight",

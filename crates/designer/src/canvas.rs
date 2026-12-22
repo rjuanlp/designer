@@ -54,6 +54,7 @@ pub struct CanvasFrame {
 
 /// Owns the GPU device, the Vello renderer and the shared targets.
 pub struct CanvasHost {
+    render_context: designer_render::RenderContext,
     gpu: Result<Gpu, String>,
     canvas: Option<SharedCanvas>,
     retired: Vec<(SharedCanvas, u32)>,
@@ -85,6 +86,7 @@ impl CanvasHost {
     /// [`Self::error`] instead of stopping the application.
     pub fn new() -> Self {
         Self {
+            render_context: designer_render::RenderContext::default(),
             gpu: pollster::block_on(create_gpu()).map_err(|error| format!("{error:#}")),
             canvas: None,
             retired: Vec::new(),
@@ -114,6 +116,30 @@ impl CanvasHost {
         Some(view.to_page(
             f64::from((window_x - placement.x) * placement.scale),
             f64::from((window_y - placement.y) * placement.scale),
+        ))
+    }
+
+    /// The position in logical window pixels of a page point, once the
+    /// canvas has been painted. The inverse of [`Self::page_point`].
+    pub fn window_point(&self, page_x: f64, page_y: f64) -> Option<(f32, f32)> {
+        let (placement, (_, _, view)) = (self.placement?, self.view?);
+        let (x, y) = view.to_screen(page_x, page_y);
+        Some((
+            placement.x + x as f32 / placement.scale,
+            placement.y + y as f32 / placement.scale,
+        ))
+    }
+
+    /// The page area currently visible on the canvas, once it has been painted.
+    pub fn visible_page_rect(&self) -> Option<designer_core::Rect> {
+        let (placement, (_, _, view)) = (self.placement?, self.view?);
+        let (left, top) = view.to_page(0.0, 0.0);
+        let (right, bottom) = view.to_page(f64::from(placement.width), f64::from(placement.height));
+        Some(designer_core::Rect::new(
+            left,
+            top,
+            right - left,
+            bottom - top,
         ))
     }
 
@@ -213,16 +239,18 @@ impl CanvasHost {
     /// the content again, as after opening a document.
     ///
     /// An error disables the canvas; it is then reported by [`Self::error`].
+    #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
         page: &Page,
+        assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
         overlay: &CanvasOverlay,
         generation: u64,
         view_epoch: u64,
         width: u32,
         height: u32,
     ) -> Result<CanvasFrame> {
-        let result = self.frame_inner(page, overlay, generation, view_epoch, width, height);
+        let result = self.frame_inner(page, assets, overlay, generation, view_epoch, width, height);
         if let Err(error) = &result {
             self.gpu = Err(format!("{error:#}"));
             self.canvas = None;
@@ -231,9 +259,11 @@ impl CanvasHost {
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn frame_inner(
         &mut self,
         page: &Page,
+        assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
         overlay: &CanvasOverlay,
         generation: u64,
         view_epoch: u64,
@@ -290,7 +320,7 @@ impl CanvasHost {
                 view
             }
         };
-        let scene = page_scene(page, view, overlay);
+        let scene = page_scene(page, view, overlay, assets, &mut self.render_context);
         let background = page.background;
         let params = RenderParams {
             base_color: Color::from_rgba8(background.r, background.g, background.b, background.a),

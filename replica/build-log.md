@@ -24,3 +24,106 @@
 | 2026-11-16 | Accessibility hito 5 | blocked/partial | Existing focus ring and Tab/Shift+Tab remain. This earlier assessment is superseded: the fork exposes AccessKit initialization/tree updates; the completion branch uses that API without further vendor changes. |
 | 2026-11-16 | Hito 5 completion branch | automated | OS session locks; live MCP pipe override and capabilities; pure AccessKit builder and all-screen semantics. `scripts/verify.ps1` passes: 110 tests, 3 hardware-only tests ignored; fmt, clippy, doctests and rustdoc clean. |
 | 2026-11-16 | Hito 5 review with a UI Automation client | partial | Debug build driven through `System.Windows.Automation` and the real `designer-mcp --connect`. Verified: all six screens expose named tabs/buttons/lists/text with correct enabled state; tab selection, layer selection and button invocation through UIA act on the app; inspector rows read as `label: value`; live MCP read/transaction/stale-revision conflict/`save_as` against the open window, with the new layer appearing in the GUI tree and persisting on reopen; a mutation is rejected while the unsaved-changes prompt is open and reads still succeed; headless `--open` of a file held by the GUI fails with the lock error and a stale sidecar left by a killed process does not block; a second window starts and reports that the live MCP connection is taken. Found and fixed in review: empty names on text nodes, unselected tabs/layers without a selection pattern, per-frame tree updates during playback, revision reset on document replacement. Not exercised: Narrator/NVDA speech output, rejection during a canvas drag, narrow layout, per-control bounds (not provided). |
+
+## 2026-11-18 — Package 3 section A (branch `codex/text-and-images`)
+
+Codex (`gpt-6-astra`, high) implemented text styles (`TextStyle`, line
+height, alignment, sizing modes), `NodeKind::Image` with content-addressed
+PNG/JPEG assets, `AddImageAsset`/`SetText`/`SetTextStyle`/
+`SetImageScaleMode`, `.dsg` schema 6 with `assets/<sha256>.<ext>` entries
+(hash, format and size verified on read; unused assets dropped on save),
+recovery snapshots with images, the engine `TextMeasurer` hook applied on
+every session commit (GUI and MCP), and Figma TEXT style import. Claude's
+review sent back: legacy text without `style` and Figma text without
+`textAutoResize` keep fixed bounds; both fixed. Claude ran
+`scripts\verify.ps1`: exit 0, 168 tests passed, 3 GPU tests ignored. Text
+and image rendering and UI are not done yet (sections B and C).
+
+## 2026-11-18 — Package 3 section B (branch `codex/text-and-images`)
+
+Codex (`gpt-6-astra`, high) implemented image rendering (cover/contain/
+stretch, clipping, opacity, strokes, placeholder for undecodable data,
+bounded decode cache) and most of text rendering with `parley = 0.13.0`
+(shares `linebender_resource_handle`/`skrifa` with vello 0.12, one peniko).
+Its sandbox had no network, so Claude added parley and ran `cargo fetch`.
+Codex then ran out of quota while adding tests; Claude finished: fixed the
+GPU test for wgpu 30 (`get_mapped_range` returns `Result`) and removed a
+redundant measurer registration (`Session::succeeding` keeps it).
+`scripts\verify.ps1 -Gpu`: exit 0, 180 tests passed, including
+`text_and_image_render_to_pixels` on an RTX 4050 (Dx12). Running app
+(`target\debug\designer.exe --size 1440x900`): the sample document's text
+layers now render on the canvas with accents ("Lucía Ferrer",
+"Diseñadora de producto"). The text tool, inspector and image insertion are
+section C.
+
+## 2026-11-18 — Package 3 section C, part 1 (branch `codex/text-and-images`)
+
+Codex had no quota (resets ~4:45 AM), so Claude implemented: inspector text
+fields (Fuente, Tamaño, Peso, Cursiva, Interlineado, Espaciado; text fill
+labeled "Color"), icon groups for alignment, text box mode and image scale,
+"Tamaño original", width/height edits that switch auto-width text to auto
+height / fixed in the same transaction, image insertion (toolbar button,
+Ctrl+Shift+K, drop files on the canvas; one transaction, 80% of the view,
+inside a selected frame) and drag-to-adjust on numeric field labels (right
+increases, left decreases; Shift ×10, Alt ×0.1; Esc cancels; one undo step)
+plus Up/Down in focused numeric fields. `scripts\verify.ps1`: exit 0 (62
+tests in the `designer` crate). Running app: dragging the "Tamaño" label
+grew "Lucía Ferrer" live from 16 to 43 and committed once (bounds
+re-measured to 219×57); one Ctrl+Z restored it; "Centrar" applied and the
+auto-width box re-measured. Tooltips: the new alignment/box buttons show
+them, but toggles inside the field rows (Visible, Cursiva, sin relleno)
+still do not — root cause not found yet. Image insertion was not exercised
+in the GUI yet.
+
+## 2026-11-18 — Package 3 section C, part 2: text tool (branch `codex/text-and-images`)
+
+Claude implemented (Codex out of quota) the text tool: click for auto-width
+text, horizontal drag for wrapping text, inside the innermost frame under
+the pointer, readable default ink (dark on light frames, light on the
+canvas); double click or Enter on a text layer edits it with everything
+selected. Typing shows a live preview drawn by the canvas renderer, caret
+and selection come from the same Parley layout, input goes through GPUI's
+platform input handler (dead keys/IME), Enter adds a line, Esc/Ctrl+Enter
+or a click outside commits one transaction (new text left empty creates
+nothing; an emptied text is deleted). `scripts\verify.ps1`: exit 0, 190
+tests passed.
+
+Running app (fresh `DESIGNER_DATA_DIR`, simulated input): created "Hola
+señor" inside the profile frame (ink #1E1E1E), double-click + End + Enter
+added "Línea dos" (height re-measured to 42.56), Ctrl+Z undid each edit
+separately and Ctrl+Y redid; a click inside the edited text placed the
+caret where an "X" was then typed; a drag made a 211-wide auto-height
+paragraph that wrapped. Ctrl+Shift+K opened the file dialog and inserted a
+320×200 PNG at natural size; Ajustar, Rellenar and Tamaño original behaved
+as specified; Save As wrote schema 6 with
+`assets/<sha256>.png` (hash equal to the source file); reopening the file
+and a recovery snapshot both restored the image. Observations: in the first
+app instance typing after a text-tool click showed nothing and the tool
+then would not switch to Text; not reproducible in a fresh instance.
+Once, after Save As, the title kept the unsaved bullet; not reproducible.
+The dialog's confirm button now reads "Insertar".
+
+## 2026-11-18 — Package 3 section D: online font catalog (branch `codex/text-and-images`)
+
+User decision: use the public Google Fonts catalog without an API key.
+Claude implemented (Codex out of quota): font files as document assets
+(`AddFontAsset`, `fonts/<sha256>.ttf` in the archive, only families some
+text uses are written, hash checked on read); `designer_engine::font_catalog`
+reading `fonts.google.com/metadata/fonts` (cached 7 days, stale copy used
+offline) and downloading TrueType files through the `css2` API from
+`fonts.gstatic.com` only, into `<data dir>/fonts`; `ureq 3.5.2` with Windows
+native TLS and the system root store. The renderer registers downloaded and
+embedded fonts in every text context. The inspector's "Fuente" row gained an
+icon button that opens a picker with "En este equipo" and "Google Fonts"
+groups filtered while typing.
+
+`scripts\verify.ps1`: exit 0, 195 tests (a first run hit a transient Windows
+"file in use" error in two existing session tests; rerun passed). The
+network test (`--ignored`) loaded the real catalog (>1000 families) and
+downloaded Lobster. Running app: opened the picker on "Nombre", typed
+"lobster", chose Lobster; the text rendered in Lobster, the box re-measured
+(87.14×18.4) and the status said it was embedded. Saved `lobster.dsg`
+(contains `fonts/dfdc…ec03.ttf`, 392 208 bytes). Reopened with a fresh
+`DESIGNER_DATA_DIR` (no cache): first try rendered the fallback because
+embedded fonts were only registered on redraw; fixed by registering them on
+every render; second try rendered Lobster from the embedded file.

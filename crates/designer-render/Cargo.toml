@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "designer-render"
 description = "Designer Vello scene construction"
 version.workspace = true
@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 vello.workspace = true
+image.workspace = true
+parley.workspace = true
 designer-core = { path = "../designer-core" }
 
 # Only the feasibility examples need these; the library stays GPUI-free.

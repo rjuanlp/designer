@@ -1,0 +1,318 @@
+//! Shared document-space layout and measurement. Font discovery is lazy.
+use designer_core::{LineHeight, TextAlign, TextStyle};
+use parley::{FontContext, Layout, LayoutContext, StyleProperty};
+
+/// Clear the layout cache before inserting entry 257. Font/shaping resources are reused.
+pub const MAX_LAYOUT_ENTRIES: usize = 256;
+
+/// Font files added at run time (downloaded or embedded in a document), in
+/// the order they were added. Every text context registers them before its
+/// next layout, so canvas, measurement and editing see the same families.
+static EXTRA_FONTS: std::sync::Mutex<Vec<(String, std::sync::Arc<[u8]>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Make a font file available to text layout. `id` identifies the file
+/// (its content hash); adding the same id again does nothing.
+pub fn register_font(id: &str, data: std::sync::Arc<[u8]>) {
+    let mut fonts = EXTRA_FONTS.lock().unwrap_or_else(|p| p.into_inner());
+    if !fonts.iter().any(|(known, _)| known == id) {
+        fonts.push((id.to_owned(), data));
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct TextContext {
+    resources: Option<(FontContext, LayoutContext<()>)>,
+    entries: Vec<(String, TextStyle, Option<f64>, Layout<()>)>,
+    /// How many of [`EXTRA_FONTS`] the font context has registered.
+    registered: usize,
+}
+
+impl TextContext {
+    /// Register fonts added since the last layout and forget layouts that
+    /// may have used a fallback for them.
+    fn sync_fonts(&mut self) {
+        let fonts = EXTRA_FONTS.lock().unwrap_or_else(|p| p.into_inner());
+        if fonts.len() == self.registered {
+            return;
+        }
+        if let Some((context, _)) = &mut self.resources {
+            for (_, data) in &fonts[self.registered..] {
+                let blob = parley::fontique::Blob::new(std::sync::Arc::new(data.clone()));
+                context.collection.register_fonts(blob, None);
+            }
+            self.entries.clear();
+        }
+        self.registered = fonts.len();
+    }
+
+    pub(crate) fn layout(
+        &mut self,
+        content: &str,
+        style: &TextStyle,
+        width: Option<f64>,
+    ) -> &Layout<()> {
+        if self.resources.is_none() {
+            self.resources = Some((FontContext::new(), LayoutContext::new()));
+            self.registered = 0;
+        }
+        self.sync_fonts();
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|(c, s, w, _)| c == content && s == style && *w == width)
+        {
+            return &self.entries[index].3;
+        }
+        let (fonts, layouts) = self
+            .resources
+            .get_or_insert_with(|| (FontContext::new(), LayoutContext::new()));
+        let mut builder = layouts.ranged_builder(fonts, content, 1.0, false);
+        let families = [
+            parley::FontFamilyName::named(&style.family),
+            parley::FontFamilyName::Generic(parley::GenericFamily::SansSerif),
+        ];
+        builder.push_default(StyleProperty::FontFamily(families.as_slice().into()));
+        builder.push_default(StyleProperty::FontSize(style.size as f32));
+        builder.push_default(StyleProperty::FontWeight(parley::FontWeight::new(
+            f32::from(style.weight),
+        )));
+        builder.push_default(StyleProperty::FontStyle(if style.italic {
+            parley::FontStyle::Italic
+        } else {
+            parley::FontStyle::Normal
+        }));
+        builder.push_default(StyleProperty::LetterSpacing(style.letter_spacing as f32));
+        builder.push_default(StyleProperty::LineHeight(match style.line_height {
+            LineHeight::Auto => parley::LineHeight::MetricsRelative(1.0),
+            LineHeight::Percent(p) => parley::LineHeight::Absolute((style.size * p / 100.0) as f32),
+            LineHeight::Pixels(px) => parley::LineHeight::Absolute(px as f32),
+        }));
+        let mut layout = builder.build(content);
+        layout.set_alignment(
+            match style.align {
+                TextAlign::Left => parley::Alignment::Left,
+                TextAlign::Center => parley::Alignment::Center,
+                TextAlign::Right => parley::Alignment::Right,
+                TextAlign::Justify => parley::Alignment::Justify,
+            },
+            Default::default(),
+        );
+        layout.break_all_lines(width.map(|w| w as f32));
+        if self.entries.len() >= MAX_LAYOUT_ENTRIES {
+            self.entries.clear();
+        }
+        self.entries
+            .push((content.into(), style.clone(), width, layout));
+        &self.entries.last().unwrap().3
+    }
+}
+
+/// Measure using precisely the renderer's layout, with a minimum clickable width of one.
+/// An empty string retains the font metrics of one empty line.
+pub fn measure(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    max_width: Option<f64>,
+) -> (f64, f64) {
+    let layout = ctx.text.layout(content, style, max_width);
+    (
+        f64::from(layout.width()).max(1.0),
+        f64::from(layout.height()),
+    )
+}
+
+/// The wrapping width the renderer uses for a text node with these bounds.
+pub fn layout_width(style: &TextStyle, bounds_width: f64) -> Option<f64> {
+    (style.sizing != designer_core::TextSizing::AutoWidth).then_some(bounds_width)
+}
+
+fn bounding_rect(b: parley::BoundingBox) -> designer_core::Rect {
+    designer_core::Rect::new(b.x0, b.y0, (b.x1 - b.x0).max(0.0), (b.y1 - b.y0).max(0.0))
+}
+
+/// Caret rectangle before byte `index`, relative to the text box origin.
+/// `width` is the wrapping width from [`layout_width`].
+pub fn caret(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    width: Option<f64>,
+    index: usize,
+    caret_width: f64,
+) -> designer_core::Rect {
+    let layout = ctx.text.layout(content, style, width);
+    let affinity = if index > 0 && content[..index.min(content.len())].ends_with('\n') {
+        parley::Affinity::Downstream
+    } else {
+        parley::Affinity::Upstream
+    };
+    let cursor = parley::Cursor::from_byte_index(layout, index.min(content.len()), affinity);
+    bounding_rect(cursor.geometry(layout, caret_width as f32))
+}
+
+/// Byte index closest to a point relative to the text box origin.
+pub fn index_at(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    width: Option<f64>,
+    x: f64,
+    y: f64,
+) -> usize {
+    let layout = ctx.text.layout(content, style, width);
+    parley::Cursor::from_point(layout, x as f32, y as f32)
+        .index()
+        .min(content.len())
+}
+
+/// Rectangles covering the selected byte range, relative to the box origin.
+pub fn selection(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    width: Option<f64>,
+    range: std::ops::Range<usize>,
+) -> Vec<designer_core::Rect> {
+    if range.is_empty() {
+        return Vec::new();
+    }
+    let layout = ctx.text.layout(content, style, width);
+    let anchor = parley::Cursor::from_byte_index(
+        layout,
+        range.start.min(content.len()),
+        parley::Affinity::Downstream,
+    );
+    let focus = parley::Cursor::from_byte_index(
+        layout,
+        range.end.min(content.len()),
+        parley::Affinity::Upstream,
+    );
+    parley::Selection::new(anchor, focus)
+        .geometry(layout)
+        .into_iter()
+        .map(|(b, _)| bounding_rect(b))
+        .collect()
+}
+
+/// System font family names for the picker, sorted and deduplicated.
+pub fn system_font_families() -> Vec<String> {
+    let mut fonts = FontContext::new();
+    let mut names: Vec<_> = fonts.collection.family_names().map(str::to_owned).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+pub(crate) fn draw(
+    scene: &mut vello::Scene,
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    bounds: designer_core::Rect,
+    transform: vello::kurbo::Affine,
+    color: vello::peniko::Color,
+) {
+    let width = (style.sizing != designer_core::TextSizing::AutoWidth).then_some(bounds.width);
+    let layout = ctx.text.layout(content, style, width);
+    for line in layout.lines() {
+        for item in line.items() {
+            if let parley::PositionedLayoutItem::GlyphRun(glyphs) = item {
+                let run = glyphs.run();
+                let coords: Vec<_> = run
+                    .normalized_coords()
+                    .iter()
+                    .map(|c| c.to_bits())
+                    .collect();
+                scene
+                    .draw_glyphs(run.font())
+                    .font_size(run.font_size())
+                    .normalized_coords(&coords)
+                    .hint(false)
+                    .transform(transform * vello::kurbo::Affine::translate((bounds.x, bounds.y)))
+                    .brush(color)
+                    .draw(
+                        vello::peniko::Fill::NonZero,
+                        glyphs.positioned_glyphs().map(|g| vello::Glyph {
+                            id: g.id,
+                            x: g.x,
+                            y: g.y,
+                        }),
+                    );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measurement_and_cache_contract() {
+        let mut ctx = crate::RenderContext::default();
+        assert!(ctx.text.resources.is_none());
+        let mut style = TextStyle::default();
+        let short = measure(&mut ctx, "Hello", &style, None);
+        assert!(short.0 > 1.0 && short.1 > 0.0);
+        assert_eq!(short, measure(&mut ctx, "Hello", &style, None));
+        assert_eq!(ctx.text.entries.len(), 1);
+        let long = measure(&mut ctx, "Hello world hello world", &style, None);
+        assert!(long.0 > short.0);
+        assert!(measure(&mut ctx, "Hello world hello world", &style, Some(50.0)).1 > long.1);
+        style.size *= 2.0;
+        let big = measure(&mut ctx, "Hello", &style, None);
+        assert!(big.0 > short.0 && big.1 > short.1);
+        style.family = "Nonexistent Designer Test Family".into();
+        assert!(measure(&mut ctx, "Fallback", &style, None).0 > 1.0);
+        let empty = measure(&mut ctx, "", &style, None);
+        assert_eq!(empty.0, 1.0);
+        assert!(empty.1 > 0.0);
+        for i in 0..=MAX_LAYOUT_ENTRIES {
+            measure(&mut ctx, &i.to_string(), &style, None);
+        }
+        assert!(ctx.text.entries.len() <= MAX_LAYOUT_ENTRIES);
+    }
+
+    #[test]
+    fn caret_selection_and_hit_testing_follow_the_layout() {
+        let mut ctx = crate::RenderContext::default();
+        let style = TextStyle {
+            line_height: LineHeight::Pixels(20.0),
+            ..Default::default()
+        };
+        let text = "ab\ncd";
+        let start = caret(&mut ctx, text, &style, None, 0, 1.0);
+        let after_b = caret(&mut ctx, text, &style, None, 2, 1.0);
+        let second_line = caret(&mut ctx, text, &style, None, 3, 1.0);
+        assert!(after_b.x > start.x);
+        assert!((second_line.y - start.y - 20.0).abs() < 0.5);
+        assert!((second_line.x - start.x).abs() < 0.5);
+        assert_eq!(index_at(&mut ctx, text, &style, None, -5.0, 25.0), 3);
+        assert_eq!(index_at(&mut ctx, text, &style, None, 500.0, 5.0), 2);
+        let rects = selection(&mut ctx, text, &style, None, 1..4);
+        assert_eq!(rects.len(), 2);
+        assert!(selection(&mut ctx, text, &style, None, 2..2).is_empty());
+        // An empty text still has a caret one font line tall.
+        assert!(caret(&mut ctx, "", &style, None, 0, 1.0).height > 10.0);
+        assert_eq!(layout_width(&style, 50.0), None);
+    }
+
+    #[test]
+    fn explicit_line_height_and_spacing() {
+        let mut ctx = crate::RenderContext::default();
+        let mut style = TextStyle {
+            line_height: LineHeight::Pixels(40.0),
+            ..Default::default()
+        };
+        assert_eq!(measure(&mut ctx, "", &style, None).1, 40.0);
+        let first = measure(&mut ctx, "Hello", &style, None);
+        style.line_height = LineHeight::Percent(250.0);
+        assert_eq!(measure(&mut ctx, "", &style, None).1, 40.0);
+        style.letter_spacing = 3.0;
+        assert!(measure(&mut ctx, "Hello", &style, None).0 > first.0);
+        let names = system_font_families();
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+}

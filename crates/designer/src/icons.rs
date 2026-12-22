@@ -102,11 +102,50 @@ pub enum Icon {
     ZoomOut,
     /// Fit the content in view.
     ZoomFit,
+    /// Align text to the left.
+    AlignLeft,
+    /// Center text.
+    AlignCenter,
+    /// Align text to the right.
+    AlignRight,
+    /// Justify text.
+    AlignJustify,
+    /// Text box grows with its content.
+    AutoWidth,
+    /// Text wraps and the box grows down.
+    AutoHeight,
+    /// Text box keeps its size.
+    FixedSize,
+    /// Image covers its box.
+    ImageFill,
+    /// Image fits inside its box.
+    ImageFit,
+    /// Image is stretched to its box.
+    ImageStretch,
+    /// Restore the image's pixel size.
+    OriginalSize,
+    /// Insert an image file.
+    InsertImage,
+    /// Browse font families.
+    FontCatalog,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 59] = [
+        Self::FontCatalog,
+        Self::AlignLeft,
+        Self::AlignCenter,
+        Self::AlignRight,
+        Self::AlignJustify,
+        Self::AutoWidth,
+        Self::AutoHeight,
+        Self::FixedSize,
+        Self::ImageFill,
+        Self::ImageFit,
+        Self::ImageStretch,
+        Self::OriginalSize,
+        Self::InsertImage,
         Self::Move,
         Self::Frame,
         Self::Rectangle,
@@ -332,6 +371,58 @@ impl Icon {
             Self::ZoomFit => (
                 "icons/zoom-fit.svg",
                 r#"<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>"#,
+            ),
+            Self::AlignLeft => (
+                "icons/align-left.svg",
+                r#"<path d="M2.5 3.5h11M2.5 6.5h7M2.5 9.5h11M2.5 12.5h7"/>"#,
+            ),
+            Self::AlignCenter => (
+                "icons/align-center.svg",
+                r#"<path d="M2.5 3.5h11M4.5 6.5h7M2.5 9.5h11M4.5 12.5h7"/>"#,
+            ),
+            Self::AlignRight => (
+                "icons/align-right.svg",
+                r#"<path d="M2.5 3.5h11M6.5 6.5h7M2.5 9.5h11M6.5 12.5h7"/>"#,
+            ),
+            Self::AlignJustify => (
+                "icons/align-justify.svg",
+                r#"<path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h6"/>"#,
+            ),
+            Self::AutoWidth => (
+                "icons/auto-width.svg",
+                r#"<path d="M5.5 2.5h5M8 2.5v5.5M2 12h12M4 10.3 2 12l2 1.7M12 10.3l2 1.7-2 1.7"/>"#,
+            ),
+            Self::AutoHeight => (
+                "icons/auto-height.svg",
+                r#"<path d="M2.5 3h6M5.5 3v6M12 2v12M10.3 4 12 2l1.7 2M10.3 12l1.7 2 1.7-2"/>"#,
+            ),
+            Self::FixedSize => (
+                "icons/fixed-size.svg",
+                r#"<rect x="2.5" y="2.5" width="11" height="11" rx="1"/><path d="M5.5 5.5h5M8 5.5v5"/>"#,
+            ),
+            Self::ImageFill => (
+                "icons/image-fill.svg",
+                r#"<rect x="2" y="3" width="12" height="10" rx="1"/><path d="M2 11l3.5-3.5 3 3 2-2L14 12"/><circle cx="10.5" cy="6" r="1"/>"#,
+            ),
+            Self::ImageFit => (
+                "icons/image-fit.svg",
+                r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1" stroke-dasharray="1.6 1.6"/><rect x="4.5" y="5" width="7" height="6"/>"#,
+            ),
+            Self::ImageStretch => (
+                "icons/image-stretch.svg",
+                r#"<rect x="5" y="5" width="6" height="6"/><path d="M1.5 8H4M2.8 6.7 1.5 8l1.3 1.3M14.5 8H12M13.2 6.7 14.5 8l-1.3 1.3M8 1.5V4M6.7 2.8 8 1.5l1.3 1.3M8 14.5V12M6.7 13.2 8 14.5l1.3-1.3"/>"#,
+            ),
+            Self::OriginalSize => (
+                "icons/original-size.svg",
+                r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M4.5 6.5 6 5.5v5M10 6.5l1.5-1v5M8 7v.1M8 9.5v.1"/>"#,
+            ),
+            Self::FontCatalog => (
+                "icons/font-catalog.svg",
+                r#"<path d="M1.5 12.5 4.2 4l2.7 8.5M2.4 9.8h3.6"/><circle cx="10.8" cy="9" r="2.4"/><path d="M12.6 10.8 14.5 12.7"/>"#,
+            ),
+            Self::InsertImage => (
+                "icons/insert-image.svg",
+                r#"<rect x="1.5" y="4" width="10" height="9" rx="1"/><path d="M1.5 11l3-3 3 3 1.5-1.5 2.5 2.5M13 1.5v4M11 3.5h4"/>"#,
             ),
         }
     }

@@ -29,6 +29,10 @@ pub struct CanvasOverlay {
     pub pen: Option<(PathData, Rect)>,
     /// Highlight the first anchor as a closing target.
     pub closing: bool,
+    /// Caret of the text being edited, in page coordinates.
+    pub text_caret: Option<Rect>,
+    /// Selected ranges of the text being edited, in page coordinates.
+    pub text_selection: Vec<Rect>,
 }
 
 /// Fixed screen-pixel overlay dimensions.
@@ -48,6 +52,20 @@ pub mod overlay_tokens {
 /// Geometry of one painted item.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
+    /// Text laid out in the item bounds; color comes from the item fill.
+    Text {
+        /// UTF-8 text.
+        content: String,
+        /// Document-space typography.
+        style: designer_core::TextStyle,
+    },
+    /// An image asset placed inside the item bounds.
+    Image {
+        /// Content-addressed encoded image.
+        asset: designer_core::AssetId,
+        /// Cover, contain, or stretch.
+        scale_mode: designer_core::ImageScaleMode,
+    },
     /// A rectangle with one corner radius, in document units.
     Rectangle {
         /// Corner radius.
@@ -134,8 +152,15 @@ fn shape_of(node: &Node) -> Option<Shape> {
         }),
         NodeKind::Ellipse => Some(Shape::Ellipse),
         NodeKind::Path { path } => Some(Shape::Path(path.clone())),
-        // Groups paint nothing themselves. Text is not rendered yet.
-        NodeKind::Group | NodeKind::Text { .. } => None,
+        NodeKind::Image { asset, scale_mode } => Some(Shape::Image {
+            asset: asset.clone(),
+            scale_mode: *scale_mode,
+        }),
+        NodeKind::Text { content, style } => Some(Shape::Text {
+            content: content.clone(),
+            style: style.clone(),
+        }),
+        NodeKind::Group => None,
     }
 }
 
@@ -161,7 +186,12 @@ fn collect(
     let bounds = node.bounds.translated(origin.0, origin.1);
     if let (Some(shape), Some(fill)) = (
         shape_of(node),
-        node.fill.and_then(|fill| fill_with_opacity(fill, opacity)),
+        (if matches!(node.kind, NodeKind::Image { .. }) {
+            Some(Color::rgb(255, 255, 255))
+        } else {
+            node.fill
+        })
+        .and_then(|fill| fill_with_opacity(fill, opacity)),
     ) {
         items.push(DrawItem {
             clips: clips.clone(),
@@ -189,13 +219,18 @@ fn collect(
     }
     // Borders follow children and use only ancestor clips.
     if let (Some(shape), Some(stroke)) = (shape_of(node), node.stroke)
+        && !matches!(shape, Shape::Text { .. })
         && let Some(fill) = fill_with_opacity(stroke.color, opacity)
     {
         items.push(DrawItem {
             clips: clips.clone(),
             node: node.id,
             bounds,
-            shape,
+            shape: if matches!(shape, Shape::Image { .. }) {
+                Shape::Rectangle { corner_radius: 0.0 }
+            } else {
+                shape
+            },
             fill,
             stroke_width: Some(stroke.width),
         });
@@ -264,6 +299,9 @@ fn outline(shape: &Shape, bounds: Rect) -> BezPath {
         height,
     } = bounds;
     match shape {
+        Shape::Image { .. } | Shape::Text { .. } => {
+            vello::kurbo::Rect::new(x, y, x + width, y + height).to_path(0.01)
+        }
         Shape::Rectangle { corner_radius } => {
             RoundedRect::new(x, y, x + width, y + height, *corner_radius).to_path(0.01)
         }
@@ -314,7 +352,7 @@ fn contains(shape: &Shape, bounds: Rect, x: f64, y: f64) -> bool {
         && y <= bounds.y + bounds.height;
     match shape {
         // Rounded corners are ignored: the miss area is a few units at most.
-        Shape::Rectangle { .. } => inside,
+        Shape::Rectangle { .. } | Shape::Image { .. } | Shape::Text { .. } => inside,
         Shape::Ellipse => {
             let (radius_x, radius_y) = (bounds.width / 2.0, bounds.height / 2.0);
             if !inside || radius_x <= 0.0 || radius_y <= 0.0 {
@@ -405,10 +443,11 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
     }
     let bounds = node.bounds.translated(origin.0, origin.1);
     let stroke_hit = shape_of(node).is_some_and(|shape| {
-        node.stroke.is_some_and(|stroke| {
-            fill_with_opacity(stroke.color, opacity).is_some()
-                && outline_hit(&shape, bounds, x, y, stroke.width / 2.0)
-        })
+        !matches!(shape, Shape::Text { .. })
+            && node.stroke.is_some_and(|stroke| {
+                fill_with_opacity(stroke.color, opacity).is_some()
+                    && outline_hit(&shape, bounds, x, y, stroke.width / 2.0)
+            })
     });
     // The border is painted over children and outside the frame's own clip.
     if stroke_hit {
@@ -430,10 +469,11 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
     };
     child.or_else(|| {
         let shape = shape_of(node)?;
-        (node
-            .fill
-            .and_then(|fill| fill_with_opacity(fill, opacity))
-            .is_some()
+        ((matches!(node.kind, NodeKind::Image { .. } | NodeKind::Text { .. })
+            || node
+                .fill
+                .and_then(|fill| fill_with_opacity(fill, opacity))
+                .is_some())
             && contains(&shape, bounds, x, y))
         .then_some(node.id)
     })
@@ -442,7 +482,7 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
 /// The topmost painted node under a page point.
 ///
 /// Only what is drawn can be hit: hidden nodes, nodes without a fill or stroke, groups
-/// and text are skipped. A locked node protects its whole subtree.
+/// are skipped, except text and images use their bounds. A locked node protects its whole subtree.
 pub fn hit_test(page: &Page, x: f64, y: f64) -> Option<NodeId> {
     page.nodes
         .iter()
@@ -504,8 +544,15 @@ fn color(color: Color) -> peniko::Color {
 
 /// Build the Vello scene of a page. The page background is not included; pass
 /// it as the render base color. `selection` adds an outline around one node.
-pub fn page_scene(page: &Page, view: ViewTransform, overlay: &CanvasOverlay) -> Scene {
+pub fn page_scene(
+    page: &Page,
+    view: ViewTransform,
+    overlay: &CanvasOverlay,
+    assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
+    context: &mut crate::RenderContext,
+) -> Scene {
     let mut scene = Scene::new();
+    context.images.prune(assets);
     let transform = view.affine();
     for item in display_list(page) {
         for clip in &item.clips {
@@ -525,6 +572,59 @@ pub fn page_scene(page: &Page, view: ViewTransform, overlay: &CanvasOverlay) -> 
                 stroke = stroke.with_caps(Cap::Round);
             }
             scene.stroke(&stroke, transform, color(item.fill), None, &outline);
+        } else if let Shape::Image { asset, scale_mode } = &item.shape {
+            scene.push_layer(
+                Fill::NonZero,
+                peniko::BlendMode::default(),
+                f32::from(item.fill.a) / 255.0,
+                transform,
+                &outline,
+            );
+            if let Some(image) = assets
+                .get(asset)
+                .and_then(|data| context.images.get(asset, data))
+            {
+                let rect =
+                    crate::images::placement(item.bounds, image.width, image.height, *scale_mode);
+                let placement = Affine::translate((rect.x, rect.y))
+                    * Affine::scale_non_uniform(
+                        rect.width / f64::from(image.width),
+                        rect.height / f64::from(image.height),
+                    );
+                scene.draw_image(&image, transform * placement);
+            } else {
+                scene.fill(
+                    Fill::NonZero,
+                    transform,
+                    peniko::Color::from_rgb8(225, 225, 225),
+                    None,
+                    &outline,
+                );
+                let b = item.bounds;
+                for line in [
+                    vello::kurbo::Line::new((b.x, b.y), (b.x + b.width, b.y + b.height)),
+                    vello::kurbo::Line::new((b.x + b.width, b.y), (b.x, b.y + b.height)),
+                ] {
+                    scene.stroke(
+                        &Stroke::new(1.0),
+                        transform,
+                        peniko::Color::from_rgb8(150, 150, 150),
+                        None,
+                        &line,
+                    );
+                }
+            }
+            scene.pop_layer();
+        } else if let Shape::Text { content, style } = &item.shape {
+            crate::text::draw(
+                &mut scene,
+                context,
+                content,
+                style,
+                item.bounds,
+                transform,
+                color(item.fill),
+            );
         } else {
             scene.fill(Fill::NonZero, transform, color(item.fill), None, &outline);
         }
@@ -553,6 +653,22 @@ pub fn page_scene(page: &Page, view: ViewTransform, overlay: &CanvasOverlay) -> 
     }
     let [r, g, b] = overlay_tokens::SELECTION;
     let ink = peniko::Color::from_rgb8(r, g, b);
+    let page_rect = |r: &Rect| vello::kurbo::Rect::new(r.x, r.y, r.x + r.width, r.y + r.height);
+    for selected in &overlay.text_selection {
+        scene.fill(
+            Fill::NonZero,
+            transform,
+            peniko::Color::from_rgba8(r, g, b, 90),
+            None,
+            &page_rect(selected),
+        );
+    }
+    if let Some(caret) = &overlay.text_caret {
+        // At least one target pixel wide at any zoom.
+        let mut caret = *caret;
+        caret.width = caret.width.max(1.5 / view.scale);
+        scene.fill(Fill::NonZero, transform, ink, None, &page_rect(&caret));
+    }
     if let Some((path, bounds)) = &overlay.pen {
         scene.stroke(
             &Stroke::new(overlay_tokens::SELECTION_WIDTH / view.scale),

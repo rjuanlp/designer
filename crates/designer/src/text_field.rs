@@ -13,6 +13,7 @@ pub struct EditState {
     anchor: usize,
     caret: usize,
     marked: Option<Range<usize>>,
+    multiline: bool,
 }
 
 impl EditState {
@@ -25,6 +26,58 @@ impl EditState {
             anchor: caret,
             caret,
             marked: None,
+            multiline: false,
+        }
+    }
+
+    /// Begin editing text that may span several lines, caret at the end.
+    pub fn multiline(text: String) -> Self {
+        Self {
+            multiline: true,
+            ..Self::new(text)
+        }
+    }
+
+    /// Caret position in UTF-8 bytes.
+    pub fn caret(&self) -> usize {
+        self.caret
+    }
+
+    /// Whether the composition or selection is in progress.
+    pub fn is_composing(&self) -> bool {
+        self.marked.is_some()
+    }
+
+    /// Put the caret at a byte offset (snapped to a character boundary),
+    /// optionally extending the selection.
+    pub fn set_caret(&mut self, index: usize, extend: bool) {
+        self.unmark();
+        let mut index = index.min(self.text.len());
+        while !self.text.is_char_boundary(index) {
+            index -= 1;
+        }
+        self.caret = index;
+        if !extend {
+            self.anchor = index;
+        }
+    }
+
+    /// Move to the start or end of the current line.
+    pub fn line_edge(&mut self, end: bool, extend: bool) {
+        let index = if end {
+            self.text[self.caret..]
+                .find('\n')
+                .map_or(self.text.len(), |i| self.caret + i)
+        } else {
+            self.text[..self.caret].rfind('\n').map_or(0, |i| i + 1)
+        };
+        self.set_caret(index, extend);
+    }
+
+    /// Insert a line break in multi-line text.
+    pub fn newline(&mut self) {
+        if self.multiline {
+            self.replace(None, "\n", false);
         }
     }
 
@@ -65,7 +118,7 @@ impl EditState {
     }
 
     /// Replace a platform range, or the composition/selection when absent.
-    /// Newlines are ignored because this is a single-line field.
+    /// Newlines are ignored unless the state is multi-line.
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str, composing: bool) {
         let range = range
             .map(|range| {
@@ -75,7 +128,12 @@ impl EditState {
             })
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection());
-        let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        let multiline = self.multiline;
+        let text: String = text
+            .replace("\r\n", "\n")
+            .chars()
+            .filter(|ch| !ch.is_control() || (multiline && *ch == '\n'))
+            .collect();
         self.text.replace_range(range.clone(), &text);
         self.caret = range.start + text.len();
         self.anchor = self.caret;
@@ -138,7 +196,9 @@ impl EditState {
 
     /// Restore the most recently committed value.
     pub fn cancel(&mut self) {
+        let multiline = self.multiline;
         *self = Self::new(self.original.clone());
+        self.multiline = multiline;
     }
 }
 
@@ -173,6 +233,35 @@ mod tests {
         state.delete(false);
         state.delete(false);
         assert_eq!(state.text(), "");
+    }
+
+    #[test]
+    fn multiline_text_keeps_newlines_and_moves_by_line() {
+        let mut state = EditState::multiline("uno".into());
+        state.newline();
+        state.replace(None, "dos\r\ntres", false);
+        assert_eq!(state.text(), "uno\ndos\ntres");
+        state.line_edge(false, false);
+        assert_eq!(state.caret(), 8);
+        state.line_edge(true, true);
+        assert_eq!(state.selection(), 8..12);
+        state.set_caret(5, false);
+        state.line_edge(false, false);
+        assert_eq!(state.caret(), 4);
+        state.set_caret(1, false);
+        state.replace(None, "~", true);
+        assert!(state.is_composing());
+        state.replace(None, "ñ", false);
+        assert_eq!(state.text(), "uñno\ndos\ntres");
+        // A single-line state still drops line breaks.
+        let mut single = EditState::new("a".into());
+        single.newline();
+        single.replace(None, "b\nc", false);
+        assert_eq!(single.text(), "abc");
+        state.cancel();
+        assert_eq!(state.text(), "uno");
+        state.newline();
+        assert_eq!(state.text(), "uno\n");
     }
 
     #[test]

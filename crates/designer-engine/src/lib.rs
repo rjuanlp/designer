@@ -6,16 +6,18 @@
 //! There is no UI or GPU dependency.
 //!
 //! [`preferences`] stores user preferences and [`recovery`] keeps snapshots of
-//! unsaved documents. Assets remain unimplemented. `bridge` contains the
+//! unsaved documents including image assets. Text/image rendering is pending. `bridge` contains the
 //! revision-checked session protocol used by the Windows GUI/MCP IPC.
 
 pub mod bridge;
 pub mod dsg;
+pub mod font_catalog;
 pub mod identity;
+pub mod images;
 pub mod import;
 pub mod preferences;
 pub mod recovery;
 mod session;
 
 pub use dsg::DsgError;
-pub use session::{MAX_HISTORY, Session};
+pub use session::{MAX_HISTORY, Session, TextMeasurer};

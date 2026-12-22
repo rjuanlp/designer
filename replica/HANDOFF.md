@@ -22,7 +22,7 @@ Instrucciones posteriores del usuario, todas vigentes:
 | --- | --- | --- |
 | 1 | Editor base: identidad, operaciones nuevas, recorte de marcos, inspector editable, iconos, zoom/pan, flechas, preferencias, recuperación | **hecho** (fusionado; ver abajo) |
 | 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **implementado, pendiente de prueba real** (rama `codex/paths-and-strokes`) |
-| 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | sin empezar |
+| 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **A, B, C y D implementadas, pendiente de prueba real** (rama `codex/text-and-images`) |
 | 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | sin empezar |
 | 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | sin empezar |
 
@@ -161,6 +161,42 @@ Pendiente antes de fusionar:
 5. La facilidad de las transiciones de prototipo no tiene editor (no había UI
    previa).
 
+## Paquete 3: estado (rama `codex/text-and-images`, sale de `codex/paths-and-strokes`, sin fusionar)
+
+Commits: `c5724b5` (A: `TextStyle`, nodos `Image`, `AddImageAsset`/`SetText`/
+`SetTextStyle`/`SetImageScaleMode`, `.dsg` v6 con `assets/<sha256>.<ext>`,
+`TextMeasurer` en la sesión, estilos de texto de Figma), `4f6842e` (B: texto
+con parley 0.13 y fuentes del sistema, imágenes con rellenar/ajustar/estirar,
+medidor registrado en la sesión de la GUI), `048427a` (C1–C3: inspector de
+texto e imagen, insertar imagen con botón, Ctrl+Mayús+K y soltar archivos,
+arrastre en etiquetas de campos numéricos y flechas ↑/↓), `8f8cd76` (C4:
+herramienta de texto con edición en el lienzo). Codex hizo A y casi todo B;
+se quedó sin cuota y Claude terminó B y escribió C. `verify.ps1` verde: 190
+pruebas (más la de GPU con `-Gpu`).
+
+Probado en la app con entrada simulada (detalle en `build-log.md`).
+
+Pendiente del paquete 3:
+
+1. Prueba con entrada real del usuario (lista corta en el informe del chat).
+2. Tooltips del inspector: los botones de las filas nuevas (Alineación,
+   Cuadro, Ajuste, Tamaño original) sí los muestran; los que están dentro de
+   las filas generadas por el bucle de campos (Visible, Bloqueada, Cursiva,
+   sin relleno) no. Pista firme para encontrar la causa; buen encargo para
+   Codex.
+3. Sección D hecha (`af439a0` y el commit siguiente): catálogo público de
+   Google Fonts sin clave, descarga a `<datos>/fonts`, fuentes incrustadas
+   en `fonts/<sha256>.ttf` del `.dsg`, buscador en la fila «Fuente». El
+   catálogo no es una API documentada: si cambia, `parse_catalog` falla y se
+   usa la copia en caché.
+4. Las variantes descargadas se incrustan todas (Roboto ≈ 18 archivos); se
+   podría limitar a los pesos usados.
+5. Observaciones no reproducidas: una vez el primer clic con la herramienta
+   de texto no mostró lo escrito; una vez el título siguió con «•» tras
+   Guardar como.
+6. MCP: las operaciones nuevas ya están en las capacidades, pero no hay
+   herramienta MCP específica para insertar imágenes desde un archivo.
+
 ## Decisiones de diseño para los paquetes siguientes
 
 - **2**: `Node.stroke: Option<{color,width}>`; `SetPath` y `ConvertToPath`;
@@ -171,6 +207,26 @@ Pendiente antes de fusionar:
   interlineado, tracking, alineación, modo de tamaño); medición fuera de
   `designer-core` y límites resultantes guardados en la operación; imágenes
   como entradas `assets/<sha256>.<ext>` del ZIP, solo PNG/JPEG, con límites.
+- **3, sección D (pedida por el usuario el 2026-11-18)**: fuentes de un
+  catálogo en línea tipo Google Fonts además de las del sistema. Ideas de
+  diseño, por confirmar al redactar el encargo: catálogo descargado bajo
+  demanda (sin clave de API si es posible; licencias OFL/Apache), caché por
+  usuario en el directorio de datos, la fuente usada se incrusta en el `.dsg`
+  como asset (`fonts/<sha256>.ttf`) para que el archivo se vea igual en otro
+  equipo, y la red solo se toca cuando el usuario abre el catálogo o elige
+  una fuente. Va después de B y C (render y herramienta de texto).
+- **3, sección C (pedido del usuario el 2026-11-18)**: además de la
+  herramienta de texto y el inspector de texto/imagen, los campos numéricos
+  del inspector se ajustan arrastrando: mantener pulsado sobre el campo (o su
+  etiqueta) y mover a la derecha sube el valor poco a poco, a la izquierda lo
+  baja; un solo paso de deshacer por arrastre; Mayús acelera y Alt afina; un
+  clic sin mover sigue entrando a editar el texto.
+- **Pulido visual final (pedido del usuario el 2026-11-18)**: "todo se ve muy
+  plano". Al terminar el paquete 5 (antes de la revisión de release), una
+  pasada de diseño sobre toda la interfaz: jerarquía, profundidad (capas,
+  sombras suaves, separadores), estados hover/pulsado/foco, espaciado y
+  tipografía de la UI. Se trabaja sobre `theme.rs` y los tokens, sin cambiar
+  el comportamiento.
 - **4**: los componentes son nodos normales en las páginas (`Component`,
   `ComponentSet`) y las instancias los referencian con overrides por id de
   nodo origen, para reutilizar todas las operaciones existentes; auto layout

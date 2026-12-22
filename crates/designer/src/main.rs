@@ -19,7 +19,11 @@ mod inspector;
 mod path_edit;
 mod prototype_preview;
 mod strings;
+#[cfg(any(windows, test))]
+mod text_edit;
 pub mod text_field;
+#[cfg(any(windows, test))]
+mod text_measurer;
 mod theme;
 #[cfg(any(windows, test))]
 mod timeline;
@@ -30,6 +34,8 @@ mod accessibility;
 mod bridge;
 #[cfg(windows)]
 mod canvas;
+#[cfg(windows)]
+mod image_insert;
 #[cfg(windows)]
 mod shell;
 
@@ -224,6 +230,7 @@ mod app {
                     KeyBinding::new("ctrl--", ZoomOut, context),
                     KeyBinding::new("ctrl-0", ZoomFit, context),
                     KeyBinding::new("ctrl-1", ZoomReset, context),
+                    KeyBinding::new("ctrl-shift-k", shell::InsertImage, context),
                 ]);
                 cx.bind_keys(
                     ["delete", "backspace", "escape"]

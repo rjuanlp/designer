@@ -25,6 +25,48 @@ pub const MAX_TEXT_CHARS: usize = 100_000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Operation {
+    /// Embed a TrueType or OpenType file for a family (standard base64 in
+    /// JSON). Registering the same file again changes nothing.
+    AddFontAsset {
+        /// Family the file provides.
+        family: String,
+        /// Original font file.
+        #[serde(with = "crate::images::base64_fonts")]
+        data: Vec<u8>,
+    },
+    /// Register encoded PNG or JPEG bytes (standard base64 in JSON).
+    AddImageAsset {
+        /// Original encoded file.
+        #[serde(with = "crate::images::base64_bytes")]
+        data: Vec<u8>,
+    },
+    /// Change image placement.
+    SetImageScaleMode {
+        /// Target page.
+        page: PageId,
+        /// Target image.
+        node: NodeId,
+        /// Placement policy.
+        scale_mode: crate::ImageScaleMode,
+    },
+    /// Replace text content.
+    SetText {
+        /// Target page.
+        page: PageId,
+        /// Target text.
+        node: NodeId,
+        /// New content.
+        content: String,
+    },
+    /// Replace text layout style.
+    SetTextStyle {
+        /// Target page.
+        page: PageId,
+        /// Target text.
+        node: NodeId,
+        /// New style.
+        style: crate::TextStyle,
+    },
     /// Change a rectangle's corner radius.
     SetCornerRadius {
         /// Target page.
@@ -314,7 +356,12 @@ pub enum Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 27] = [
+    pub const NAMES: [&'static str; 32] = [
+        "add_font_asset",
+        "add_image_asset",
+        "set_image_scale_mode",
+        "set_text",
+        "set_text_style",
         "set_corner_radius",
         "set_visible",
         "set_locked",
@@ -348,6 +395,12 @@ impl Operation {
 /// Why a transaction was rejected. The document is unchanged.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CommandError {
+    /// Encoded image is invalid or exceeds a supported limit.
+    BadImage(String),
+    /// A font file is invalid or exceeds a supported limit.
+    BadFont(String),
+    /// No more distinct image assets can be registered.
+    TooManyAssets,
     /// The operation does not support the target node kind.
     WrongNodeKind(NodeId),
     /// A conversion or stroke request cannot be applied.
@@ -375,6 +428,9 @@ pub enum CommandError {
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::BadImage(reason) => write!(f, "invalid image: {reason}"),
+            Self::BadFont(reason) => write!(f, "invalid font: {reason}"),
+            Self::TooManyAssets => write!(f, "too many image assets"),
             Self::UnsupportedShape(reason) => write!(f, "{reason}"),
             Self::WrongNodeKind(id) => write!(f, "node {} has an unsupported kind", id.0),
             Self::BadOperationCount(count) => write!(
@@ -431,7 +487,7 @@ fn reorder(nodes: &mut Vec<Node>, id: NodeId, index: usize) -> bool {
 
 fn check_text(name: &str, kind: Option<&NodeKind>) -> Result<(), CommandError> {
     let content_chars = match kind {
-        Some(NodeKind::Text { content }) => content.chars().count(),
+        Some(NodeKind::Text { content, .. }) => content.chars().count(),
         _ => 0,
     };
     if name.chars().count() > MAX_NAME_CHARS || content_chars > MAX_TEXT_CHARS {
@@ -551,6 +607,62 @@ impl Document {
     ) -> Result<(), CommandError> {
         use CommandError::{UnknownNode, UnknownPage};
         match operation {
+            Operation::AddFontAsset { family, data } => {
+                let (id, font) =
+                    crate::fonts::inspect_font(family, data).map_err(CommandError::BadFont)?;
+                if !self.fonts.contains_key(&id) {
+                    if self.fonts.len() >= crate::MAX_FONTS {
+                        return Err(CommandError::TooManyAssets);
+                    }
+                    self.fonts.insert(id, font);
+                }
+            }
+            Operation::AddImageAsset { data } => {
+                let (id, asset) = crate::images::inspect(data).map_err(CommandError::BadImage)?;
+                if !self.assets.contains_key(&id) {
+                    if self.assets.len() >= crate::MAX_ASSETS {
+                        return Err(CommandError::TooManyAssets);
+                    }
+                    self.assets.insert(id, asset);
+                }
+            }
+            Operation::SetImageScaleMode {
+                page,
+                node,
+                scale_mode,
+            } => {
+                let NodeKind::Image {
+                    scale_mode: value, ..
+                } = &mut self.node_mut(*page, *node)?.kind
+                else {
+                    return Err(CommandError::WrongNodeKind(*node));
+                };
+                *value = *scale_mode;
+                affected.push(*node);
+            }
+            Operation::SetText {
+                page,
+                node,
+                content,
+            } => {
+                let NodeKind::Text { content: value, .. } = &mut self.node_mut(*page, *node)?.kind
+                else {
+                    return Err(CommandError::WrongNodeKind(*node));
+                };
+                if content.chars().count() > MAX_TEXT_CHARS {
+                    return Err(CommandError::TextTooLong);
+                }
+                *value = content.clone();
+                affected.push(*node);
+            }
+            Operation::SetTextStyle { page, node, style } => {
+                let NodeKind::Text { style: value, .. } = &mut self.node_mut(*page, *node)?.kind
+                else {
+                    return Err(CommandError::WrongNodeKind(*node));
+                };
+                *value = style.clone();
+                affected.push(*node);
+            }
             Operation::SetCornerRadius {
                 page,
                 node,
@@ -607,6 +719,13 @@ impl Document {
                 fill,
             } => {
                 check_text(name, Some(kind))?;
+                if let NodeKind::Image { asset, .. } = kind
+                    && !self.assets.contains_key(asset)
+                {
+                    return Err(CommandError::Invalid(ModelError::InvalidAsset(format!(
+                        "missing {asset}"
+                    ))));
+                }
                 let id = NodeId(self.next_node_id);
                 self.next_node_id = id.0.checked_add(1).ok_or(CommandError::OutOfIdentifiers)?;
                 let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
@@ -622,7 +741,11 @@ impl Document {
                     name: name.clone(),
                     kind: kind.clone(),
                     bounds: *bounds,
-                    fill: *fill,
+                    fill: if matches!(kind, NodeKind::Image { .. }) {
+                        None
+                    } else {
+                        *fill
+                    },
                     opacity: 1.0,
                     visible: true,
                     locked: false,
@@ -920,6 +1043,15 @@ impl Document {
         &self,
         operations: &[Operation],
     ) -> Result<(Document, Vec<NodeId>), CommandError> {
+        self.transact_with(operations, |_| {})
+    }
+
+    /// Apply operations, prepare the draft, then validate atomically.
+    pub fn transact_with(
+        &self,
+        operations: &[Operation],
+        prepare: impl FnOnce(&mut Document),
+    ) -> Result<(Document, Vec<NodeId>), CommandError> {
         if operations.is_empty() || operations.len() > MAX_OPERATIONS {
             return Err(CommandError::BadOperationCount(operations.len()));
         }
@@ -928,6 +1060,7 @@ impl Document {
         for operation in operations {
             next.apply(operation, &mut affected)?;
         }
+        prepare(&mut next);
         next.validate().map_err(CommandError::Invalid)?;
         let mut seen = std::collections::HashSet::new();
         affected.retain(|id| seen.insert(*id));
@@ -965,10 +1098,20 @@ impl Operation {
         "set_stroke",
         "convert_to_path",
         "set_path",
+        "add_image_asset",
+        "add_font_asset",
+        "set_image_scale_mode",
+        "set_text",
+        "set_text_style",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
     pub fn discriminator(&self) -> &'static str {
         match self {
+            Self::AddFontAsset { .. } => "add_font_asset",
+            Self::AddImageAsset { .. } => "add_image_asset",
+            Self::SetImageScaleMode { .. } => "set_image_scale_mode",
+            Self::SetText { .. } => "set_text",
+            Self::SetTextStyle { .. } => "set_text_style",
             Self::SetCornerRadius { .. } => "set_corner_radius",
             Self::SetVisible { .. } => "set_visible",
             Self::SetLocked { .. } => "set_locked",
@@ -1535,6 +1678,28 @@ mod tests {
     #[test]
     fn operations_round_trip_through_json_with_stable_names() {
         let operations = vec![
+            Operation::AddFontAsset {
+                family: "Lobster".into(),
+                data: vec![0, 1, 0, 0],
+            },
+            Operation::AddImageAsset {
+                data: vec![1, 2, 3],
+            },
+            Operation::SetImageScaleMode {
+                page: PAGE,
+                node: NodeId(1),
+                scale_mode: crate::ImageScaleMode::Fit,
+            },
+            Operation::SetText {
+                page: PAGE,
+                node: NodeId(1),
+                content: "Hola".into(),
+            },
+            Operation::SetTextStyle {
+                page: PAGE,
+                node: NodeId(1),
+                style: Default::default(),
+            },
             Operation::SetCornerRadius {
                 page: PAGE,
                 node: NodeId(1),

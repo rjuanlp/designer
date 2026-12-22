@@ -4,8 +4,66 @@ use designer_core::{
     PathSegment, Property, Prototype, Rect, Track, sample_document,
 };
 use designer_render::document::{
-    Shape, ViewTransform, absolute_bounds, content_bounds, display_list, fit_view, page_scene,
+    Shape, ViewTransform, absolute_bounds, content_bounds, display_list, fit_view,
 };
+
+fn page_scene(
+    page: &Page,
+    view: ViewTransform,
+    overlay: &designer_render::document::CanvasOverlay,
+) -> vello::Scene {
+    designer_render::document::page_scene(
+        page,
+        view,
+        overlay,
+        &Default::default(),
+        &mut designer_render::RenderContext::default(),
+    )
+}
+
+#[test]
+fn images_paint_without_fill_and_respect_ancestor_clips() {
+    use designer_render::document::hit_test;
+    let id = designer_core::AssetId::try_from("0".repeat(64)).unwrap();
+    let mut image = node(
+        2,
+        NodeKind::Image {
+            asset: id.clone(),
+            scale_mode: designer_core::ImageScaleMode::Fill,
+        },
+        Rect::new(5.0, 5.0, 30.0, 40.0),
+        vec![],
+    );
+    image.fill = None;
+    image.opacity = 0.5;
+    image.stroke = Some(designer_core::Stroke {
+        color: Color::rgb(0, 0, 0),
+        width: 2.0,
+    });
+    let mut p = page(vec![node(
+        1,
+        NodeKind::Frame {
+            clips_content: true,
+        },
+        Rect::new(10.0, 20.0, 20.0, 20.0),
+        vec![image],
+    )]);
+    let items = display_list(&p);
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[1].bounds, Rect::new(15.0, 25.0, 30.0, 40.0));
+    assert_eq!(items[1].fill.a, 128);
+    assert!(matches!(&items[1].shape, Shape::Image { asset, .. } if asset == &id));
+    assert_eq!(items[1].clips, vec![p.nodes[0].bounds]);
+    assert!(matches!(items[2].shape, Shape::Rectangle { .. }));
+    assert_eq!(hit_test(&p, 20.0, 30.0), Some(NodeId(2)));
+    assert_eq!(hit_test(&p, 40.0, 50.0), None);
+    let _ = page_scene(&p, ViewTransform::IDENTITY, &Default::default());
+    p.nodes[0].children[0].visible = false;
+    assert_eq!(display_list(&p).len(), 1);
+    p.nodes[0].children[0].visible = true;
+    p.nodes[0].opacity = 0.0;
+    assert!(display_list(&p).is_empty());
+}
 
 fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
     Node {
@@ -31,6 +89,197 @@ fn page(nodes: Vec<Node>) -> Page {
         animation: Animation::default(),
         prototype: Prototype::default(),
     }
+}
+
+#[test]
+fn text_and_images_keep_paint_order_bounds_and_visibility() {
+    let mut text = node(
+        2,
+        NodeKind::Text {
+            content: "Text".into(),
+            style: Default::default(),
+        },
+        Rect::new(5.0, 5.0, 40.0, 20.0),
+        vec![],
+    );
+    text.stroke = Some(designer_core::Stroke {
+        color: Color::rgb(0, 0, 0),
+        width: 10.0,
+    });
+    text.opacity = 0.5;
+    let image = node(
+        3,
+        NodeKind::Image {
+            asset: designer_core::AssetId::try_from("0".repeat(64)).unwrap(),
+            scale_mode: designer_core::ImageScaleMode::Fit,
+        },
+        Rect::new(50.0, 5.0, 20.0, 20.0),
+        vec![],
+    );
+    let mut p = page(vec![node(
+        1,
+        NodeKind::Frame {
+            clips_content: true,
+        },
+        Rect::new(100.0, 200.0, 100.0, 100.0),
+        vec![text, image],
+    )]);
+    let items = display_list(&p);
+    assert_eq!(
+        items.iter().map(|i| i.node.0).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!(items[1].bounds, Rect::new(105.0, 205.0, 40.0, 20.0));
+    assert_eq!(items[2].bounds, Rect::new(150.0, 205.0, 20.0, 20.0));
+    assert_eq!(items[1].fill.a, 128);
+    assert_eq!(
+        designer_render::document::hit_test(&p, 106.0, 206.0),
+        Some(NodeId(2))
+    );
+    assert_eq!(
+        designer_render::document::hit_test(&p, 102.0, 206.0),
+        Some(NodeId(1))
+    );
+    p.nodes[0].children[0].visible = false;
+    assert_eq!(display_list(&p).len(), 2);
+    p.nodes[0].opacity = 0.0;
+    assert!(display_list(&p).is_empty());
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn text_and_image_render_to_pixels() {
+    use vello::{AaConfig, RenderParams, Renderer, RendererOptions, wgpu};
+    let (device, queue) = pollster::block_on(async {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .unwrap();
+        adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .unwrap()
+    });
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        2,
+        2,
+        image::Rgba([255, 0, 0, 255]),
+    ))
+    .write_to(&mut encoded, image::ImageFormat::Png)
+    .unwrap();
+    let id = designer_core::AssetId::try_from("0".repeat(64)).unwrap();
+    let assets = std::collections::BTreeMap::from([(
+        id.clone(),
+        designer_core::ImageAsset {
+            format: designer_core::ImageFormat::Png,
+            width: 2,
+            height: 2,
+            data: encoded.into_inner().into(),
+        },
+    )]);
+    let p = page(vec![
+        node(
+            1,
+            NodeKind::Text {
+                content: "Hello".into(),
+                style: designer_core::TextStyle {
+                    size: 32.0,
+                    ..Default::default()
+                },
+            },
+            Rect::new(10.0, 10.0, 110.0, 50.0),
+            vec![],
+        ),
+        node(
+            2,
+            NodeKind::Image {
+                asset: id,
+                scale_mode: designer_core::ImageScaleMode::Stretch,
+            },
+            Rect::new(150.0, 10.0, 50.0, 50.0),
+            vec![],
+        ),
+    ]);
+    let scene = designer_render::document::page_scene(
+        &p,
+        ViewTransform::IDENTITY,
+        &Default::default(),
+        &assets,
+        &mut Default::default(),
+    );
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 256,
+            height: 128,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    Renderer::new(&device, RendererOptions::default())
+        .unwrap()
+        .render_to_texture(
+            &device,
+            &queue,
+            &scene,
+            &texture.create_view(&Default::default()),
+            &RenderParams {
+                base_color: vello::peniko::Color::WHITE,
+                width: 256,
+                height: 128,
+                antialiasing_method: AaConfig::Area,
+            },
+        )
+        .unwrap();
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 256 * 128 * 4,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(1024),
+                rows_per_image: Some(128),
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let (send, receive) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            send.send(result).unwrap()
+        });
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })
+        .unwrap();
+    receive.recv().unwrap().unwrap();
+    let pixels = buffer.slice(..).get_mapped_range().unwrap();
+    let changed =
+        |x: usize, y: usize| pixels[(y * 256 + x) * 4..(y * 256 + x) * 4 + 3] != [255, 255, 255];
+    assert!(
+        (10..60).any(|y| (10..120).any(|x| changed(x, y))),
+        "text box is blank"
+    );
+    assert!(changed(175, 35), "image box is blank");
+    assert!(!changed(240, 100), "background changed");
 }
 
 #[test]
@@ -125,7 +374,7 @@ fn children_are_offset_by_every_ancestor_and_painted_after_them() {
 }
 
 #[test]
-fn hidden_nodes_hide_their_subtree_and_unfilled_or_text_nodes_paint_nothing() {
+fn hidden_nodes_hide_their_subtree_and_unfilled_nodes_paint_nothing() {
     let child = node(2, NodeKind::Ellipse, Rect::new(0.0, 0.0, 1.0, 1.0), vec![]);
     let mut hidden = node(
         1,
@@ -141,6 +390,7 @@ fn hidden_nodes_hide_their_subtree_and_unfilled_or_text_nodes_paint_nothing() {
     let text = node(
         4,
         NodeKind::Text {
+            style: Default::default(),
             content: "hola".into(),
         },
         Rect::new(0.0, 0.0, 1.0, 1.0),
@@ -148,7 +398,8 @@ fn hidden_nodes_hide_their_subtree_and_unfilled_or_text_nodes_paint_nothing() {
     );
     let page = page(vec![hidden, unfilled, text]);
 
-    assert!(display_list(&page).is_empty());
+    assert_eq!(display_list(&page).len(), 1);
+    assert!(matches!(display_list(&page)[0].shape, Shape::Text { .. }));
     // A hidden node can still be located, for example to outline a selection.
     assert!(absolute_bounds(&page, NodeId(2)).is_some());
     let _ = page_scene(

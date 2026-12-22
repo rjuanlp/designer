@@ -137,6 +137,7 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Ellipse => "Elipse",
         NodeKind::Path { .. } => "Trazado",
         NodeKind::Text { .. } => "Texto",
+        NodeKind::Image { .. } => "Imagen",
     }
 }
 
@@ -277,7 +278,6 @@ pub fn easing_label(easing: designer_core::Easing) -> &'static str {
     }
 }
 
-pub const TOOL_PENDING: &str = "Las herramientas Texto y Pluma todavía no crean capas.";
 pub const UNDO: &str = "Deshacer";
 pub const REDO: &str = "Rehacer";
 pub const DELETE_SELECTION: &str = "Eliminar capa seleccionada";
@@ -456,6 +456,79 @@ pub const STROKE_WIDTH: &str = "Grosor";
 pub const ADD_STROKE: &str = "A\u{00f1}adir trazo";
 pub const REMOVE_STROKE: &str = "Quitar trazo";
 pub const CONVERT_PATH: &str = "Convertir en trazado";
+
+pub const TEXT_COLOR: &str = "Color";
+pub const FONT_FAMILY: &str = "Fuente";
+pub const FONT_SIZE: &str = "Tamaño";
+pub const FONT_WEIGHT: &str = "Peso";
+pub const ITALIC: &str = "Cursiva";
+pub const LINE_HEIGHT: &str = "Interlineado";
+pub const LETTER_SPACING: &str = "Espaciado";
+pub const TEXT_ALIGN: &str = "Alineación";
+pub const TEXT_BOX: &str = "Cuadro";
+pub const IMAGE_SCALE: &str = "Ajuste";
+pub const FONT_NOT_INSTALLED: &str = "No instalada: se usa una fuente parecida";
+
+/// Tooltip and accessible name of an inspector choice.
+pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
+    use crate::inspector::Choice;
+    use designer_core::{ImageScaleMode, TextAlign, TextSizing};
+    match choice {
+        Choice::Align(TextAlign::Left) => "Alinear a la izquierda",
+        Choice::Align(TextAlign::Center) => "Centrar",
+        Choice::Align(TextAlign::Right) => "Alinear a la derecha",
+        Choice::Align(TextAlign::Justify) => "Justificar",
+        Choice::Sizing(TextSizing::AutoWidth) => "Ancho automático",
+        Choice::Sizing(TextSizing::AutoHeight) => "Alto automático",
+        Choice::Sizing(TextSizing::Fixed) => "Tamaño fijo",
+        Choice::Scale(ImageScaleMode::Fill) => "Rellenar",
+        Choice::Scale(ImageScaleMode::Fit) => "Ajustar",
+        Choice::Scale(ImageScaleMode::Stretch) => "Estirar",
+    }
+}
+
+pub const FONT_CATALOG: &str = "Buscar fuentes (equipo y Google Fonts)";
+pub const FONTS_LOCAL: &str = "En este equipo";
+pub const FONTS_ONLINE: &str = "Google Fonts";
+pub const CATALOG_LOADING: &str = "Cargando el catálogo…";
+pub const NO_FONTS_FOUND: &str = "Ninguna familia coincide.";
+
+/// The catalog could not be loaded and there is no cached copy.
+pub fn catalog_failed(error: &str) -> String {
+    format!("No se pudo cargar el catálogo: {error}")
+}
+
+/// A catalog family is being downloaded.
+pub fn font_downloading(family: &str) -> String {
+    format!("Descargando «{family}»…")
+}
+
+/// A catalog family was embedded in the document.
+pub fn font_embedded(family: &str) -> String {
+    format!("«{family}» se incrustó en el documento")
+}
+
+/// A catalog family could not be added.
+pub fn font_failed(family: &str, error: &str) -> String {
+    format!("No se pudo añadir «{family}»: {error}")
+}
+
+pub const ORIGINAL_SIZE: &str = "Tamaño original";
+pub const INSERT_IMAGE: &str = "Insertar imagen (Ctrl+Mayús+K)";
+/// Confirm button of the insert image dialog.
+pub const INSERT_IMAGE_CONFIRM: &str = "Insertar";
+pub const NOT_AN_IMAGE: &str = "Solo se pueden insertar imágenes PNG o JPEG.";
+
+/// Status message after an image could not be read.
+pub fn image_failed(path: &std::path::Path, error: &dyn std::fmt::Display) -> String {
+    format!(
+        "No se pudo insertar {}: {error}",
+        path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into()
+        )
+    )
+}
 
 pub const PEN_DISCARDED: &str = "Borrador de trazado descartado";
 pub const PATH_HINT: &str = "Arrastra puntos o controles. Supr elimina el punto; Esc sale.";
