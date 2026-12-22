@@ -19,7 +19,7 @@ pub use animation::{
 pub use command::{CommandError, MAX_NAME_CHARS, MAX_OPERATIONS, MAX_TEXT_CHARS, Operation};
 pub use model::{
     Color, Document, MAX_PATH_SEGMENTS, ModelError, Node, NodeId, NodeKind, Page, PageId, PathData,
-    PathPoint, PathSegment, Rect,
+    PathPoint, PathSegment, Rect, Stroke,
 };
 pub use prototype::{
     DEFAULT_PROTOTYPE_DURATION_MS, FillOverride, INITIAL_STATE, MAX_NODE_OVERRIDES,

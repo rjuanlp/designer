@@ -6,12 +6,39 @@
 use designer_core::{Color, Node, NodeId, NodeKind, Page, PathData, PathSegment, Rect};
 use vello::{
     Scene,
-    kurbo::{Affine, BezPath, Ellipse, RoundedRect, Stroke},
+    kurbo::{
+        Affine, BezPath, Cap, Ellipse, Join, PathEl, Point, RoundedRect, Shape as KurboShape,
+        Stroke,
+    },
     peniko::{self, Fill},
 };
 
 /// Visual constants of the canvas overlay, in target pixels.
+/// Canvas adornments in document coordinates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CanvasOverlay {
+    /// Selected node.
+    pub selection: Option<NodeId>,
+    /// Editable anchors with incoming and outgoing handles.
+    pub anchors: Vec<(
+        designer_core::PathPoint,
+        Option<designer_core::PathPoint>,
+        Option<designer_core::PathPoint>,
+    )>,
+    /// Draft geometry and its document bounds.
+    pub pen: Option<(PathData, Rect)>,
+    /// Highlight the first anchor as a closing target.
+    pub closing: bool,
+}
+
+/// Fixed screen-pixel overlay dimensions.
 pub mod overlay_tokens {
+    /// Anchor half size in screen pixels.
+    pub const ANCHOR: f64 = 4.0;
+    /// Handle radius in screen pixels.
+    pub const HANDLE: f64 = 3.0;
+    /// Handle line width in screen pixels.
+    pub const HANDLE_WIDTH: f64 = 1.0;
     /// Selection outline color, in sRGB.
     pub const SELECTION: [u8; 3] = [64, 156, 255];
     /// Selection outline width.
@@ -45,6 +72,8 @@ pub struct DrawItem {
     pub shape: Shape,
     /// Fill color.
     pub fill: Color,
+    /// Outline width when this item paints a stroke instead of a fill.
+    pub stroke_width: Option<f64>,
 }
 
 /// Maps page coordinates to target pixels: `pixel = point * scale + offset`.
@@ -140,6 +169,7 @@ fn collect(
             bounds,
             shape,
             fill,
+            stroke_width: None,
         });
     }
     let clipping = matches!(
@@ -156,6 +186,19 @@ fn collect(
     }
     if clipping {
         clips.pop();
+    }
+    // Borders follow children and use only ancestor clips.
+    if let (Some(shape), Some(stroke)) = (shape_of(node), node.stroke)
+        && let Some(fill) = fill_with_opacity(stroke.color, opacity)
+    {
+        items.push(DrawItem {
+            clips: clips.clone(),
+            node: node.id,
+            bounds,
+            shape,
+            fill,
+            stroke_width: Some(stroke.width),
+        });
     }
 }
 
@@ -186,6 +229,82 @@ pub fn absolute_bounds(page: &Page, id: NodeId) -> Option<Rect> {
     page.nodes
         .iter()
         .find_map(|node| locate(node, (0.0, 0.0), id))
+}
+
+fn vello_path(path: &PathData, bounds: Rect) -> BezPath {
+    let point = |point: designer_core::PathPoint| {
+        (
+            bounds.x + point.x * bounds.width,
+            bounds.y + point.y * bounds.height,
+        )
+    };
+    let mut result = BezPath::new();
+    result.move_to(point(path.start));
+    for segment in &path.segments {
+        match *segment {
+            PathSegment::LineTo { end } => result.line_to(point(end)),
+            PathSegment::CubicTo {
+                control1,
+                control2,
+                end,
+            } => result.curve_to(point(control1), point(control2), point(end)),
+        }
+    }
+    if path.closed {
+        result.close_path();
+    }
+    result
+}
+
+fn outline(shape: &Shape, bounds: Rect) -> BezPath {
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = bounds;
+    match shape {
+        Shape::Rectangle { corner_radius } => {
+            RoundedRect::new(x, y, x + width, y + height, *corner_radius).to_path(0.01)
+        }
+        Shape::Ellipse => Ellipse::new(
+            (x + width / 2.0, y + height / 2.0),
+            (width / 2.0, height / 2.0),
+            0.0,
+        )
+        .to_path(0.01),
+        Shape::Path(path) => vello_path(path, bounds),
+    }
+}
+
+fn outline_hit(shape: &Shape, bounds: Rect, x: f64, y: f64, radius: f64) -> bool {
+    let path = outline(shape, bounds);
+    let point = Point::new(x, y);
+    let mut start = Point::ZERO;
+    let mut previous = Point::ZERO;
+    let mut hit = false;
+    // Flatten after normalization to preserve document-unit distance under nonuniform scaling.
+    vello::kurbo::flatten(path.iter(), 0.01, |element| {
+        let end = match element {
+            PathEl::MoveTo(p) => {
+                start = p;
+                previous = p;
+                return;
+            }
+            PathEl::LineTo(p) => p,
+            PathEl::ClosePath => start,
+            _ => return,
+        };
+        let delta = end - previous;
+        let t = if delta.hypot2() == 0.0 {
+            0.0
+        } else {
+            ((point - previous).dot(delta) / delta.hypot2()).clamp(0.0, 1.0)
+        };
+        hit |= point.distance(previous + t * delta) <= radius;
+        previous = end;
+    });
+    hit
 }
 
 fn contains(shape: &Shape, bounds: Rect, x: f64, y: f64) -> bool {
@@ -285,34 +404,44 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
         return None;
     }
     let bounds = node.bounds.translated(origin.0, origin.1);
-    // Children are painted over their parent, and later children on top.
-    if matches!(
+    let stroke_hit = shape_of(node).is_some_and(|shape| {
+        node.stroke.is_some_and(|stroke| {
+            fill_with_opacity(stroke.color, opacity).is_some()
+                && outline_hit(&shape, bounds, x, y, stroke.width / 2.0)
+        })
+    });
+    // The border is painted over children and outside the frame's own clip.
+    if stroke_hit {
+        return Some(node.id);
+    }
+    let clipped = matches!(
         node.kind,
         NodeKind::Frame {
             clips_content: true
         }
-    ) && !contains(&Shape::Rectangle { corner_radius: 0.0 }, bounds, x, y)
-    {
-        return None;
-    }
-    node.children
-        .iter()
-        .rev()
-        .find_map(|child| hit(child, (bounds.x, bounds.y), opacity, x, y))
-        .or_else(|| {
-            let shape = shape_of(node)?;
-            (node
-                .fill
-                .and_then(|fill| fill_with_opacity(fill, opacity))
-                .is_some()
-                && contains(&shape, bounds, x, y))
-            .then_some(node.id)
-        })
+    ) && !contains(&Shape::Rectangle { corner_radius: 0.0 }, bounds, x, y);
+    let child = if clipped {
+        None
+    } else {
+        node.children
+            .iter()
+            .rev()
+            .find_map(|child| hit(child, (bounds.x, bounds.y), opacity, x, y))
+    };
+    child.or_else(|| {
+        let shape = shape_of(node)?;
+        (node
+            .fill
+            .and_then(|fill| fill_with_opacity(fill, opacity))
+            .is_some()
+            && contains(&shape, bounds, x, y))
+        .then_some(node.id)
+    })
 }
 
 /// The topmost painted node under a page point.
 ///
-/// Only what is drawn can be hit: hidden nodes, nodes without a fill, groups
+/// Only what is drawn can be hit: hidden nodes, nodes without a fill or stroke, groups
 /// and text are skipped. A locked node protects its whole subtree.
 pub fn hit_test(page: &Page, x: f64, y: f64) -> Option<NodeId> {
     page.nodes
@@ -375,7 +504,7 @@ fn color(color: Color) -> peniko::Color {
 
 /// Build the Vello scene of a page. The page background is not included; pass
 /// it as the render base color. `selection` adds an outline around one node.
-pub fn page_scene(page: &Page, view: ViewTransform, selection: Option<NodeId>) -> Scene {
+pub fn page_scene(page: &Page, view: ViewTransform, overlay: &CanvasOverlay) -> Scene {
     let mut scene = Scene::new();
     let transform = view.affine();
     for item in display_list(page) {
@@ -388,69 +517,23 @@ pub fn page_scene(page: &Page, view: ViewTransform, selection: Option<NodeId>) -
                 &vello::kurbo::Rect::new(clip.x, clip.y, clip.x + clip.width, clip.y + clip.height),
             );
         }
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = item.bounds;
-        match item.shape {
-            Shape::Rectangle { corner_radius } => scene.fill(
-                Fill::NonZero,
-                transform,
-                color(item.fill),
-                None,
-                &RoundedRect::new(x, y, x + width, y + height, corner_radius),
-            ),
-            Shape::Ellipse => scene.fill(
-                Fill::NonZero,
-                transform,
-                color(item.fill),
-                None,
-                &Ellipse::new(
-                    (x + width / 2.0, y + height / 2.0),
-                    (width / 2.0, height / 2.0),
-                    0.0,
-                ),
-            ),
-            Shape::Path(path) => scene.fill(
-                Fill::NonZero,
-                transform,
-                color(item.fill),
-                None,
-                &vello_path(&path, item.bounds),
-            ),
+        let outline = outline(&item.shape, item.bounds);
+        if let Some(width) = item.stroke_width {
+            // Round joins everywhere and round caps on open paths.
+            let mut stroke = Stroke::new(width).with_join(Join::Round);
+            if matches!(&item.shape, Shape::Path(path) if !path.closed) {
+                stroke = stroke.with_caps(Cap::Round);
+            }
+            scene.stroke(&stroke, transform, color(item.fill), None, &outline);
+        } else {
+            scene.fill(Fill::NonZero, transform, color(item.fill), None, &outline);
         }
         for _ in &item.clips {
             scene.pop_layer();
         }
     }
 
-    fn vello_path(path: &PathData, bounds: Rect) -> BezPath {
-        let point = |point: designer_core::PathPoint| {
-            (
-                bounds.x + point.x * bounds.width,
-                bounds.y + point.y * bounds.height,
-            )
-        };
-        let mut result = BezPath::new();
-        result.move_to(point(path.start));
-        for segment in &path.segments {
-            match *segment {
-                PathSegment::LineTo { end } => result.line_to(point(end)),
-                PathSegment::CubicTo {
-                    control1,
-                    control2,
-                    end,
-                } => result.curve_to(point(control1), point(control2), point(end)),
-            }
-        }
-        if path.closed {
-            result.close_path();
-        }
-        result
-    }
-    if let Some(bounds) = selection.and_then(|id| absolute_bounds(page, id)) {
+    if let Some(bounds) = overlay.selection.and_then(|id| absolute_bounds(page, id)) {
         // Drawn in target pixels so the outline keeps its width at any zoom.
         let [r, g, b] = overlay_tokens::SELECTION;
         let left = bounds.x * view.scale + view.offset_x;
@@ -466,6 +549,45 @@ pub fn page_scene(page: &Page, view: ViewTransform, selection: Option<NodeId>) -
                 left + bounds.width * view.scale,
                 top + bounds.height * view.scale,
             ),
+        );
+    }
+    let [r, g, b] = overlay_tokens::SELECTION;
+    let ink = peniko::Color::from_rgb8(r, g, b);
+    if let Some((path, bounds)) = &overlay.pen {
+        scene.stroke(
+            &Stroke::new(overlay_tokens::SELECTION_WIDTH / view.scale),
+            transform,
+            ink,
+            None,
+            &vello_path(path, *bounds),
+        );
+    }
+    for (i, (anchor, incoming, outgoing)) in overlay.anchors.iter().enumerate() {
+        let p = view.to_screen(anchor.x, anchor.y);
+        for h in [incoming, outgoing].into_iter().flatten() {
+            let h = view.to_screen(h.x, h.y);
+            scene.stroke(
+                &Stroke::new(overlay_tokens::HANDLE_WIDTH),
+                Affine::IDENTITY,
+                ink,
+                None,
+                &vello::kurbo::Line::new(p, h),
+            );
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                ink,
+                None,
+                &vello::kurbo::Circle::new(h, overlay_tokens::HANDLE),
+            );
+        }
+        let size = overlay_tokens::ANCHOR * if i == 0 && overlay.closing { 1.5 } else { 1.0 };
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            ink,
+            None,
+            &vello::kurbo::Rect::new(p.0 - size, p.1 - size, p.0 + size, p.1 + size),
         );
     }
     scene

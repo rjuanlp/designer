@@ -9,6 +9,7 @@ use designer_render::document::{
 
 fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
     Node {
+        stroke: None,
         id: NodeId(id),
         name: String::new(),
         kind,
@@ -63,7 +64,11 @@ fn nested_frame_clips_are_inherited_and_limit_hits() {
     assert_eq!(items[2].clips, vec![items[0].bounds, items[1].bounds]);
     assert_eq!(designer_render::document::hit_test(&page, 60.0, 60.0), None);
     assert_eq!(designer_render::document::hit_test(&page, 27.0, 27.0), None);
-    let _ = page_scene(&page, ViewTransform::IDENTITY, None);
+    let _ = page_scene(
+        &page,
+        ViewTransform::IDENTITY,
+        &designer_render::document::CanvasOverlay::default(),
+    );
 }
 
 #[test]
@@ -146,7 +151,14 @@ fn hidden_nodes_hide_their_subtree_and_unfilled_or_text_nodes_paint_nothing() {
     assert!(display_list(&page).is_empty());
     // A hidden node can still be located, for example to outline a selection.
     assert!(absolute_bounds(&page, NodeId(2)).is_some());
-    let _ = page_scene(&page, ViewTransform::IDENTITY, Some(NodeId(2)));
+    let _ = page_scene(
+        &page,
+        ViewTransform::IDENTITY,
+        &designer_render::document::CanvasOverlay {
+            selection: Some(NodeId(2)),
+            ..Default::default()
+        },
+    );
 }
 
 #[test]
@@ -208,7 +220,14 @@ fn sample_document_builds_a_scene_on_every_page() {
             .map(|bounds| fit_view(bounds, 800.0, 600.0, 24.0))
             .unwrap_or(ViewTransform::IDENTITY);
         assert!(view.scale.is_finite() && view.scale > 0.0);
-        let _ = page_scene(page, view, items.first().map(|item| item.node));
+        let _ = page_scene(
+            page,
+            view,
+            &designer_render::document::CanvasOverlay {
+                selection: items.first().map(|item| item.node),
+                ..Default::default()
+            },
+        );
     }
 }
 
@@ -285,7 +304,11 @@ fn paths_render_and_hit_test_only_inside_their_fill() {
     assert!(matches!(&items[0].shape, Shape::Path(_)));
     assert_eq!(hit_test(&page, 50.0, 80.0), Some(NodeId(1)));
     assert_eq!(hit_test(&page, 5.0, 5.0), None);
-    let _ = page_scene(&page, ViewTransform::IDENTITY, None);
+    let _ = page_scene(
+        &page,
+        ViewTransform::IDENTITY,
+        &designer_render::document::CanvasOverlay::default(),
+    );
 }
 
 #[test]
@@ -392,4 +415,68 @@ fn a_view_maps_pixels_back_to_page_points() {
     };
     assert_eq!(view.to_page(20.0, -10.0), (0.0, 0.0));
     assert_eq!(view.to_page(70.0, 40.0), (100.0, 100.0));
+}
+
+#[test]
+fn open_stroke_hits_in_document_units_and_frame_border_follows_children() {
+    let mut path = node(
+        2,
+        NodeKind::Path {
+            path: PathData {
+                start: PathPoint { x: 0.0, y: 0.5 },
+                segments: vec![PathSegment::LineTo {
+                    end: PathPoint { x: 1.0, y: 0.5 },
+                }],
+                closed: false,
+            },
+        },
+        Rect::new(10.0, 10.0, 80.0, 20.0),
+        vec![],
+    );
+    path.fill = None;
+    path.stroke = Some(designer_core::Stroke {
+        color: Color::rgb(0, 0, 0),
+        width: 4.0,
+    });
+    let page_path = page(vec![path.clone()]);
+    assert_eq!(
+        designer_render::document::hit_test(&page_path, 50.0, 21.9),
+        Some(NodeId(2))
+    );
+    assert_eq!(
+        designer_render::document::hit_test(&page_path, 50.0, 22.1),
+        None
+    );
+    assert_eq!(
+        designer_render::document::hit_test(&page_path, 8.1, 20.0),
+        Some(NodeId(2))
+    );
+    let mut frame = node(
+        1,
+        NodeKind::Frame {
+            clips_content: true,
+        },
+        Rect::new(0.0, 0.0, 100.0, 100.0),
+        vec![path],
+    );
+    frame.stroke = Some(designer_core::Stroke {
+        color: Color::rgb(1, 2, 3),
+        width: 6.0,
+    });
+    frame.opacity = 0.5;
+    let page = page(vec![frame]);
+    let items = display_list(&page);
+    assert_eq!(items.last().unwrap().node, NodeId(1));
+    assert!(items.last().unwrap().clips.is_empty());
+    assert_eq!(items.last().unwrap().fill.a, 128);
+    assert_eq!(items[1].clips.len(), 1);
+    assert_eq!(
+        designer_render::document::hit_test(&page, -2.9, 50.0),
+        Some(NodeId(1))
+    );
+    let _ = page_scene(
+        &page,
+        ViewTransform::IDENTITY,
+        &designer_render::document::CanvasOverlay::default(),
+    );
 }

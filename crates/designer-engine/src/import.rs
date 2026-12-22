@@ -360,16 +360,6 @@ impl ImportContext {
                 "La rotación se aproxima con los límites absolutos del nodo.".to_owned(),
             );
         }
-        if source
-            .get("strokes")
-            .and_then(Value::as_array)
-            .is_some_and(|strokes| !strokes.is_empty())
-        {
-            self.warn(
-                source_path,
-                "Los trazos de contorno no se importan.".to_owned(),
-            );
-        }
         if source.get("layoutMode").is_some() || source.get("constraints").is_some() {
             self.warn(
                 source_path,
@@ -397,6 +387,43 @@ impl ImportContext {
         }
         let bounds = self.bounds(source, parent_origin, source_path);
         let fill = self.fill(source, source_path);
+        let stroke = source
+            .get("strokes")
+            .and_then(Value::as_array)
+            .and_then(|paints| {
+                let paint = paints.iter().find(|paint| {
+                    paint.get("visible").and_then(Value::as_bool) != Some(false)
+                        && paint.get("type").and_then(Value::as_str) == Some("SOLID")
+                })?;
+                let width = number(source, "strokeWeight")?;
+                let color = paint.get("color")?;
+                let component =
+                    |key| number(color, key).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                let stroke = designer_core::Stroke {
+                    width,
+                    color: Color {
+                        r: component("r")?,
+                        g: component("g")?,
+                        b: component("b")?,
+                        a: (number(color, "a").unwrap_or(1.0).clamp(0.0, 1.0)
+                            * number(paint, "opacity").unwrap_or(1.0).clamp(0.0, 1.0)
+                            * 255.0)
+                            .round() as u8,
+                    },
+                };
+                stroke.is_valid().then_some(stroke)
+            });
+        if source
+            .get("strokes")
+            .and_then(Value::as_array)
+            .is_some_and(|s| !s.is_empty())
+            && stroke.is_none()
+        {
+            self.warn(
+                source_path,
+                "No supported solid stroke with a valid strokeWeight was found.".to_owned(),
+            );
+        }
         let opacity = match number(source, "opacity") {
             Some(opacity) if opacity.is_finite() => {
                 if !(0.0..=1.0).contains(&opacity) {
@@ -454,6 +481,11 @@ impl ImportContext {
             None => Vec::new(),
         };
         Ok(Node {
+            stroke: if matches!(kind, NodeKind::Group) {
+                None
+            } else {
+                stroke
+            },
             id,
             name,
             kind,
@@ -645,6 +677,31 @@ mod tests {
     }"#;
 
     #[test]
+    fn imports_first_visible_solid_stroke_with_opacity() {
+        let mut root: Value = serde_json::from_str(SOURCE).unwrap();
+        let node = &mut root["document"]["children"][0]["children"][0];
+        node["strokeWeight"] = serde_json::json!(3.0);
+        node["strokes"] = serde_json::json!([
+            {"type":"SOLID","visible":false,"color":{"r":1.0,"g":0.0,"b":0.0}},
+            {"type":"GRADIENT_LINEAR"},
+            {"type":"SOLID","opacity":0.5,"color":{"r":0.2,"g":0.4,"b":0.6,"a":0.5}}
+        ]);
+        let result = import_figma_json(root.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            result.document.pages[0].nodes[0].stroke,
+            Some(designer_core::Stroke {
+                width: 3.0,
+                color: Color {
+                    r: 51,
+                    g: 102,
+                    b: 153,
+                    a: 64
+                },
+            })
+        );
+    }
+
+    #[test]
     fn imports_supported_hierarchy_and_reports_identifier_mapping() {
         let result = import_figma_json(SOURCE.as_bytes()).expect("valid import");
         assert_eq!(result.document.name, "Kit");
@@ -734,7 +791,7 @@ mod tests {
             "tipografía",
             "rotación",
             "opacidad se limitó",
-            "contorno",
+            "strokeWeight",
             "auto-layout",
             "componentes incompletos",
             "Solo se importa",

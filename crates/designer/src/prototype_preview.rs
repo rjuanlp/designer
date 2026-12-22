@@ -215,6 +215,7 @@ mod tests {
             name: "test".into(),
             background: Color::rgb(0, 0, 0),
             nodes: vec![Node {
+                stroke: None,
                 id: NodeId(1),
                 name: "target".into(),
                 kind: NodeKind::Rectangle { corner_radius: 0.0 },

@@ -98,7 +98,7 @@ fn the_sample_document_round_trips_with_stable_identifiers() {
 }
 
 #[test]
-fn writer_marks_the_frame_clipping_schema_as_version_four() {
+fn writer_marks_the_stroke_schema_as_version_five() {
     let bytes = dsg::to_bytes(&sample_document()).expect("writes");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("archive");
     let mut manifest = String::new();
@@ -108,7 +108,7 @@ fn writer_marks_the_frame_clipping_schema_as_version_four() {
         .read_to_string(&mut manifest)
         .expect("manifest text");
     let manifest: serde_json::Value = serde_json::from_str(&manifest).expect("manifest json");
-    assert_eq!(manifest["schema_version"], 4);
+    assert_eq!(manifest["schema_version"], 5);
 }
 
 #[test]
@@ -258,13 +258,13 @@ fn damaged_and_foreign_files_are_refused() {
     let future = archive(&[
         (
             "manifest.json",
-            br#"{"format":"designer-dsg","schema_version":5}"#,
+            br#"{"format":"designer-dsg","schema_version":6}"#,
         ),
         ("document.json", &good),
     ]);
     assert!(matches!(
         dsg::from_bytes(&future),
-        Err(DsgError::UnsupportedVersion(5))
+        Err(DsgError::UnsupportedVersion(6))
     ));
 }
 
@@ -335,4 +335,30 @@ fn unsafe_entry_names_and_oversized_manifests_are_refused() {
         dsg::from_bytes(&oversized),
         Err(DsgError::TooLarge("manifest.json"))
     ));
+}
+
+#[test]
+fn version_four_defaults_strokes_and_writes_version_five() {
+    let document = sample_document();
+    let bytes = archive(&[
+        (
+            "manifest.json",
+            br#"{"format":"designer-dsg","schema_version":4}"#,
+        ),
+        ("document.json", &document_json(&document)),
+    ]);
+    let loaded = dsg::from_bytes(&bytes).unwrap();
+    assert_eq!(loaded, document);
+    assert!(loaded.pages[0].nodes.iter().all(|n| n.stroke.is_none()));
+    let bytes = dsg::to_bytes(&loaded).unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut manifest = String::new();
+    zip.by_name("manifest.json")
+        .unwrap()
+        .read_to_string(&mut manifest)
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&manifest).unwrap()["schema_version"],
+        5
+    );
 }

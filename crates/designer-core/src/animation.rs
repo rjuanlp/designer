@@ -121,6 +121,9 @@ fn validate_morph_tracks(
         }
         let mut previous = &base_path;
         for key in &track.keys {
+            if !key.easing.is_valid() {
+                return Err(format!("{label} has invalid easing"));
+            }
             if key.time_ms > duration_ms {
                 return Err(format!("{label} has a keyframe after the end"));
             }
@@ -134,7 +137,7 @@ fn validate_morph_tracks(
 }
 
 /// How a value moves from one keyframe to the next.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Easing {
     /// Hold this value until the next keyframe.
@@ -148,6 +151,17 @@ pub enum Easing {
     EaseOut,
     /// Accelerate and then decelerate.
     EaseInOut,
+    /// Custom cubic curve; x controls time and y controls progress.
+    CubicBezier {
+        /// First time control.
+        x1: f64,
+        /// First progress control.
+        y1: f64,
+        /// Second time control.
+        x2: f64,
+        /// Second progress control.
+        y2: f64,
+    },
 }
 
 fn apply_morph_tracks(page: &mut Page, tracks: &[MorphTrack], time_ms: u32) {
@@ -162,6 +176,27 @@ fn apply_morph_tracks(page: &mut Page, tracks: &[MorphTrack], time_ms: u32) {
 }
 
 impl Easing {
+    /// Control points for continuous curves; hold easing has none.
+    pub fn as_cubic_bezier(self) -> Option<(f64, f64, f64, f64)> {
+        match self {
+            Self::Constant => None,
+            Self::Linear => Some((0.0, 0.0, 1.0, 1.0)),
+            Self::EaseIn => Some((0.68, 0.0, 0.77, 0.0)),
+            Self::EaseOut => Some((0.23, 1.0, 0.32, 1.0)),
+            Self::EaseInOut => Some((0.77, 0.0, 0.23, 1.0)),
+            Self::CubicBezier { x1, y1, x2, y2 } => Some((x1, y1, x2, y2)),
+        }
+    }
+
+    /// Whether all controls are finite and within the supported ranges.
+    pub fn is_valid(self) -> bool {
+        self.as_cubic_bezier().is_none_or(|(x1, y1, x2, y2)| {
+            [x1, y1, x2, y2].iter().all(|v| v.is_finite())
+                && [x1, x2].iter().all(|v| (0.0..=1.0).contains(v))
+                && [y1, y2].iter().all(|v| (-2.0..=3.0).contains(v))
+        })
+    }
+
     /// Normalized progress for the selected curve.
     pub fn progress(self, progress: f64) -> f64 {
         let progress = progress.clamp(0.0, 1.0);
@@ -169,6 +204,7 @@ impl Easing {
             Self::Constant if progress < 1.0 => 0.0,
             Self::Constant => 1.0,
             Self::Linear => progress,
+            Self::CubicBezier { x1, y1, x2, y2 } => cubic_bezier(progress, x1, y1, x2, y2),
             Self::EaseIn => cubic_bezier(progress, 0.68, 0.0, 0.77, 0.0),
             Self::EaseOut => cubic_bezier(progress, 0.23, 1.0, 0.32, 1.0),
             Self::EaseInOut => cubic_bezier(progress, 0.77, 0.0, 0.23, 1.0),
@@ -182,7 +218,7 @@ impl Easing {
             Self::Linear => Self::EaseIn,
             Self::EaseIn => Self::EaseOut,
             Self::EaseOut => Self::EaseInOut,
-            Self::EaseInOut => Self::Constant,
+            Self::EaseInOut | Self::CubicBezier { .. } => Self::Constant,
         }
     }
 }
@@ -208,13 +244,7 @@ fn cubic_bezier(progress: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
 }
 
 fn interpolate_value(from: f64, to: f64, progress: f64) -> f64 {
-    if progress <= 0.0 {
-        from
-    } else if progress >= 1.0 {
-        to
-    } else {
-        from * (1.0 - progress) + to * progress
-    }
+    from * (1.0 - progress) + to * progress
 }
 
 /// A value at a time.
@@ -654,6 +684,9 @@ fn validate_tracks(
             ));
         }
         for key in &track.keys {
+            if !key.easing.is_valid() {
+                return Err(format!("{label} has invalid easing"));
+            }
             if key.time_ms > duration_ms {
                 return Err(format!("{label} has a keyframe after the end"));
             }
@@ -818,6 +851,7 @@ mod tests {
             name: String::new(),
             background: Color::rgb(0, 0, 0),
             nodes: vec![Node {
+                stroke: None,
                 id: NodeId(1),
                 name: String::new(),
                 kind: NodeKind::Ellipse,
@@ -831,6 +865,51 @@ mod tests {
             animation: Animation::default(),
             prototype: crate::Prototype::default(),
         }
+    }
+
+    #[test]
+    fn custom_easing_serde_validation_and_overshoot() {
+        for (value, json) in [
+            (Easing::Linear, r#""linear""#),
+            (Easing::EaseIn, r#""ease_in""#),
+        ] {
+            assert_eq!(serde_json::to_string(&value).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Easing>(json).unwrap(), value);
+        }
+        let custom = Easing::CubicBezier {
+            x1: 0.2,
+            y1: 3.0,
+            x2: 0.8,
+            y2: 3.0,
+        };
+        let json = serde_json::to_value(custom).unwrap();
+        assert!(json.get("cubic_bezier").is_some());
+        assert_eq!(serde_json::from_value::<Easing>(json).unwrap(), custom);
+        assert!(custom.progress(0.5) > 1.0);
+        assert_eq!(custom.next(), Easing::Constant);
+        assert_eq!(Easing::Constant.as_cubic_bezier(), None);
+        for bad in [f64::NAN, f64::INFINITY, -0.1, 1.1] {
+            let easing = Easing::CubicBezier {
+                x1: bad,
+                y1: 0.0,
+                x2: 1.0,
+                y2: 1.0,
+            };
+            assert!(!easing.is_valid());
+            let mut page = page();
+            page.animation
+                .set_key(NodeId(1), Property::X, key(0, 1.0, easing));
+            assert!(page.animation.validate(|_| true, |_| None).is_err());
+        }
+        assert!(
+            !Easing::CubicBezier {
+                x1: 0.0,
+                y1: -2.1,
+                x2: 1.0,
+                y2: 1.0
+            }
+            .is_valid()
+        );
     }
 
     #[test]

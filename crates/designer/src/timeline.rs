@@ -4,10 +4,32 @@ use std::time::Instant;
 
 use designer_core::{Easing, Node, Property, SequenceId};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Channel {
+    Property(Property),
+    Shape,
+}
+
+impl Channel {
+    pub fn for_selection(self, is_path: bool) -> Self {
+        if self == Self::Shape && !is_path {
+            Self::Property(Property::X)
+        } else {
+            self
+        }
+    }
+    pub fn property(self) -> Property {
+        match self {
+            Self::Property(property) => property,
+            Self::Shape => Property::X,
+        }
+    }
+}
+
 pub(crate) struct Timeline {
     pub time_ms: u32,
     pub preview: bool,
-    pub property: Property,
+    pub channel: Channel,
     pub easing: Easing,
     pub active_sequence: Option<SequenceId>,
     playing: Option<(Instant, u32)>,
@@ -18,7 +40,7 @@ impl Default for Timeline {
         Self {
             time_ms: 0,
             preview: false,
-            property: Property::X,
+            channel: Channel::Property(Property::X),
             easing: Easing::Linear,
             active_sequence: None,
             playing: None,

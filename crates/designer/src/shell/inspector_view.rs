@@ -6,6 +6,8 @@ use crate::text_field::view::FieldView;
 impl Field {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::StrokeColor => strings::STROKE_COLOR,
+            Self::StrokeWidth => strings::STROKE_WIDTH,
             Self::Name => strings::NAME,
             Self::X => strings::POSITION_X,
             Self::Y => strings::POSITION_Y,
@@ -29,7 +31,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let target = request.target_node.0;
-        if (A11Y_EDIT_BASE..A11Y_EDIT_BASE + 11).contains(&target) {
+        if (A11Y_EDIT_BASE..A11Y_EDIT_BASE + Field::ALL.len() as u64).contains(&target) {
             let field = Field::ALL[(target - A11Y_EDIT_BASE) as usize];
             if request.action == A11yAction::Focus {
                 if let Some((_, view)) = self.fields.iter().find(|(f, _)| *f == field) {
@@ -56,12 +58,28 @@ impl Shell {
             }
             return true;
         }
-        if (A11Y_RESET_BASE..A11Y_RESET_BASE + 11).contains(&target)
+        if (A11Y_RESET_BASE..A11Y_RESET_BASE + Field::ALL.len() as u64).contains(&target)
             && request.action == A11yAction::Click
         {
             let field = Field::ALL[(target - A11Y_RESET_BASE) as usize];
             if let Some(n) = self.selection.and_then(|id| self.effective_node(id)) {
                 self.commit_field(n.id, field, &field.value(&n), true, cx);
+            }
+            return true;
+        }
+        if target == A11Y_STROKE && request.action == A11yAction::Click {
+            if let Some(n) = self.selection.and_then(|id| self.effective_node(id)) {
+                self.commit_field(
+                    n.id,
+                    Field::StrokeColor,
+                    if n.stroke.is_some() {
+                        ""
+                    } else {
+                        inspector::DEFAULT_STROKE_HEX
+                    },
+                    false,
+                    cx,
+                );
             }
             return true;
         }
@@ -284,42 +302,67 @@ impl Shell {
                 )
             } else if !enabled {
                 muted(field.value(&node), palette).into_any_element()
-            } else if field == Field::Fill {
+            } else if matches!(field, Field::Fill | Field::StrokeColor) {
                 div()
                     .flex()
                     .items_center()
                     .gap(px(metrics::SPACE_S))
-                    .when_some(node.fill, |this, color| {
-                        this.child(
-                            div()
-                                .flex_none()
-                                .size(px(metrics::SWATCH))
-                                .rounded(px(metrics::SPACE_XS))
-                                .border_1()
-                                .border_color(rgb(palette.border))
-                                .bg(rgb((u32::from(color.r) << 16)
-                                    | (u32::from(color.g) << 8)
-                                    | u32::from(color.b))),
-                        )
-                    })
+                    .when_some(
+                        if field == Field::Fill {
+                            node.fill
+                        } else {
+                            node.stroke.map(|s| s.color)
+                        },
+                        |this, color| {
+                            this.child(
+                                div()
+                                    .flex_none()
+                                    .size(px(metrics::SWATCH))
+                                    .rounded(px(metrics::SPACE_XS))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb((u32::from(color.r) << 16)
+                                        | (u32::from(color.g) << 8)
+                                        | u32::from(color.b))),
+                            )
+                        },
+                    )
                     .child(div().flex_1().min_w_0().child(view.clone()))
                     .child({
-                        let clear = node.fill.is_some();
+                        let clear = if field == Field::Fill {
+                            node.fill.is_some()
+                        } else {
+                            node.stroke.is_some()
+                        };
                         command(
-                            "no-fill",
+                            ("paint-toggle", field as u64),
                             if clear { Icon::FillNone } else { Icon::FillAdd },
                             if clear {
-                                strings::NO_FILL
+                                if field == Field::Fill {
+                                    strings::NO_FILL
+                                } else {
+                                    strings::REMOVE_STROKE
+                                }
                             } else {
-                                strings::ADD_FILL
+                                if field == Field::Fill {
+                                    strings::ADD_FILL
+                                } else {
+                                    strings::ADD_STROKE
+                                }
                             },
                             true,
                             palette,
                             cx.listener(move |this, _, _, cx| {
                                 this.commit_field(
                                     id,
-                                    Field::Fill,
-                                    if clear { "" } else { inspector::DEFAULT_FILL },
+                                    field,
+                                    if clear {
+                                        ""
+                                    } else if field == Field::Fill {
+                                        inspector::DEFAULT_FILL
+                                    } else {
+                                        inspector::DEFAULT_STROKE_HEX
+                                    },
                                     false,
                                     cx,
                                 )
@@ -352,6 +395,24 @@ impl Shell {
                 value
             };
             rows.push(row(field.label(), value));
+        }
+        if matches!(node.kind, NodeKind::Rectangle { .. } | NodeKind::Ellipse) {
+            rows.push(command(
+                "convert-path",
+                Icon::Pen,
+                strings::CONVERT_PATH,
+                !node.locked,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    if let Err(error) = this.session.apply(&[Operation::ConvertToPath {
+                        page: this.page,
+                        node: id,
+                    }]) {
+                        this.status = Some(strings::change_failed(&error).into());
+                    }
+                    this.redraw(cx);
+                }),
+            ));
         }
         if let NodeKind::Text { content, .. } = &node.kind {
             rows.push(row(

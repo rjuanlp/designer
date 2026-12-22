@@ -289,6 +289,18 @@ async fn create_animate_save_and_reopen_round_trips_the_document() {
             bounds: Rect::new(4.0, 5.0, 26.0, 28.0),
             fill: None,
         },
+        Operation::SetStroke {
+            page: page.id,
+            node: designer_core::NodeId(expected.next_node_id),
+            stroke: Some(designer_core::Stroke {
+                color: designer_core::Color::rgb(1, 2, 3),
+                width: 2.0,
+            }),
+        },
+        Operation::ConvertToPath {
+            page: page.id,
+            node: designer_core::NodeId(expected.next_node_id),
+        },
         Operation::SetKeyframe {
             page: page.id,
             node: page.nodes[0].id,

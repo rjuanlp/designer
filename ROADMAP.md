@@ -36,3 +36,13 @@ real MCP binary (see the build log). Roadmap item 5 stays partial: screen-reader
 speech (Narrator/NVDA), per-control accessibility rectangles, arrow-key list
 navigation, non-Windows live transport and MCP coverage of model areas that do
 not exist yet (components, styles, assets, layout) remain open.
+
+Package 2 section A adds centered strokes and stroke hit-testing, rectangle/ellipse
+conversion to paths with snapshot undo, custom cubic-bezier easing, schema v5
+with v1–v4 loading, and solid Figma stroke import. Core, render, engine and MCP
+contracts cover these features. Sections B and C add the GUI: pen tool, on-canvas
+anchor and handle editing, stroke controls in the inspector, a Shape channel for
+morph keys in the timeline (editable on the canvas at the playhead while
+previewing) and a draggable cubic-bezier plot with numeric fields. These were
+exercised in the running app with simulated input; a check with real input and
+the inspector tooltip problem remain open, so the related items stay partial.

@@ -33,6 +33,7 @@ impl Ids {
 
 fn node(ids: &mut Ids, name: &str, kind: NodeKind, bounds: Rect, fill: Option<Color>) -> Node {
     Node {
+        stroke: None,
         id: ids.next(),
         name: name.to_owned(),
         kind,

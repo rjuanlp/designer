@@ -8,8 +8,9 @@
 //! does not jump while it is being edited.
 
 use anyhow::{Context as _, Result, ensure};
-use designer_core::{NodeId, Page, PageId};
+use designer_core::{Page, PageId};
 use designer_gpu_bridge::{SharedCanvas, SharedFrame};
+use designer_render::document::CanvasOverlay;
 use designer_render::document::{ViewTransform, content_bounds, fit_view, page_scene};
 use vello::{AaConfig, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
 
@@ -57,6 +58,7 @@ pub struct CanvasHost {
     canvas: Option<SharedCanvas>,
     retired: Vec<(SharedCanvas, u32)>,
     rendered: Option<FrameKey>,
+    overlay: Option<CanvasOverlay>,
     view: Option<(u64, PageId, ViewTransform)>,
     placement: Option<Placement>,
     /// Changes whenever the view is zoomed, panned or fitted by the user.
@@ -87,6 +89,7 @@ impl CanvasHost {
             canvas: None,
             retired: Vec::new(),
             rendered: None,
+            overlay: None,
             view: None,
             placement: None,
             view_revision: 0,
@@ -213,13 +216,13 @@ impl CanvasHost {
     pub fn frame(
         &mut self,
         page: &Page,
-        selection: Option<NodeId>,
+        overlay: &CanvasOverlay,
         generation: u64,
         view_epoch: u64,
         width: u32,
         height: u32,
     ) -> Result<CanvasFrame> {
-        let result = self.frame_inner(page, selection, generation, view_epoch, width, height);
+        let result = self.frame_inner(page, overlay, generation, view_epoch, width, height);
         if let Err(error) = &result {
             self.gpu = Err(format!("{error:#}"));
             self.canvas = None;
@@ -231,12 +234,16 @@ impl CanvasHost {
     fn frame_inner(
         &mut self,
         page: &Page,
-        selection: Option<NodeId>,
+        overlay: &CanvasOverlay,
         generation: u64,
         view_epoch: u64,
         width: u32,
         height: u32,
     ) -> Result<CanvasFrame> {
+        if self.overlay.as_ref() != Some(overlay) {
+            self.rendered = None;
+            self.overlay = Some(overlay.clone());
+        }
         let gpu = match &mut self.gpu {
             Ok(gpu) => gpu,
             Err(message) => anyhow::bail!("{message}"),
@@ -283,7 +290,7 @@ impl CanvasHost {
                 view
             }
         };
-        let scene = page_scene(page, view, selection);
+        let scene = page_scene(page, view, overlay);
         let background = page.background;
         let params = RenderParams {
             base_color: Color::from_rgba8(background.r, background.g, background.b, background.a),
