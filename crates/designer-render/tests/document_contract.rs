@@ -734,3 +734,33 @@ fn open_stroke_hits_in_document_units_and_frame_border_follows_children() {
         &designer_render::document::CanvasOverlay::default(),
     );
 }
+
+#[test]
+fn consecutive_items_share_their_frame_clips() {
+    let leaves = (10..410)
+        .map(|id| {
+            node(
+                id,
+                NodeKind::Rectangle { corner_radius: 4.0 },
+                Rect::new(0.0, 0.0, 10.0, 10.0),
+                vec![],
+            )
+        })
+        .collect();
+    let clipping = || NodeKind::Frame {
+        clips_content: true,
+    };
+    let bounds = Rect::new(0.0, 0.0, 100.0, 100.0);
+    let inner = node(3, clipping(), bounds, leaves);
+    let middle = node(2, clipping(), bounds, vec![inner]);
+    let scene = designer_render::document::page_scene(
+        &page(vec![node(1, clipping(), bounds, vec![middle])]),
+        ViewTransform::IDENTITY,
+        &Default::default(),
+        &Default::default(),
+        &mut Default::default(),
+    );
+    // Vello counts a begin and an end for each clip: three frames, not 400 x 3.
+    assert_eq!(scene.encoding().n_clips, 6);
+    assert_eq!(scene.encoding().n_open_clips, 0);
+}

@@ -554,15 +554,25 @@ pub fn page_scene(
     let mut scene = Scene::new();
     context.images.prune(assets);
     let transform = view.affine();
+    // Consecutive items share their open clips. Opening every ancestor again for
+    // each item overflowed the GPU buffers and left large pages blank.
+    let mut open: Vec<Rect> = Vec::new();
     for item in display_list(page) {
-        for clip in &item.clips {
-            scene.push_layer(
+        let shared = open
+            .iter()
+            .zip(&item.clips)
+            .take_while(|(open, wanted)| open == wanted)
+            .count();
+        for _ in open.drain(shared..) {
+            scene.pop_layer();
+        }
+        for clip in &item.clips[shared..] {
+            scene.push_clip_layer(
                 Fill::NonZero,
-                peniko::BlendMode::default(),
-                1.0,
                 transform,
                 &vello::kurbo::Rect::new(clip.x, clip.y, clip.x + clip.width, clip.y + clip.height),
             );
+            open.push(*clip);
         }
         let outline = outline(&item.shape, item.bounds);
         if let Some(width) = item.stroke_width {
@@ -628,9 +638,9 @@ pub fn page_scene(
         } else {
             scene.fill(Fill::NonZero, transform, color(item.fill), None, &outline);
         }
-        for _ in &item.clips {
-            scene.pop_layer();
-        }
+    }
+    for _ in open {
+        scene.pop_layer();
     }
 
     if let Some(bounds) = overlay.selection.and_then(|id| absolute_bounds(page, id)) {
