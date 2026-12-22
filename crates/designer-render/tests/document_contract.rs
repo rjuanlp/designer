@@ -167,6 +167,11 @@ fn text_and_images_keep_paint_order_bounds_and_visibility() {
 
 /// Paint a scene on white, 256 by 128, and read its RGBA pixels back.
 fn render_pixels(scene: &vello::Scene) -> Vec<u8> {
+    render_last(&[scene])
+}
+
+/// Paint some scenes with the same renderer and read the last one back.
+fn render_last(scenes: &[&vello::Scene]) -> Vec<u8> {
     use vello::{AaConfig, RenderParams, Renderer, RendererOptions, wgpu};
     let (device, queue) = pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -193,21 +198,23 @@ fn render_pixels(scene: &vello::Scene) -> Vec<u8> {
         usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    Renderer::new(&device, RendererOptions::default())
-        .unwrap()
-        .render_to_texture(
-            &device,
-            &queue,
-            scene,
-            &texture.create_view(&Default::default()),
-            &RenderParams {
-                base_color: vello::peniko::Color::WHITE,
-                width: 256,
-                height: 128,
-                antialiasing_method: AaConfig::Area,
-            },
-        )
-        .unwrap();
+    let mut renderer = Renderer::new(&device, RendererOptions::default()).unwrap();
+    for scene in scenes {
+        renderer
+            .render_to_texture(
+                &device,
+                &queue,
+                scene,
+                &texture.create_view(&Default::default()),
+                &RenderParams {
+                    base_color: vello::peniko::Color::WHITE,
+                    width: 256,
+                    height: 128,
+                    antialiasing_method: AaConfig::Area,
+                },
+            )
+            .unwrap();
+    }
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: 256 * 128 * 4,
@@ -296,7 +303,22 @@ fn text_and_image_render_to_pixels() {
         &assets,
         &mut Default::default(),
     );
-    let pixels = render_pixels(&scene);
+    // Scenes of plain colors, as the marks drawn while a layer is dragged,
+    // must not lose the pictures of the others.
+    let marks = designer_render::document::overlay_scene(
+        &p,
+        ViewTransform::IDENTITY,
+        &designer_render::document::CanvasOverlay {
+            selection: Some(NodeId(2)),
+            ..Default::default()
+        },
+    );
+    let plain = page_scene(
+        &sample_document().pages[1],
+        ViewTransform::IDENTITY,
+        &Default::default(),
+    );
+    let pixels = render_last(&[&scene, &marks, &plain, &scene]);
     let changed =
         |x: usize, y: usize| pixels[(y * 256 + x) * 4..(y * 256 + x) * 4 + 3] != [255, 255, 255];
     assert!(

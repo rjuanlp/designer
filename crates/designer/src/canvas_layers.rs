@@ -7,7 +7,7 @@
 use anyhow::Result;
 use designer_core::Page;
 use designer_render::document::{
-    CanvasOverlay, DrawItem, ViewTransform, draw_overlay, items_scene, unchanged_ends,
+    CanvasOverlay, DrawItem, ViewTransform, items_scene, overlay_scene, unchanged_ends,
 };
 use vello::{AaConfig, RenderParams, Renderer, Scene, peniko::Color, wgpu};
 
@@ -180,9 +180,7 @@ impl Layers {
             &items_scene(changed, view, assets, context),
             Color::TRANSPARENT,
         )?;
-        let mut marks = Scene::new();
-        draw_overlay(&mut marks, page, view, overlay);
-        render(3, &marks, Color::TRANSPARENT)?;
+        render(3, &overlay_scene(page, view, overlay), Color::TRANSPARENT)?;
         self.kept = Some(kept);
         Ok(true)
     }

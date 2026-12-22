@@ -710,6 +710,21 @@ pub fn page_scene(
     scene
 }
 
+/// An empty scene. Every one the canvas draws has to start here.
+///
+/// Vello 0.12 drops the texture with the pictures when it draws a scene of
+/// only plain colors, but still takes them as uploaded, so no picture shows
+/// from then on. A gradient with no size prevents it.
+fn new_scene() -> Scene {
+    let mut scene = Scene::new();
+    let gradient = peniko::Gradient::new_linear((0.0, 0.0), (1.0, 0.0))
+        .with_stops([peniko::Color::BLACK, peniko::Color::WHITE]);
+    let nowhere = vello::kurbo::Rect::new(-2.0, -2.0, -2.0, -1.0);
+    let place = Affine::IDENTITY;
+    scene.fill(Fill::NonZero, place, &gradient, None, &nowhere);
+    scene
+}
+
 /// The Vello scene of some consecutive items of a display list.
 pub fn items_scene(
     items: &[DrawItem],
@@ -717,7 +732,7 @@ pub fn items_scene(
     assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
     context: &mut crate::RenderContext,
 ) -> Scene {
-    let mut scene = Scene::new();
+    let mut scene = new_scene();
     let transform = view.affine();
     // Consecutive items share their open clips. Opening every ancestor again for
     // each item overflowed the GPU buffers and left large pages blank.
@@ -831,6 +846,13 @@ pub fn items_scene(
     for _ in open {
         scene.pop_layer();
     }
+    scene
+}
+
+/// A scene with only the selection and the other marks.
+pub fn overlay_scene(page: &Page, view: ViewTransform, overlay: &CanvasOverlay) -> Scene {
+    let mut scene = new_scene();
+    draw_overlay(&mut scene, page, view, overlay);
     scene
 }
 
