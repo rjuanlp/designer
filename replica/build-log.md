@@ -709,3 +709,44 @@ the importer needs are decoded. `ruzstd` was added to unpack them.
   variables, text styles, vectors, pictures, and damaged or foreign files.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (336 tests).
+
+## 2026-12-22 — Security and duplication review
+
+The code that handles files, the network, the clipboard and the MCP pipe was
+read, the rest was searched with a script for repeated and unused code, and
+the locked dependencies were compared with GitHub's advisories.
+
+Fixed:
+
+- `zip` 2.6.1 had three advisories (GHSA-m665-v7pm-7grj, GHSA-q7v9-x93c-xqv3,
+  GHSA-8hxf-qr8p-62x4); it is now 9.10.1. Designer never extracts to disk.
+- A small `.dsg` could unpack to many gigabytes: pictures and fonts now share
+  a limit of 512 MB, also when saving.
+- Miniatures decoded every picture at full size. They now hold copies of 640
+  pixels at most, made in the background with a limit of pixels, and free
+  their graphics memory. With a document of eight 24 MP photos among the
+  recent ones, the peak of private memory went from about 3.0 GB to 0.8 GB.
+- Pasting a layer placed extremely far away never ended.
+- Checking a document with many tracks or state changes took quadratic time.
+- Font downloads refuse plain HTTP, also after a redirect. The MCP client does
+  not let the server of the pipe act as the user. `save_as` over MCP only
+  writes `.dsg` files, so it cannot replace others.
+- A client that left at once could stop the MCP pipe until the next start, and
+  both ends had different size limits.
+
+Repeated code was joined in the session history, track checks, accessibility
+buttons, the fill section and the button that deletes a style.
+`is_composing`, `opacity_percent` and `between_prototype_states` are only used
+by tests and are kept for later.
+
+Left as it is: `grid` 0.18.0 (GHSA-38c5-483c-4qqp) comes through the `taffy`
+of the vendored GPUI. The overflow needs a grid of a size the interface never
+asks for.
+
+Release build before and after, 10,000 layers: frame median 24.1 and 23.9 ms,
+and an edit 13.9 and 11.2 ms.
+Documents of earlier versions open. With the real app, 20 clients left the
+pipe and it kept working; two `.fig` files were imported and edited without
+moving a layer.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (339 tests).

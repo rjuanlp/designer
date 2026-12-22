@@ -102,7 +102,18 @@ impl ImageCache {
     }
 }
 
-fn decode(asset: &ImageAsset) -> Option<ImageData> {
+/// Pixels of a small copy of an image, for miniatures: width, height and
+/// straight RGBA8. Neither side is longer than `side`.
+pub fn small_copy(asset: &ImageAsset, side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoded = pixels(asset)?;
+    if decoded.width() > side || decoded.height() > side {
+        decoded = decoded.thumbnail(side, side);
+    }
+    let rgba = decoded.into_rgba8();
+    Some((rgba.width(), rgba.height(), rgba.into_raw()))
+}
+
+fn pixels(asset: &ImageAsset) -> Option<image::DynamicImage> {
     let format = match asset.format {
         designer_core::ImageFormat::Png => image::ImageFormat::Png,
         designer_core::ImageFormat::Jpeg => image::ImageFormat::Jpeg,
@@ -113,7 +124,11 @@ fn decode(asset: &ImageAsset) -> Option<ImageData> {
     limits.max_image_height = Some(designer_core::images::MAX_IMAGE_SIDE);
     limits.max_alloc = Some(MAX_CACHE_BYTES as u64 * 2);
     reader.limits(limits);
-    let mut decoded = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+fn decode(asset: &ImageAsset) -> Option<ImageData> {
+    let mut decoded = pixels(asset)?;
     if decoded.width() > MAX_DECODED_SIDE || decoded.height() > MAX_DECODED_SIDE {
         decoded = decoded.resize(
             MAX_DECODED_SIDE,
@@ -145,6 +160,24 @@ mod tests {
         assert!(first.data.data()[0] > 250);
         gradient.stops[0].x = 1.0;
         assert_ne!(first.data.id(), cache.free_gradient(&gradient).data.id());
+    }
+    #[test]
+    fn a_small_copy_keeps_the_proportions() {
+        let picture = |width, height| {
+            let mut bytes = Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(width, height)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            designer_core::images::inspect(bytes.get_ref()).unwrap().1
+        };
+        let (width, height, pixels) = small_copy(&picture(200, 100), 40).unwrap();
+        assert_eq!((width, height, pixels.len()), (40, 20, 40 * 20 * 4));
+        // One that is already small stays as it is.
+        let (width, height, _) = small_copy(&picture(8, 6), 40).unwrap();
+        assert_eq!((width, height), (8, 6));
+        let mut damaged = picture(8, 6);
+        damaged.data = damaged.data[..40].into();
+        assert!(small_copy(&damaged, 40).is_none());
     }
     #[test]
     fn wide_and_tall_placement() {

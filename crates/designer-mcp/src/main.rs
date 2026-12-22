@@ -113,10 +113,14 @@ impl DesignerMcp {
 
 #[cfg(windows)]
 fn request_pipe(path: &Path, request: SessionRequest) -> Result<Value, String> {
-    const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
+    use designer_engine::bridge::MAX_MESSAGE_BYTES;
+    use std::os::windows::fs::OpenOptionsExt;
+    /// Whoever serves the pipe may learn who connects, but not act as them.
+    const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
     let mut pipe = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
+        .security_qos_flags(SECURITY_IDENTIFICATION)
         .open(path)
         .map_err(|error| {
             format!(
@@ -132,10 +136,10 @@ fn request_pipe(path: &Path, request: SessionRequest) -> Result<Value, String> {
 
     let mut line = Vec::new();
     let bytes = BufReader::new(pipe)
-        .take(MAX_REPLY_BYTES + 1)
+        .take(MAX_MESSAGE_BYTES as u64 + 2)
         .read_until(b'\n', &mut line)
         .map_err(|error| format!("read session response: {error}"))?;
-    if bytes == 0 || bytes as u64 > MAX_REPLY_BYTES {
+    if bytes == 0 || bytes > MAX_MESSAGE_BYTES + 1 {
         return Err("invalid or oversized session response".into());
     }
     match serde_json::from_slice::<SessionReply>(&line)

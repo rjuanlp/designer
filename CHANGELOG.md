@@ -27,6 +27,12 @@
   Fonts download several files at a time, and a text fits its new font at once.
 - Frames and images can have round corners. Files are written with schema 9,
   which preview 3 cannot open.
+- Use much less memory in Documents: its miniatures hold small copies of the
+  pictures, made in the background.
+- Harden what comes from outside: a document cannot unpack to more than 512 MB
+  of pictures and fonts, fonts are only downloaded over HTTPS, and `save_as`
+  over MCP only writes `.dsg` files.
+- Keep the MCP connection of the app working after a client leaves early.
 
 ## 0.1.0-preview.3 — 2026-12-22
 

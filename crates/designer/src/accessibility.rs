@@ -322,7 +322,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             nodes.push((A11yNodeId(id), node));
         }
 
-        for (offset, label, enabled) in [
+        for (id, label, enabled) in [
             (A11Y_UNDO, strings::undo(), can_undo),
             (A11Y_REDO, strings::redo(), can_redo),
             (
@@ -331,17 +331,8 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 selection.is_some(),
             ),
         ] {
-            let id = offset;
-            let mut node = A11yNode::new(A11yRole::Button);
-            node.set_label(label);
-            if enabled {
-                node.add_action(A11yAction::Click);
-                node.add_action(A11yAction::Focus);
-            } else {
-                node.set_disabled();
-            }
             toolbar_children.push(A11yNodeId(id));
-            nodes.push((A11yNodeId(id), node));
+            nodes.push(accessible_button(id, label, enabled, None));
         }
         for (id, label) in [
             (A11Y_ZOOM_OUT, strings::zoom_out().to_owned()),
@@ -352,12 +343,8 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             (A11Y_ZOOM_IN, strings::zoom_in().to_owned()),
             (A11Y_ZOOM_FIT, strings::zoom_fit().to_owned()),
         ] {
-            let mut node = A11yNode::new(A11yRole::Button);
-            node.set_label(label);
-            node.add_action(A11yAction::Click);
-            node.add_action(A11yAction::Focus);
             toolbar_children.push(A11yNodeId(id));
-            nodes.push((A11yNodeId(id), node));
+            nodes.push(accessible_button(id, &label, true, None));
         }
         toolbar.set_label(strings::tools_actions());
         toolbar.set_children(toolbar_children);
@@ -671,24 +658,8 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         ]);
     }
     for (raw, label, enabled, toggled) in controls {
-        let id = A11yNodeId(raw);
-        let mut node = A11yNode::new(A11yRole::Button);
-        node.set_label(label);
-        if enabled {
-            node.add_action(A11yAction::Click);
-            node.add_action(A11yAction::Focus);
-        } else {
-            node.set_disabled();
-        }
-        if let Some(value) = toggled {
-            node.set_toggled(if value {
-                accesskit::Toggled::True
-            } else {
-                accesskit::Toggled::False
-            });
-        }
-        nodes.push((id, node));
-        content_children.push(id);
+        nodes.push(accessible_button(raw, label, enabled, toggled));
+        content_children.push(A11yNodeId(raw));
     }
     if let Some(status) = status {
         let mut status_node = A11yNode::new(A11yRole::Status);

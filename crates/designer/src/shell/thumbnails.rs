@@ -4,22 +4,32 @@
 use std::sync::Arc;
 
 use super::*;
-use designer_core::{AssetId, ImageFormat, ImageScaleMode, LineHeight, PathSegment, TextAlign};
+use designer_core::{AssetId, ImageAsset, ImageScaleMode, LineHeight, PathSegment, TextAlign};
 use designer_render::document::{DrawItem, Shape, content_bounds, display_list};
-use gpui::{ContentMask, Corners, PathBuilder, TextRun, point, size};
+use gpui::{ContentMask, Corners, PathBuilder, RenderImage, TextRun, point, size};
 
 /// Shapes drawn at most; the smallest ones are left out first.
 const MAX_ITEMS: usize = 700;
 /// Text smaller than this, in pixels, is drawn as a line.
 const MIN_TEXT: f32 = 3.5;
 
+/// Longest side of the pictures of a miniature, in pixels.
+const PICTURE_SIDE: u32 = 640;
+/// Pixels decoded at most for one miniature; later pictures are left out. A
+/// small file can hold enormous ones, and recent documents are read at start.
+const MAX_DECODED: u64 = 256 * 1024 * 1024;
+
+/// Pictures ready to be painted.
+type Pictures = HashMap<AssetId, Arc<RenderImage>>;
+
 /// What a miniature draws.
+#[derive(Clone)]
 pub(super) struct Thumbnail {
     items: Vec<DrawItem>,
     /// Part of the page shown, in page coordinates.
     region: Rect,
     background: Color,
-    images: HashMap<AssetId, Arc<gpui::Image>>,
+    images: Pictures,
 }
 
 /// A recent document as far as it is known.
@@ -58,7 +68,49 @@ fn touches(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
+/// Decode small copies of some pictures. It takes a while.
+fn decode(wanted: Vec<(AssetId, ImageAsset)>) -> Pictures {
+    let mut room = MAX_DECODED;
+    wanted
+        .into_iter()
+        .filter_map(|(id, asset)| {
+            room = room.checked_sub(u64::from(asset.width) * u64::from(asset.height))?;
+            let (width, height, mut pixels) =
+                designer_render::images::small_copy(&asset, PICTURE_SIDE)?;
+            // GPUI paints BGRA.
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            let buffer = image::RgbaImage::from_raw(width, height, pixels)?;
+            let picture = RenderImage::new(vec![image::Frame::new(buffer)]);
+            Some((id, Arc::new(picture)))
+        })
+        .collect()
+}
+
+/// Free the graphics memory of pictures that are not shown any more.
+fn release(pictures: impl IntoIterator<Item = Arc<RenderImage>>, cx: &mut App) {
+    let pictures: Vec<_> = pictures.into_iter().collect();
+    if !pictures.is_empty() {
+        // Later, because the window being updated cannot be reached now.
+        cx.defer(move |cx| {
+            for picture in pictures {
+                cx.drop_image(picture, None);
+            }
+        });
+    }
+}
+
+impl Recent {
+    fn release(self, cx: &mut App) {
+        if let Self::Ready(thumbnail, _) = self {
+            release(thumbnail.images.values().cloned(), cx);
+        }
+    }
+}
+
 impl Thumbnail {
+    /// The miniature, still without its pictures.
     pub(super) fn new(document: &Document) -> Self {
         let page = document.pages.first();
         let region = page
@@ -74,26 +126,26 @@ impl Thumbnail {
             items.retain(|item| area(item) >= smallest);
             items.truncate(MAX_ITEMS);
         }
-        let mut images = HashMap::new();
-        for item in &items {
-            if let Shape::Image { asset, .. } = &item.shape
-                && let Some(image) = document.assets.get(asset)
-            {
-                images.entry(asset.clone()).or_insert_with(|| {
-                    let format = match image.format {
-                        ImageFormat::Png => gpui::ImageFormat::Png,
-                        ImageFormat::Jpeg => gpui::ImageFormat::Jpeg,
-                    };
-                    Arc::new(gpui::Image::from_bytes(format, image.data.to_vec()))
-                });
-            }
-        }
         Self {
             items,
             region,
             background: page.map_or(Color::rgb(255, 255, 255), |page| page.background),
-            images,
+            images: HashMap::new(),
         }
+    }
+
+    /// The pictures it shows and does not have yet.
+    fn missing(&self, document: &Document) -> Vec<(AssetId, ImageAsset)> {
+        let mut seen = std::collections::HashSet::new();
+        self.items
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Image { asset, .. } => Some(asset),
+                _ => None,
+            })
+            .filter(|id| !self.images.contains_key(*id) && seen.insert(*id))
+            .filter_map(|id| Some((id.clone(), document.assets.get(id)?.clone())))
+            .collect()
     }
 
     /// Read a document file for its miniature. Runs in the background.
@@ -105,7 +157,11 @@ impl Thumbnail {
             .and_then(|data| data.modified())
             .ok();
         match dsg::open(path) {
-            Ok(document) => Recent::Ready(Arc::new(Self::new(&document)), changed),
+            Ok(document) => {
+                let mut thumbnail = Self::new(&document);
+                thumbnail.images = decode(thumbnail.missing(&document));
+                Recent::Ready(Arc::new(thumbnail), changed)
+            }
             Err(_) => Recent::Unreadable,
         }
     }
@@ -239,11 +295,7 @@ impl Thumbnail {
             Shape::Image {
                 asset, scale_mode, ..
             } => {
-                let decoded = self
-                    .images
-                    .get(asset)
-                    .and_then(|image| image.clone().use_render_image(window, cx));
-                if let Some(image) = decoded {
+                if let Some(image) = self.images.get(asset).cloned() {
                     let pixels = image.size(0);
                     let (w, h) = (pixels.width.0 as f32, pixels.height.0 as f32);
                     let across = f32::from(at.size.width) / w.max(1.0);
@@ -344,13 +396,63 @@ pub(super) fn view(thumbnail: Arc<Thumbnail>) -> impl IntoElement {
 }
 
 impl Shell {
+    /// Forget the miniature of the open document.
+    pub(super) fn drop_current_thumbnail(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.current_thumbnail.take() {
+            release(old.images.values().cloned(), cx);
+        }
+    }
+
+    /// Show the open document at once, with the pictures it already had, and
+    /// add the new ones when they are decoded.
+    fn load_current_thumbnail(&mut self, cx: &mut Context<Self>) {
+        if self.home {
+            return self.drop_current_thumbnail(cx);
+        }
+        let document = self.session.document();
+        let mut thumbnail = Thumbnail::new(document);
+        let mut before = self
+            .current_thumbnail
+            .take()
+            .map(|old| old.images.clone())
+            .unwrap_or_default();
+        for item in &thumbnail.items {
+            if let Shape::Image { asset, .. } = &item.shape
+                && let Some(picture) = before.remove(asset)
+            {
+                thumbnail.images.insert(asset.clone(), picture);
+            }
+        }
+        release(before.into_values(), cx);
+        let missing = thumbnail.missing(document);
+        let thumbnail = Arc::new(thumbnail);
+        self.current_thumbnail = Some(thumbnail.clone());
+        if missing.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let pictures = cx.background_spawn(async move { decode(missing) }).await;
+            this.update(cx, |this, cx| match &mut this.current_thumbnail {
+                Some(current) if Arc::ptr_eq(current, &thumbnail) => {
+                    Arc::make_mut(current).images.extend(pictures);
+                    cx.notify();
+                }
+                // Replaced meanwhile. These were never painted.
+                _ => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Prepare the miniatures: the open document now, the recent ones in the
     /// background, one after another.
     pub(super) fn load_thumbnails(&mut self, cx: &mut Context<Self>) {
-        self.current_thumbnail =
-            (!self.home).then(|| Arc::new(Thumbnail::new(self.session.document())));
+        self.load_current_thumbnail(cx);
         let recent = self.recent_documents.clone();
-        self.thumbnails.retain(|path, _| recent.contains(path));
+        for (_, gone) in self.thumbnails.extract_if(|path, _| !recent.contains(path)) {
+            gone.release(cx);
+        }
         let pending: Vec<PathBuf> = recent
             .into_iter()
             .filter(|path| self.session.path() != Some(path.as_path()))
@@ -375,7 +477,9 @@ impl Shell {
                     .background_spawn(async move { Thumbnail::read(&read) })
                     .await;
                 let shown = this.update(cx, |this, cx| {
-                    this.thumbnails.insert(path, result);
+                    if let Some(old) = this.thumbnails.insert(path, result) {
+                        old.release(cx);
+                    }
                     cx.notify();
                 });
                 if shown.is_err() {

@@ -54,6 +54,23 @@ fn scan(
     }
 }
 
+fn delete_style_button(
+    id: StyleId,
+    palette: &Palette,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    command(
+        ("delete-style", id.0),
+        Icon::Trash,
+        strings::delete_style(),
+        true,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.apply_library_op(Operation::DeleteStyle { style: id }, cx)
+        }),
+    )
+}
+
 impl Shell {
     /// Keep one name field (and, for colors, one hex field) per style.
     pub(super) fn sync_style_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -389,16 +406,7 @@ impl Shell {
                         strings::style_usage(usage.get(&id).copied().unwrap_or(0)),
                         palette,
                     ))
-                    .child(command(
-                        ("delete-style", id.0),
-                        Icon::Trash,
-                        strings::delete_style(),
-                        true,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.apply_library_op(Operation::DeleteStyle { style: id }, cx)
-                        }),
-                    )),
+                    .child(delete_style_button(id, palette, cx)),
             );
         }
 
@@ -454,16 +462,7 @@ impl Shell {
                             }
                         }),
                     ))
-                    .child(command(
-                        ("delete-style", id.0),
-                        Icon::Trash,
-                        strings::delete_style(),
-                        true,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.apply_library_op(Operation::DeleteStyle { style: id }, cx)
-                        }),
-                    )),
+                    .child(delete_style_button(id, palette, cx)),
             );
         }
 

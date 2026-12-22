@@ -18,6 +18,7 @@ accesskit.workspace = true
 designer-render = { path = "../designer-render" }
 designer-gpu-bridge = { path = "../designer-gpu-bridge" }
 gpui.workspace = true
+image.workspace = true
 vello.workspace = true
 pollster.workspace = true
 anyhow.workspace = true

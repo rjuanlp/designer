@@ -13,6 +13,9 @@ pub fn windows_session_pipe() -> String {
     crate::identity::session_pipe()
 }
 
+/// Largest request or reply, in bytes, that both ends of the pipe accept.
+pub const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
+
 /// A request to read or mutate one open document session.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
@@ -170,6 +173,13 @@ pub fn execute_session_request(
             path,
         } => {
             check_revision(session, expected_revision)?;
+            // An assistant must not be able to replace any other file.
+            if !Path::new(&path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case(crate::dsg::EXTENSION))
+            {
+                return Err("save document: the path must end in .dsg".into());
+            }
             session
                 .save_as(Path::new(&path))
                 .map_err(|error| format!("save document: {error}"))?;
@@ -261,5 +271,14 @@ mod tests {
         .expect_err("stale revision must fail");
         assert!(error.contains("revision conflict"));
         assert_eq!(session.revision(), 1);
+
+        let other = std::env::temp_dir().join(format!("designer-{}.txt", std::process::id()));
+        let request = SessionRequest::SaveAs {
+            expected_revision: 1,
+            path: other.to_string_lossy().into_owned(),
+        };
+        let error = execute_session_request(&mut session, request).expect_err("not a document");
+        assert!(error.contains(".dsg"), "{error}");
+        assert!(!other.exists() && session.path().is_none());
     }
 }

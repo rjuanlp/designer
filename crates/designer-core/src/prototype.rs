@@ -1,6 +1,6 @@
 //! Interactive prototype states and transitions.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -235,11 +235,15 @@ impl Page {
     pub fn in_prototype_state(&self, state: PrototypeStateId) -> Option<Self> {
         let state = self.prototype.state(state)?;
         let mut page = self.clone();
-        for change in &state.overrides {
-            let node = page.node_mut(change.node)?;
-            apply_override(node, change);
+        let mut changes: HashMap<NodeId, &NodeOverride> = state
+            .overrides
+            .iter()
+            .map(|change| (change.node, change))
+            .collect();
+        if !changes.is_empty() {
+            apply_overrides(&mut page.nodes, &mut changes);
         }
-        Some(page)
+        changes.is_empty().then_some(page)
     }
 
     /// A page interpolated between two states, with an eased progress from 0 to
@@ -357,6 +361,19 @@ fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {
         }
     }
     true
+}
+
+/// Apply and take out the changes of these nodes, in one walk of the tree.
+fn apply_overrides(nodes: &mut [Node], changes: &mut HashMap<NodeId, &NodeOverride>) {
+    for node in nodes {
+        if changes.is_empty() {
+            return;
+        }
+        if let Some(change) = changes.remove(&node.id) {
+            apply_override(node, change);
+        }
+        apply_overrides(&mut node.children, changes);
+    }
 }
 
 fn apply_override(node: &mut Node, change: &NodeOverride) {
@@ -492,6 +509,17 @@ mod tests {
         assert_eq!(hovered.nodes[0].fill, Some(Color::rgb(200, 100, 50)));
         assert_eq!(hovered.nodes[0].opacity, 0.5);
         assert_eq!(page.nodes[0].bounds.x, 0.0);
+
+        // A change inside another layer, and one for a layer that is gone.
+        let mut nested = page.clone();
+        let child = nested.nodes[0].clone();
+        nested.nodes[0].id = NodeId(90);
+        nested.nodes[0].children = vec![child];
+        let hovered = nested.in_prototype_state(PrototypeStateId(1)).unwrap();
+        assert_eq!(hovered.nodes[0].bounds.x, 0.0);
+        assert_eq!(hovered.nodes[0].children[0].bounds.x, 20.0);
+        nested.nodes[0].children.clear();
+        assert!(nested.in_prototype_state(PrototypeStateId(1)).is_none());
     }
 
     #[test]

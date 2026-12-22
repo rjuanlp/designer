@@ -111,6 +111,8 @@ impl Http for UreqHttp {
         // Shared, so the files of a family reuse the same connections.
         static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
             ureq::Agent::config_builder()
+                // Also after a redirect.
+                .https_only(true)
                 .timeout_global(Some(Duration::from_secs(60)))
                 .user_agent(crate::identity::DISPLAY_NAME)
                 .tls_config(

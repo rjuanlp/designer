@@ -886,9 +886,15 @@ impl Document {
             return Err(ModelError::InvalidStyle);
         }
         let on_page = |id: NodeId| nodes.contains(&id);
-        let path_of = |id: NodeId| match &page.node(id)?.kind {
-            NodeKind::Path { path } => Some(path.clone()),
-            _ => None,
+        // Collected once: looking for each node would walk the tree every time.
+        let paths = std::cell::OnceCell::new();
+        let path_of = |id: NodeId| {
+            let paths = paths.get_or_init(|| {
+                let mut paths = std::collections::HashMap::new();
+                collect_paths(&page.nodes, &mut paths);
+                paths
+            });
+            paths.get(&id).map(|path: &&PathData| (*path).clone())
         };
         page.animation
             .validate(on_page, path_of)
@@ -897,6 +903,9 @@ impl Document {
             .validate(on_page)
             .map_err(|reason| ModelError::InvalidPrototype(page.id, reason))?;
         for state in &page.prototype.states {
+            if state.overrides.is_empty() {
+                continue;
+            }
             let state_page = page
                 .in_prototype_state(state.id)
                 .expect("validated state exists");
@@ -941,6 +950,18 @@ impl Document {
             page.collect_assets(&mut ids);
         }
         ids
+    }
+}
+
+fn collect_paths<'a>(
+    nodes: &'a [Node],
+    paths: &mut std::collections::HashMap<NodeId, &'a PathData>,
+) {
+    for node in nodes {
+        if let NodeKind::Path { path } = &node.kind {
+            paths.insert(node.id, path);
+        }
+        collect_paths(&node.children, paths);
     }
 }
 

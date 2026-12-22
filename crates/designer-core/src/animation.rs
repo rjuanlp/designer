@@ -91,42 +91,57 @@ impl Property {
     }
 }
 
+/// What the keyframes of any track must satisfy, by their time and easing.
+fn validate_keys<'a>(
+    keys: impl ExactSizeIterator<Item = (u32, &'a Easing)>,
+    duration_ms: u32,
+    label: &str,
+) -> Result<(), String> {
+    if !(1..=MAX_KEYS_PER_TRACK).contains(&keys.len()) {
+        return Err(format!(
+            "{label} must have 1 to {MAX_KEYS_PER_TRACK} keyframes"
+        ));
+    }
+    let mut previous = None;
+    for (time_ms, easing) in keys {
+        if previous.is_some_and(|previous| previous >= time_ms) {
+            return Err(format!(
+                "{label} keyframes are not in increasing time order"
+            ));
+        }
+        if !easing.is_valid() {
+            return Err(format!("{label} has invalid easing"));
+        }
+        if time_ms > duration_ms {
+            return Err(format!("{label} has a keyframe after the end"));
+        }
+        previous = Some(time_ms);
+    }
+    Ok(())
+}
+
 fn validate_morph_tracks(
     tracks: &[MorphTrack],
     duration_ms: u32,
     path_of: &impl Fn(NodeId) -> Option<PathData>,
     owner: &str,
 ) -> Result<(), String> {
-    for (index, track) in tracks.iter().enumerate() {
+    let mut seen = std::collections::HashSet::new();
+    for track in tracks {
         let label = format!("{owner} morph track of node {}", track.node.0);
         let Some(base_path) = path_of(track.node) else {
             return Err(format!("{label} targets a node that is not a path"));
         };
-        if tracks[..index].iter().any(|other| other.node == track.node) {
+        if !seen.insert(track.node) {
             return Err(format!("{label} is defined twice"));
         }
-        if track.keys.is_empty() || track.keys.len() > MAX_KEYS_PER_TRACK {
-            return Err(format!(
-                "{label} must have 1 to {MAX_KEYS_PER_TRACK} keyframes"
-            ));
-        }
-        if !track
-            .keys
-            .windows(2)
-            .all(|pair| pair[0].time_ms < pair[1].time_ms)
-        {
-            return Err(format!(
-                "{label} keyframes are not in increasing time order"
-            ));
-        }
+        validate_keys(
+            track.keys.iter().map(|key| (key.time_ms, &key.easing)),
+            duration_ms,
+            &label,
+        )?;
         let mut previous = &base_path;
         for key in &track.keys {
-            if !key.easing.is_valid() {
-                return Err(format!("{label} has invalid easing"));
-            }
-            if key.time_ms > duration_ms {
-                return Err(format!("{label} has a keyframe after the end"));
-            }
             if !key.path.is_valid() || !previous.has_same_topology(&key.path) {
                 return Err(format!("{label} has invalid or incompatible path topology"));
             }
@@ -747,7 +762,8 @@ fn validate_tracks(
     on_page: &impl Fn(NodeId) -> bool,
     owner: &str,
 ) -> Result<(), String> {
-    for (index, track) in tracks.iter().enumerate() {
+    let mut seen = std::collections::HashSet::new();
+    for track in tracks {
         let label = format!(
             "{owner} track of node {} {:?}",
             track.node.0, track.property
@@ -755,33 +771,15 @@ fn validate_tracks(
         if !on_page(track.node) {
             return Err(format!("{label} targets a node that is not on the page"));
         }
-        if tracks[..index]
-            .iter()
-            .any(|other| other.node == track.node && other.property == track.property)
-        {
+        if !seen.insert((track.node, track.property)) {
             return Err(format!("{label} is defined twice"));
         }
-        if track.keys.is_empty() || track.keys.len() > MAX_KEYS_PER_TRACK {
-            return Err(format!(
-                "{label} must have 1 to {MAX_KEYS_PER_TRACK} keyframes"
-            ));
-        }
-        if !track
-            .keys
-            .windows(2)
-            .all(|pair| pair[0].time_ms < pair[1].time_ms)
-        {
-            return Err(format!(
-                "{label} keyframes are not in increasing time order"
-            ));
-        }
+        validate_keys(
+            track.keys.iter().map(|key| (key.time_ms, &key.easing)),
+            duration_ms,
+            &label,
+        )?;
         for key in &track.keys {
-            if !key.easing.is_valid() {
-                return Err(format!("{label} has invalid easing"));
-            }
-            if key.time_ms > duration_ms {
-                return Err(format!("{label} has a keyframe after the end"));
-            }
             if !track.property.accepts(key.value) {
                 return Err(format!("{label} has an invalid value {}", key.value));
             }

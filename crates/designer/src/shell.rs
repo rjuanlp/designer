@@ -816,7 +816,7 @@ impl Shell {
         self.tool = Tool::Move;
         self.view_epoch += 1;
         self.interaction = None;
-        self.current_thumbnail = None;
+        self.drop_current_thumbnail(cx);
         self.set_mode(Screen::Design);
         self.home = false;
         self.dismiss_dialog();

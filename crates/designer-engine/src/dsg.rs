@@ -30,6 +30,8 @@ pub const SCHEMA_VERSION: u32 = 9;
 pub const EXTENSION: &str = "dsg";
 /// Largest accepted `.dsg` file.
 pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Largest accepted total of pictures and fonts once unpacked.
+pub const MAX_ASSET_BYTES: usize = 512 * 1024 * 1024;
 /// Largest accepted uncompressed `document.json`.
 pub const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 /// Largest accepted uncompressed `manifest.json`.
@@ -138,6 +140,11 @@ pub fn to_bytes(document: &Document) -> Result<Vec<u8>, DsgError> {
     if body.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err(DsgError::TooLarge(DOCUMENT_ENTRY));
     }
+    let mut room = MAX_ASSET_BYTES;
+    let pictures = document.assets.values().map(|asset| asset.data.len());
+    for size in pictures.chain(document.fonts.values().map(|font| font.data.len())) {
+        take_room(&mut room, size)?;
+    }
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in [(MANIFEST_ENTRY, &manifest), (DOCUMENT_ENTRY, &body)] {
@@ -178,6 +185,32 @@ pub fn to_bytes(document: &Document) -> Result<Vec<u8>, DsgError> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(DsgError::TooLarge("the file"));
     }
+    Ok(bytes)
+}
+
+/// A small file can unpack to a huge one, so the total is limited too.
+fn take_room(room: &mut usize, size: usize) -> Result<(), DsgError> {
+    *room = room
+        .checked_sub(size)
+        .ok_or(DsgError::TooLarge("the total of pictures and fonts"))?;
+    Ok(())
+}
+
+/// The bytes of a picture or font, with one more than `limit` at most.
+fn read_asset<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    limit: usize,
+    room: &mut usize,
+) -> Result<Vec<u8>, DsgError> {
+    let bad = |error: &dyn fmt::Display| DsgError::BadAsset(format!("{name}: {error}"));
+    let entry = archive.by_name(name).map_err(|error| bad(&error))?;
+    let mut bytes = Vec::new();
+    entry
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| bad(&error))?;
+    take_room(room, bytes.len())?;
     Ok(bytes)
 }
 
@@ -227,7 +260,9 @@ pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Document, DsgError> {
     for index in 0..archive.len() {
         let entry = archive.by_index_raw(index).map_err(archive_error)?;
         if entry.enclosed_name().is_none() {
-            return Err(DsgError::UnsafePath(entry.name().to_owned()));
+            return Err(DsgError::UnsafePath(
+                String::from_utf8_lossy(entry.name_raw()).into_owned(),
+            ));
         }
     }
     let manifest = read_entry(&mut archive, MANIFEST_ENTRY, MAX_MANIFEST_BYTES)?;
@@ -251,16 +286,15 @@ pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Document, DsgError> {
     if document.assets.len() > designer_core::MAX_ASSETS {
         return Err(DsgError::BadAsset("too many assets".into()));
     }
+    let mut room = MAX_ASSET_BYTES;
     for (id, asset) in &mut document.assets {
         let name = format!("assets/{id}.{}", asset.format.extension());
-        let entry = archive
-            .by_name(&name)
-            .map_err(|e| DsgError::BadAsset(format!("{name}: {e}")))?;
-        let mut bytes = Vec::new();
-        entry
-            .take(designer_core::MAX_IMAGE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| DsgError::BadAsset(format!("{name}: {e}")))?;
+        let bytes = read_asset(
+            &mut archive,
+            &name,
+            designer_core::MAX_IMAGE_BYTES,
+            &mut room,
+        )?;
         let (actual_id, actual) =
             designer_core::images::inspect(&bytes).map_err(DsgError::BadAsset)?;
         if actual_id != *id
@@ -279,14 +313,12 @@ pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Document, DsgError> {
     }
     for (id, font) in &mut document.fonts {
         let name = format!("fonts/{id}.{}", font.format.extension());
-        let entry = archive
-            .by_name(&name)
-            .map_err(|e| DsgError::BadAsset(format!("{name}: {e}")))?;
-        let mut bytes = Vec::new();
-        entry
-            .take(designer_core::MAX_FONT_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| DsgError::BadAsset(format!("{name}: {e}")))?;
+        let bytes = read_asset(
+            &mut archive,
+            &name,
+            designer_core::MAX_FONT_BYTES,
+            &mut room,
+        )?;
         let (actual_id, actual) =
             designer_core::fonts::inspect_font(&font.family, &bytes).map_err(DsgError::BadAsset)?;
         if actual_id != *id || actual.format != font.format {
@@ -343,4 +375,24 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_and_fonts_share_one_limit() {
+        let bytes = to_bytes(&Document::empty("x")).unwrap();
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut room = MAX_MANIFEST_BYTES as usize;
+        let read = read_asset(&mut archive, MANIFEST_ENTRY, 1024, &mut room).unwrap();
+        assert_eq!(room, MAX_MANIFEST_BYTES as usize - read.len());
+        let mut room = read.len() * 2 - 1;
+        assert!(read_asset(&mut archive, MANIFEST_ENTRY, 1024, &mut room).is_ok());
+        assert!(matches!(
+            read_asset(&mut archive, MANIFEST_ENTRY, 1024, &mut room),
+            Err(DsgError::TooLarge(_))
+        ));
+    }
 }

@@ -183,7 +183,7 @@ fn rewrite(bytes: &[u8], mode: u8) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..reader.len() {
         let mut entry = reader.by_index(i).unwrap();
-        let name = entry.name().to_owned();
+        let name = entry.name().unwrap().into_owned();
         let mut data = Vec::new();
         entry.read_to_end(&mut data).unwrap();
         if name.starts_with("assets/") {
@@ -216,9 +216,9 @@ fn archives_collect_unused_and_reject_corruption() {
     assert_eq!(archive.len(), 3);
     let name = archive
         .file_names()
+        .map(|name| name.unwrap().into_owned())
         .find(|s| s.starts_with("assets/"))
-        .unwrap()
-        .to_owned();
+        .unwrap();
     assert_eq!(
         archive.by_name(&name).unwrap().compression(),
         zip::CompressionMethod::Stored
@@ -476,9 +476,9 @@ fn archives_embed_only_used_fonts_and_verify_them() {
     let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
     let name = archive
         .file_names()
+        .map(|name| name.unwrap().into_owned())
         .find(|s| s.starts_with("fonts/"))
-        .unwrap()
-        .to_owned();
+        .unwrap();
     assert!(name.ends_with(".ttf"));
     // A tampered font is rejected.
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -486,10 +486,11 @@ fn archives_embed_only_used_fonts_and_verify_them() {
         let mut entry = archive.by_index(i).unwrap();
         let mut data = Vec::new();
         entry.read_to_end(&mut data).unwrap();
-        if entry.name().starts_with("fonts/") {
+        let name = entry.name().unwrap().into_owned();
+        if name.starts_with("fonts/") {
             data.push(1);
         }
-        out.start_file(entry.name(), zip::write::SimpleFileOptions::default())
+        out.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
         out.write_all(&data).unwrap();
     }

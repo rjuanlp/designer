@@ -106,7 +106,12 @@ fn paste_operations(
             let siblings = parent
                 .and_then(|id| page.node(id))
                 .map_or(&page.nodes[..], |parent| &parent.children[..]);
-            while siblings.iter().any(|other| other.bounds == node.bounds) {
+            // As many steps as layers are enough. Without a limit it would not
+            // end for a layer so far away that a step does not move it.
+            for _ in siblings {
+                if !siblings.iter().any(|other| other.bounds == node.bounds) {
+                    break;
+                }
                 node.bounds = node.bounds.translated(STEP, STEP);
             }
             operations.push(Operation::InsertNode {
@@ -308,6 +313,18 @@ mod tests {
         let back = paste(&value, "a", &cut);
         let frame = back.page(PAGE).unwrap().node(NodeId(1)).unwrap();
         assert_eq!(frame.children[0].bounds.x, 10.0);
+    }
+
+    #[test]
+    fn pasting_a_layer_that_is_extremely_far_away_ends() {
+        let far = add(
+            None,
+            NodeKind::Rectangle { corner_radius: 0.0 },
+            Rect::new(1e300, 1e300, 40.0, 40.0),
+        );
+        let doc = Document::empty("d").transact(&[far]).unwrap().0;
+        let pasted = paste(&copy(&doc, 1), "a", &doc);
+        assert_eq!(pasted.page(PAGE).unwrap().nodes.len(), 2);
     }
 
     #[test]

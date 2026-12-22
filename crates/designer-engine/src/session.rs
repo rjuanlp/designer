@@ -287,17 +287,7 @@ impl Session {
         {
             return Ok(affected);
         }
-        let next = State {
-            id: self.next_state_id,
-            document,
-        };
-        self.next_state_id += 1;
-        self.undo.push(std::mem::replace(&mut self.current, next));
-        if self.undo.len() > MAX_HISTORY {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
-        self.revision += 1;
+        self.commit(document);
         Ok(affected)
     }
 
@@ -307,6 +297,12 @@ impl Session {
         if document == self.current.document {
             return Ok(());
         }
+        self.commit(document);
+        Ok(())
+    }
+
+    /// Make a checked document the current one, as one undo step.
+    fn commit(&mut self, document: Document) {
         let next = State {
             id: self.next_state_id,
             document,
@@ -318,7 +314,6 @@ impl Session {
         }
         self.redo.clear();
         self.revision += 1;
-        Ok(())
     }
 
     /// Go back one transaction. Returns whether anything changed.

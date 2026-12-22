@@ -2,15 +2,14 @@
 
 use std::{io, sync::mpsc, thread, time::Duration};
 
-use designer_engine::bridge::{SessionReply, SessionRequest, windows_session_pipe};
+use designer_engine::bridge::{
+    MAX_MESSAGE_BYTES, SessionReply, SessionRequest, windows_session_pipe,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::windows::named_pipe::{NamedPipeServer, ServerOptions},
     sync::{mpsc as async_mpsc, oneshot},
 };
-
-const MAX_REQUEST_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_REPLY_BYTES: usize = 32 * 1024 * 1024;
 
 /// One parsed MCP request awaiting execution on GPUI's main thread.
 pub struct PendingRequest {
@@ -78,16 +77,20 @@ async fn run_pipe_server(
             .acquire_owned()
             .await
             .map_err(io::Error::other)?;
-        server.connect().await?;
+        // A client that leaves at once must not stop the server.
+        let connected = server.connect().await;
         let next = ServerOptions::new()
             .reject_remote_clients(true)
             .create(&pipe_name)?;
-        let connected = server;
-        server = next;
+        let client = std::mem::replace(&mut server, next);
+        if let Err(error) = connected {
+            eprintln!("Designer MCP pipe client left: {error}");
+            continue;
+        }
         let requests = requests.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(error) = handle_client(connected, requests).await {
+            if let Err(error) = handle_client(client, requests).await {
                 eprintln!("Designer MCP pipe request failed: {error}");
             }
         });
@@ -99,12 +102,12 @@ async fn handle_client(
     requests: async_mpsc::UnboundedSender<PendingRequest>,
 ) -> io::Result<()> {
     let (reader, mut writer) = tokio::io::split(pipe);
-    let mut reader = BufReader::new(reader).take(MAX_REQUEST_BYTES + 1);
+    let mut reader = BufReader::new(reader).take(MAX_MESSAGE_BYTES as u64 + 2);
     let mut line = Vec::new();
     let bytes = tokio::time::timeout(Duration::from_secs(10), reader.read_until(b'\n', &mut line))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "session request read timed out"))??;
-    let reply = if bytes == 0 || bytes as u64 > MAX_REQUEST_BYTES {
+    let reply = if bytes == 0 || bytes > MAX_MESSAGE_BYTES + 1 {
         SessionReply::Error {
             error: "empty or oversized session request".into(),
         }
@@ -136,12 +139,15 @@ async fn handle_client(
         }
     };
 
-    let response = serde_json::to_vec(&reply)
-        .map_err(|error| io::Error::other(format!("serialize MCP pipe response: {error}")))?;
-    if response.len() > MAX_REPLY_BYTES {
-        return Err(io::Error::other(
-            "MCP pipe response exceeded the size limit",
-        ));
+    let serialize = |reply: &SessionReply| {
+        serde_json::to_vec(reply)
+            .map_err(|error| io::Error::other(format!("serialize MCP pipe response: {error}")))
+    };
+    let mut response = serialize(&reply)?;
+    if response.len() > MAX_MESSAGE_BYTES {
+        response = serialize(&SessionReply::Error {
+            error: "the document is too large to send whole".into(),
+        })?;
     }
     writer.write_all(&response).await?;
     writer.write_all(b"\n").await?;
@@ -169,13 +175,32 @@ mod tests {
         assert!(error.contains("create live MCP pipe:"), "{error}");
         assert!(!error.contains("sending half is closed"));
 
+        // Clients that leave without asking anything do not stop the server.
+        for _ in 0..12 {
+            let open = || {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&pipe_name)
+            };
+            while open().is_err() {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+
         let client_pipe = pipe_name.clone();
         let client = thread::spawn(move || {
-            let mut pipe = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(client_pipe)
-                .expect("connect to named pipe");
+            let mut pipe = loop {
+                let pipe = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&client_pipe);
+                match pipe {
+                    Ok(pipe) => break pipe,
+                    // Between one client and the next the pipe is busy.
+                    Err(_) => thread::sleep(Duration::from_millis(5)),
+                }
+            };
             serde_json::to_writer(&mut pipe, &SessionRequest::ReadDocument)
                 .expect("serialize request");
             pipe.write_all(b"\n").expect("write delimiter");

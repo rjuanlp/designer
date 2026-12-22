@@ -1359,15 +1359,18 @@ impl Shell {
             let action = self.paint_toggle(node, field, palette, cx);
             section(field.label_for(node), Some(action), rows, palette)
         };
-        if !all {
-            if Field::Fill.available(node) {
+        let fill = |cx: &mut Context<Self>| {
+            Field::Fill.available(node).then(|| {
                 let rows = if node.fill.is_some() {
                     self.field_pairs(node, &[Field::Fill], palette, cx)
                 } else {
                     Vec::new()
                 };
-                sections.push(paint(Field::Fill, rows, cx));
-            }
+                paint(Field::Fill, rows, cx)
+            })
+        };
+        if !all {
+            sections.extend(fill(cx));
             return sections;
         }
 
@@ -1487,14 +1490,7 @@ impl Shell {
                 palette,
             ));
         }
-        if Field::Fill.available(node) {
-            let rows = if node.fill.is_some() {
-                self.field_pairs(node, &[Field::Fill], palette, cx)
-            } else {
-                Vec::new()
-            };
-            sections.push(paint(Field::Fill, rows, cx));
-        }
+        sections.extend(fill(cx));
         if Field::StrokeColor.available(node) {
             let rows = if node.stroke.is_some() {
                 let fields = [Field::StrokeColor, Field::StrokeWidth];
