@@ -17,8 +17,8 @@ What works today:
 - **Drawing:** frames, rectangles, ellipses, pen paths with editable anchors
   and handles, strokes, linear, radial, angular and custom gradients, aligning
   and spacing several layers, zoom and pan, undo and redo.
-- **Text and images:** system fonts, an optional Google Fonts catalog whose
-  fonts are embedded in the document, and PNG/JPEG images.
+- **Text and images:** system fonts, optional online catalogs, Google Fonts and
+  Fontsource, whose fonts are embedded in the document, and PNG/JPEG images.
 - **Layout:** pages, auto layout and resize constraints.
 - **Components:** main components, variants, instances with overrides, and
   local color and text styles. They belong to one document; there is no shared

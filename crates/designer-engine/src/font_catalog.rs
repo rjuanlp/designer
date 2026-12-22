@@ -1,19 +1,25 @@
-//! The online font catalog (Google Fonts) and a per-user download cache.
+//! The online font catalogs (Google Fonts and Fontsource) and a per-user
+//! download cache.
 //!
-//! The catalog list comes from the public metadata the Google Fonts site
+//! The Google Fonts list comes from the public metadata the Google Fonts site
 //! uses (`fonts.google.com/metadata/fonts`, no API key; not a documented
 //! API, so parsing is lenient and failures fall back to the cached copy).
 //! Font files are fetched through the documented CSS API
 //! (`fonts.googleapis.com/css2`), which serves static TrueType files to
 //! non-browser clients. Only the family name and weights are sent.
 //!
-//! The network is touched only when the user opens the catalog or picks a
+//! Fontsource (`api.fontsource.org`, documented, no key) adds open fonts that
+//! Google does not have. Its files come from the jsDelivr network.
+//!
+//! The network is touched only when the user opens the catalogs or picks a
 //! catalog family. Everything is cached under `<data dir>/fonts`.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::{Duration, SystemTime},
 };
 
@@ -26,12 +32,22 @@ pub const CATALOG_URL: &str = "https://fonts.google.com/metadata/fonts";
 pub const CSS_URL: &str = "https://fonts.googleapis.com/css2";
 /// Font files are only downloaded from this origin.
 pub const FILE_ORIGIN: &str = "https://fonts.gstatic.com/";
+/// The Fontsource list; `/<id>` after it gives the files of a family.
+pub const FONTSOURCE_URL: &str = "https://api.fontsource.org/v1/fonts";
+/// Fontsource files are only downloaded from here.
+pub const FONTSOURCE_FILES: &str = "https://cdn.jsdelivr.net/fontsource/";
 /// A cached catalog older than this is refreshed when online.
 pub const CATALOG_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Largest accepted catalog download.
 pub const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 /// Largest accepted CSS response.
 pub const MAX_CSS_BYTES: usize = 256 * 1024;
+/// Largest accepted description of a Fontsource family.
+pub const MAX_DETAILS_BYTES: usize = 4 * 1024 * 1024;
+/// Fontsource variants stop being added to a family past this size.
+pub const MAX_FAMILY_BYTES: usize = 24 * 1024 * 1024;
+/// Files downloaded at the same time.
+const AT_ONCE: usize = 6;
 /// Most files downloaded for one family.
 pub const MAX_VARIANTS: usize = 18;
 
@@ -44,7 +60,28 @@ pub struct Variant {
     pub italic: bool,
 }
 
-/// A family offered by the catalog.
+/// An online catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Catalog {
+    /// Google Fonts.
+    Google,
+    /// The families of Fontsource that Google Fonts does not have.
+    Fontsource,
+}
+
+/// Where the files of a family come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Google Fonts, by family name.
+    Google,
+    /// Fontsource.
+    Fontsource {
+        /// Its identifier there.
+        id: String,
+    },
+}
+
+/// A family offered by a catalog.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogFamily {
     /// Family name, as text styles refer to it.
@@ -55,10 +92,12 @@ pub struct CatalogFamily {
     pub variants: Vec<Variant>,
     /// Rank by popularity; 1 is the most popular.
     pub popularity: u32,
+    /// Who serves it.
+    pub source: Source,
 }
 
 /// Fetches bytes over HTTPS. Implemented by [`UreqHttp`]; tests use fakes.
-pub trait Http {
+pub trait Http: Sync {
     /// GET `url`, refusing responses larger than `limit` bytes.
     fn get(&self, url: &str, limit: usize) -> Result<Vec<u8>, String>;
 }
@@ -69,18 +108,21 @@ pub struct UreqHttp;
 
 impl Http for UreqHttp {
     fn get(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(60)))
-            .user_agent(crate::identity::DISPLAY_NAME)
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .provider(ureq::tls::TlsProvider::NativeTls)
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .build()
-            .into();
-        let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
+        // Shared, so the files of a family reuse the same connections.
+        static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(60)))
+                .user_agent(crate::identity::DISPLAY_NAME)
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .provider(ureq::tls::TlsProvider::NativeTls)
+                        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                        .build(),
+                )
+                .build()
+                .into()
+        });
+        let mut response = AGENT.get(url).call().map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         response
             .body_mut()
@@ -146,6 +188,7 @@ pub fn parse_catalog(bytes: &[u8]) -> Result<Vec<CatalogFamily>, String> {
                 category: f.category,
                 variants,
                 popularity: f.popularity.unwrap_or(u32::MAX),
+                source: Source::Google,
             }
         })
         .filter(|f| !f.variants.is_empty())
@@ -223,7 +266,201 @@ pub fn parse_css(css: &str) -> Vec<(Variant, String)> {
         .collect()
 }
 
-/// The per-user cache of the catalog and downloaded families.
+/// Parse the Fontsource list into families sorted by name. Families that
+/// Google Fonts has too are left to it, and variable ones are left out: nearly
+/// all of them come only as WOFF2, which is not read here.
+pub fn parse_fontsource(bytes: &[u8]) -> Result<Vec<CatalogFamily>, String> {
+    #[derive(Deserialize)]
+    struct Raw {
+        id: String,
+        family: String,
+        #[serde(default)]
+        category: String,
+        #[serde(default)]
+        weights: Vec<u16>,
+        #[serde(default)]
+        styles: Vec<String>,
+        #[serde(default, rename = "type")]
+        kind: String,
+        #[serde(default)]
+        variable: bool,
+    }
+    let raw: Vec<serde_json::Value> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let mut families: Vec<CatalogFamily> = raw
+        .into_iter()
+        .filter_map(|value| serde_json::from_value::<Raw>(value).ok())
+        .filter(|f| {
+            f.kind != "google" && !f.variable && designer_core::fonts::valid_family(&f.family)
+        })
+        .filter(|f| valid_id(&f.id))
+        .map(|f| {
+            let mut variants: Vec<Variant> = f
+                .weights
+                .iter()
+                .filter(|weight| (1..=1000).contains(*weight))
+                .flat_map(|weight| {
+                    f.styles.iter().map(|style| Variant {
+                        weight: *weight,
+                        italic: style == "italic",
+                    })
+                })
+                .collect();
+            variants.sort();
+            variants.dedup();
+            CatalogFamily {
+                family: f.family,
+                category: title_case(&f.category),
+                variants,
+                popularity: u32::MAX,
+                source: Source::Fontsource { id: f.id },
+            }
+        })
+        .filter(|f| !f.variants.is_empty())
+        .collect();
+    if families.is_empty() {
+        return Err("the catalog lists no families".into());
+    }
+    families.sort_by_key(|f| f.family.to_lowercase());
+    Ok(families)
+}
+
+/// Whether a Fontsource identifier is safe in an address and a folder name.
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 100
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// "sans-serif" as Google writes it, "Sans Serif".
+fn title_case(category: &str) -> String {
+    category
+        .split('-')
+        .map(|word| {
+            let mut letters = word.chars();
+            letters
+                .next()
+                .map(|first| first.to_uppercase().chain(letters).collect())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
+}
+
+/// Where the files of a Fontsource family are: WOFF first, which every family
+/// has and is less than half the size, and the same file as TrueType. Addresses
+/// outside [`FONTSOURCE_FILES`] are ignored.
+pub fn parse_fontsource_family(bytes: &[u8]) -> Result<Vec<(Variant, Vec<String>)>, String> {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default, rename = "defSubset")]
+        subset: String,
+        #[serde(default)]
+        variants: BTreeMap<String, BTreeMap<String, BTreeMap<String, Files>>>,
+    }
+    #[derive(Deserialize)]
+    struct Files {
+        #[serde(default)]
+        url: BTreeMap<String, String>,
+    }
+    let raw: Raw = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let mut found = Vec::new();
+    for (weight, styles) in &raw.variants {
+        let Ok(weight) = weight.parse() else {
+            continue;
+        };
+        for (style, subsets) in styles {
+            let Some(files) = subsets.get(&raw.subset).or_else(|| subsets.values().next()) else {
+                continue;
+            };
+            let urls: Vec<String> = ["woff", "ttf"]
+                .iter()
+                .filter_map(|format| files.url.get(*format))
+                .filter(|url| url.starts_with(FONTSOURCE_FILES))
+                .cloned()
+                .collect();
+            if !urls.is_empty() {
+                let italic = style == "italic";
+                found.push((Variant { weight, italic }, urls));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// How soon a variant is worth downloading: regular and bold first.
+fn priority(variant: &Variant) -> (u16, bool) {
+    let place = match variant.weight {
+        400 => 0,
+        700 => 1,
+        500 => 2,
+        600 => 3,
+        300 => 4,
+        other => 5 + other / 100,
+    };
+    (place, variant.italic)
+}
+
+/// The TrueType or OpenType font inside a WOFF file. Anything else is
+/// returned as it is.
+pub fn unpack_woff(data: Vec<u8>) -> Result<Vec<u8>, String> {
+    if !data.starts_with(b"wOFF") {
+        return Ok(data);
+    }
+    let bad = || "the WOFF file is damaged".to_owned();
+    let u16_at = |at: usize| -> Option<u16> {
+        Some(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?))
+    };
+    let u32_at = |at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
+    };
+    let count = u16_at(12).ok_or_else(bad)?;
+    if count == 0 || count > 256 {
+        return Err(bad());
+    }
+    let mut font = data.get(4..8).ok_or_else(bad)?.to_vec();
+    let power = count.ilog2() as u16;
+    for value in [count, 16 << power, power, 16 * (count - (1 << power))] {
+        font.extend_from_slice(&value.to_be_bytes());
+    }
+    let mut body = Vec::new();
+    let body_start = 12 + 16 * usize::from(count);
+    for table in 0..usize::from(count) {
+        let entry = 44 + 20 * table;
+        let field = |index: usize| u32_at(entry + 4 * index).ok_or_else(bad);
+        let (offset, packed, length) = (field(1)? as usize, field(2)? as usize, field(3)? as usize);
+        if body_start + body.len() + length > MAX_FONT_BYTES {
+            return Err("font file exceeds 16 MiB".into());
+        }
+        let end = offset.checked_add(packed).ok_or_else(bad)?;
+        let source = data.get(offset..end).ok_or_else(bad)?;
+        font.extend_from_slice(&data[entry..entry + 4]);
+        font.extend_from_slice(&field(4)?.to_be_bytes());
+        font.extend_from_slice(&((body_start + body.len()) as u32).to_be_bytes());
+        font.extend_from_slice(&(length as u32).to_be_bytes());
+        let start = body.len();
+        if packed < length {
+            flate2::read::ZlibDecoder::new(source)
+                .take(length as u64 + 1)
+                .read_to_end(&mut body)
+                .map_err(|_| bad())?;
+        } else {
+            body.extend_from_slice(source);
+        }
+        if body.len() - start != length {
+            return Err(bad());
+        }
+        body.resize(body.len().next_multiple_of(4), 0);
+    }
+    font.extend(body);
+    Ok(font)
+}
+
+/// Reads the list of a catalog.
+type Parser = fn(&[u8]) -> Result<Vec<CatalogFamily>, String>;
+
+/// The per-user cache of the catalogs and downloaded families.
 #[derive(Clone, Debug)]
 pub struct FontCache {
     dir: PathBuf,
@@ -237,40 +474,47 @@ impl FontCache {
         }
     }
 
-    fn catalog_path(&self) -> PathBuf {
-        self.dir.join("catalog.json")
+    fn list_path(&self, catalog: Catalog) -> PathBuf {
+        self.dir.join(match catalog {
+            Catalog::Google => "catalog.json",
+            Catalog::Fontsource => "fontsource.json",
+        })
     }
 
-    fn family_dir(&self, family: &str) -> PathBuf {
-        let slug: String = family
-            .chars()
-            .map(|c| {
+    fn family_dir(&self, family: &CatalogFamily) -> PathBuf {
+        let slug = match &family.source {
+            Source::Fontsource { id } => return self.dir.join("fontsource").join(id),
+            Source::Google => family.family.chars().map(|c| {
                 if c.is_ascii_alphanumeric() {
                     c.to_ascii_lowercase()
                 } else {
                     '-'
                 }
-            })
-            .collect();
-        self.dir.join("families").join(slug)
+            }),
+        };
+        self.dir.join("families").join(slug.collect::<String>())
     }
 
-    /// The catalog: the cached copy while it is fresh, otherwise downloaded
-    /// again. When the download fails a stale copy is still used.
-    pub fn catalog(&self, http: &dyn Http) -> Result<Vec<CatalogFamily>, String> {
-        let path = self.catalog_path();
+    /// The families of a catalog: the cached copy while it is fresh, otherwise
+    /// downloaded again. When the download fails a stale copy is still used.
+    pub fn catalog(&self, http: &dyn Http, catalog: Catalog) -> Result<Vec<CatalogFamily>, String> {
+        let (url, parse): (_, Parser) = match catalog {
+            Catalog::Google => (CATALOG_URL, parse_catalog),
+            Catalog::Fontsource => (FONTSOURCE_URL, parse_fontsource),
+        };
+        let path = self.list_path(catalog);
         let cached = fs::read(&path).ok();
         let fresh = fs::metadata(&path)
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| SystemTime::now().duration_since(t).ok())
             .is_some_and(|age| age < CATALOG_MAX_AGE);
-        if fresh && let Some(families) = cached.as_deref().and_then(|b| parse_catalog(b).ok()) {
+        if fresh && let Some(families) = cached.as_deref().and_then(|b| parse(b).ok()) {
             return Ok(families);
         }
         match http
-            .get(CATALOG_URL, MAX_CATALOG_BYTES)
-            .and_then(|bytes| parse_catalog(&bytes).map(|f| (bytes, f)))
+            .get(url, MAX_CATALOG_BYTES)
+            .and_then(|bytes| parse(&bytes).map(|f| (bytes, f)))
         {
             Ok((bytes, families)) => {
                 // A failed write only costs a download next time.
@@ -278,10 +522,7 @@ impl FontCache {
                     .and_then(|()| crate::dsg::write_atomic(&path, &bytes));
                 Ok(families)
             }
-            Err(error) => cached
-                .as_deref()
-                .and_then(|b| parse_catalog(b).ok())
-                .ok_or(error),
+            Err(error) => cached.as_deref().and_then(|b| parse(b).ok()).ok_or(error),
         }
     }
 
@@ -292,7 +533,7 @@ impl FontCache {
         http: &dyn Http,
         family: &CatalogFamily,
     ) -> Result<Vec<Vec<u8>>, String> {
-        let dir = self.family_dir(&family.family);
+        let dir = self.family_dir(family);
         if let Ok(entries) = fs::read_dir(&dir) {
             let files: Vec<Vec<u8>> = entries
                 .filter_map(|e| e.ok())
@@ -308,34 +549,110 @@ impl FontCache {
                 return Ok(files);
             }
         }
-        let css = http.get(
-            &css_request(&family.family, &family.variants),
-            MAX_CSS_BYTES,
-        )?;
-        let css = String::from_utf8(css).map_err(|e| e.to_string())?;
-        let urls = parse_css(&css);
-        if urls.is_empty() {
+        let files = match &family.source {
+            Source::Google => download_google(http, family)?,
+            Source::Fontsource { id } => download_fontsource(http, id)?,
+        };
+        if files.is_empty() {
             return Err("the catalog did not offer files for this family".into());
         }
+        let checked = files
+            .iter()
+            .map(|data| inspect_font(&family.family, data))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Kept only once all are here, so a cut download is not taken for the
+        // whole family later.
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let mut files = Vec::new();
-        for (_, url) in urls.into_iter().take(MAX_VARIANTS) {
-            let data = http.get(&url, MAX_FONT_BYTES)?;
-            let (id, font) = inspect_font(&family.family, &data)?;
-            let _ = crate::dsg::write_atomic(
-                &dir.join(format!("{id}.{}", font.format.extension())),
-                &data,
-            );
-            files.push(data);
+        for ((id, font), data) in checked.iter().zip(&files) {
+            let name = format!("{id}.{}", font.format.extension());
+            let _ = crate::dsg::write_atomic(&dir.join(name), data);
         }
         Ok(files)
     }
 }
 
+fn download_google(http: &dyn Http, family: &CatalogFamily) -> Result<Vec<Vec<u8>>, String> {
+    let css = http.get(
+        &css_request(&family.family, &family.variants),
+        MAX_CSS_BYTES,
+    )?;
+    let css = String::from_utf8(css).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    let mut urls = parse_css(&css);
+    urls.truncate(MAX_VARIANTS);
+    for urls in urls.chunks(AT_ONCE) {
+        for file in at_once(urls, |(_, url)| http.get(url, MAX_FONT_BYTES)) {
+            files.push(file?);
+        }
+    }
+    Ok(files)
+}
+
+/// Run a download for each item at the same time, keeping the order.
+fn at_once<T: Sync>(
+    items: &[T],
+    get: impl Fn(&T) -> Result<Vec<u8>, String> + Sync,
+) -> Vec<Result<Vec<u8>, String>> {
+    std::thread::scope(|scope| {
+        let get = &get;
+        let running: Vec<_> = items
+            .iter()
+            .map(|item| scope.spawn(move || get(item)))
+            .collect();
+        running
+            .into_iter()
+            .map(|thread| {
+                thread
+                    .join()
+                    .unwrap_or_else(|_| Err("the download stopped".into()))
+            })
+            .collect()
+    })
+}
+
+/// The variants of a Fontsource family, the most used first, until they add up
+/// to [`MAX_FAMILY_BYTES`]: some families are far too big to embed whole.
+fn download_fontsource(http: &dyn Http, id: &str) -> Result<Vec<Vec<u8>>, String> {
+    let details = http.get(&format!("{FONTSOURCE_URL}/{id}"), MAX_DETAILS_BYTES)?;
+    let mut variants = parse_fontsource_family(&details)?;
+    variants.sort_by_key(|(variant, _)| priority(variant));
+    let mut files: Vec<Vec<u8>> = Vec::new();
+    let mut total = 0;
+    variants.truncate(MAX_VARIANTS);
+    let get = |(_, urls): &(Variant, Vec<String>)| {
+        let mut result = Err("the catalog did not offer files for this family".to_owned());
+        for url in urls {
+            result = http.get(url, MAX_FONT_BYTES).and_then(unpack_woff);
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
+    };
+    // The two most used first: their size tells how many more may fit.
+    let mut next = 0;
+    let mut step = 2;
+    while next < variants.len() {
+        let end = (next + step).min(variants.len());
+        for file in at_once(&variants[next..end], get) {
+            let data = file?;
+            total += data.len();
+            if !files.is_empty() && total > MAX_FAMILY_BYTES {
+                return Ok(files);
+            }
+            files.push(data);
+        }
+        next = end;
+        let average = (total / files.len()).max(1);
+        step = ((MAX_FAMILY_BYTES - total.min(MAX_FAMILY_BYTES)) / average).clamp(1, AT_ONCE);
+    }
+    Ok(files)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, collections::HashMap};
+    use std::{collections::HashMap, sync::Mutex};
 
     const CATALOG: &str = r#")]}'
 {"familyMetadataList":[
@@ -350,12 +667,12 @@ mod tests {
 
     struct Fake {
         responses: HashMap<String, Result<Vec<u8>, String>>,
-        calls: RefCell<Vec<String>>,
+        calls: Mutex<Vec<String>>,
     }
 
     impl Http for Fake {
         fn get(&self, url: &str, _: usize) -> Result<Vec<u8>, String> {
-            self.calls.borrow_mut().push(url.to_owned());
+            self.calls.lock().unwrap().push(url.to_owned());
             self.responses
                 .get(url)
                 .cloned()
@@ -374,7 +691,7 @@ mod tests {
     fn the_real_catalog_and_a_family_download() {
         let dir = std::env::temp_dir().join(format!("designer-fonts-net-{}", std::process::id()));
         let cache = FontCache::new(&dir);
-        let families = cache.catalog(&UreqHttp).unwrap();
+        let families = cache.catalog(&UreqHttp, Catalog::Google).unwrap();
         assert!(families.len() > 1000);
         let lobster = search(&families, "Lobster", 5)
             .into_iter()
@@ -383,6 +700,107 @@ mod tests {
             .clone();
         let files = cache.family_files(&UreqHttp, &lobster).unwrap();
         assert!(!files.is_empty());
+        let families = cache.catalog(&UreqHttp, Catalog::Fontsource).unwrap();
+        assert!(families.len() > 200);
+        // One with TrueType files, one only with WOFF and a very big one.
+        for id in ["0xproto", "metropolis", "iosevka"] {
+            let source = Source::Fontsource { id: id.into() };
+            let family = families.iter().find(|f| f.source == source).unwrap();
+            let files = cache.family_files(&UreqHttp, family).unwrap();
+            assert!(files.len() > 1, "{id}");
+            assert!(files.iter().map(Vec::len).sum::<usize>() <= MAX_FAMILY_BYTES);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    const FONTSOURCE: &str = r#"[
+ {"id":"roboto","family":"Roboto","weights":[400],"styles":["normal"],"type":"google"},
+ {"id":"zed","family":"Zed","category":"sans-serif","weights":[700,400],"styles":["normal","italic"],"type":"other"},
+ {"id":"../up","family":"Up","weights":[400],"styles":["normal"],"type":"other"},
+ {"id":"var","family":"Var","weights":[400],"styles":["normal"],"type":"other","variable":true},
+ {"id":"odd","family":"Odd","weights":"all","type":"other"},
+ {"id":"abc","family":"abc","category":"monospace","weights":[400],"styles":["normal"],"type":"other"}
+]"#;
+
+    /// A WOFF with one packed and one plain table.
+    fn woff() -> (Vec<u8>, Vec<u8>) {
+        use std::io::Write;
+        let long = [7u8; 101];
+        let mut packer = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
+        packer.write_all(&long).unwrap();
+        let packed = packer.finish().unwrap();
+        let mut file = b"wOFF\0\x01\0\0".to_vec();
+        file.extend_from_slice(&[0; 4]);
+        file.extend_from_slice(&2u16.to_be_bytes());
+        file.resize(44, 0);
+        let first = 44 + 40;
+        let second = first + packed.len();
+        for (tag, at, size, length) in [
+            (b"aaaa", first, packed.len(), long.len()),
+            (b"bbbb", second, 3, 3),
+        ] {
+            file.extend_from_slice(tag);
+            for value in [at, size, length, 9] {
+                file.extend_from_slice(&(value as u32).to_be_bytes());
+            }
+        }
+        file.extend_from_slice(&packed);
+        file.extend_from_slice(b"xyz");
+        let mut font = b"\0\x01\0\0\0\x02\0\x20\0\x01\0\0".to_vec();
+        for (tag, at, length) in [(b"aaaa", 44u32, 101u32), (b"bbbb", 148, 3)] {
+            font.extend_from_slice(tag);
+            for value in [9, at, length] {
+                font.extend_from_slice(&value.to_be_bytes());
+            }
+        }
+        font.extend_from_slice(&long);
+        font.extend_from_slice(b"\0\0\0xyz\0");
+        (file, font)
+    }
+
+    #[test]
+    fn woff_files_are_unpacked() {
+        let (file, font) = woff();
+        assert_eq!(unpack_woff(file.clone()).unwrap(), font);
+        assert_eq!(unpack_woff(font.clone()).unwrap(), font);
+        for cut in [5, 13, 50, 90, file.len() - 1] {
+            assert!(unpack_woff(file[..cut].to_vec()).is_err(), "{cut}");
+        }
+    }
+
+    #[test]
+    fn fontsource_adds_the_families_google_lacks() {
+        let families = parse_fontsource(FONTSOURCE.as_bytes()).unwrap();
+        let names: Vec<_> = families.iter().map(|f| f.family.as_str()).collect();
+        assert_eq!(names, ["abc", "Zed"]);
+        assert_eq!(families[1].category, "Sans Serif");
+        assert_eq!(families[1].variants.len(), 4);
+        assert!(parse_fontsource(b"[]").is_err());
+
+        let details = r#"{"defSubset":"latin","variants":{
+ "300":{"normal":{"latin":{"url":{"ttf":"https://cdn.jsdelivr.net/fontsource/300.ttf"}}}},
+ "400":{"normal":{"latin":{"url":{"ttf":"https://cdn.jsdelivr.net/fontsource/400.ttf","woff":"https://cdn.jsdelivr.net/fontsource/400.woff"}}},
+        "italic":{"latin":{"url":{"ttf":"https://evil.example/i.ttf"}}}}}}"#;
+        let (file, unpacked) = woff();
+        let mut responses = HashMap::from([
+            (format!("{FONTSOURCE_URL}/zed"), Ok(details.into())),
+            (format!("{FONTSOURCE_FILES}400.woff"), Ok(file)),
+        ]);
+        let dir = std::env::temp_dir().join(format!("designer-fontsource-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = FontCache::new(&dir);
+        let calls = Mutex::default();
+        let cut = Fake {
+            responses: responses.clone(),
+            calls,
+        };
+        // Without one of the files nothing is kept.
+        assert!(cache.family_files(&cut, &families[1]).is_err());
+        responses.insert(format!("{FONTSOURCE_FILES}300.ttf"), Ok(font("light")));
+        let calls = Mutex::default();
+        let whole = Fake { responses, calls };
+        let files = cache.family_files(&whole, &families[1]).unwrap();
+        assert_eq!(files, [unpacked, font("light")]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -457,29 +875,29 @@ mod tests {
         );
         let online = Fake {
             responses,
-            calls: RefCell::default(),
+            calls: Mutex::default(),
         };
-        assert_eq!(cache.catalog(&online).unwrap().len(), 3);
+        assert_eq!(cache.catalog(&online, Catalog::Google).unwrap().len(), 3);
         assert_eq!(cache.family_files(&online, &roboto).unwrap().len(), 2);
-        let calls = online.calls.borrow().len();
+        let calls = online.calls.lock().unwrap().len();
         // Second time everything comes from disk.
-        assert_eq!(cache.catalog(&online).unwrap().len(), 3);
+        assert_eq!(cache.catalog(&online, Catalog::Google).unwrap().len(), 3);
         assert_eq!(cache.family_files(&online, &roboto).unwrap().len(), 2);
-        assert_eq!(online.calls.borrow().len(), calls);
+        assert_eq!(online.calls.lock().unwrap().len(), calls);
         // A stale catalog is still used when the network fails.
         let old = SystemTime::now() - CATALOG_MAX_AGE - Duration::from_secs(60);
         fs::File::options()
             .write(true)
-            .open(cache.catalog_path())
+            .open(cache.list_path(Catalog::Google))
             .unwrap()
             .set_modified(old)
             .unwrap();
         let offline = Fake {
             responses: HashMap::new(),
-            calls: RefCell::default(),
+            calls: Mutex::default(),
         };
-        assert_eq!(cache.catalog(&offline).unwrap().len(), 3);
-        assert_eq!(offline.calls.borrow().len(), 1);
+        assert_eq!(cache.catalog(&offline, Catalog::Google).unwrap().len(), 3);
+        assert_eq!(offline.calls.lock().unwrap().len(), 1);
         // A family never downloaded cannot be fetched offline.
         assert!(cache.family_files(&offline, &families[2]).is_err());
         // A download that is not a font is refused.
@@ -494,7 +912,7 @@ mod tests {
         );
         let wrong = Fake {
             responses: bad,
-            calls: RefCell::default(),
+            calls: Mutex::default(),
         };
         assert!(cache.family_files(&wrong, &families[2]).is_err());
         let _ = fs::remove_dir_all(&dir);

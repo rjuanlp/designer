@@ -1250,6 +1250,7 @@ name = "designer-engine"
 version = "0.1.0-preview.3"
 dependencies = [
  "designer-core",
+ "flate2",
  "image",
  "serde",
  "serde_json",

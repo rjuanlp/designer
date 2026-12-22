@@ -1698,14 +1698,15 @@ pub fn padding() -> &'static str {
 
 pub fn font_catalog() -> &'static str {
     pick(
-        "Buscar fuentes (equipo y Google Fonts)",
-        "Search fonts (this computer and Google Fonts)",
+        "Buscar fuentes (equipo, Google Fonts y Fontsource)",
+        "Search fonts (this computer, Google Fonts and Fontsource)",
     )
 }
 pub fn fonts_local() -> &'static str {
     pick("En este equipo", "On this computer")
 }
-pub const FONTS_ONLINE: &str = "Google Fonts";
+pub const GOOGLE_FONTS: &str = "Google Fonts";
+pub const FONTSOURCE: &str = "Fontsource";
 pub fn catalog_loading() -> &'static str {
     pick("Cargando el catálogo…", "Loading the catalog…")
 }

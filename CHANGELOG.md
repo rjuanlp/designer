@@ -18,6 +18,9 @@
   and the page color. The report includes several losses that were silent.
 - Fix imported files whose layers moved or changed size with the first edit.
   Instances keep the sizes, places and icons of their own.
+- Add Fontsource to the font search, with hundreds of open fonts that Google
+  Fonts does not have. Large families bring only their most used weights.
+  Fonts download several files at a time, and a text fits its new font at once.
 - Frames and images can have round corners. Files are written with schema 9,
   which preview 3 cannot open.
 

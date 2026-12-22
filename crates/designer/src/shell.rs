@@ -331,8 +331,8 @@ pub struct Shell {
     /// The page and the layers the drag preview was worked out from, if
     /// they may be moved in it directly.
     drag_base: Option<(SharedPage, Vec<NodeId>)>,
-    /// The online font catalog, loaded on first use.
-    catalog: font_view::Catalog,
+    /// The online font catalogs, loaded on first use.
+    catalogs: [font_view::Catalog; 2],
     /// Catalog family being downloaded.
     font_download: Option<String>,
     session: Session,
@@ -600,7 +600,7 @@ impl Shell {
             arrange_gap: arrange_view::DEFAULT_GAP,
             arrange_field: None,
             drag_base: None,
-            catalog: font_view::Catalog::default(),
+            catalogs: Default::default(),
             font_download: None,
             preview: None,
             drag: None,

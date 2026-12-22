@@ -1,6 +1,6 @@
-//! Choosing a font family: installed families and the online catalog.
+//! Choosing a font family: installed families and the online catalogs.
 //!
-//! The catalog is loaded the first time the picker opens. Choosing a
+//! The catalogs are loaded, each on its own, the first time the picker opens. Choosing a
 //! catalog family downloads its files in the background (or reads them from
 //! the per-user cache) and then commits one transaction that embeds the
 //! files and sets the family.
@@ -11,9 +11,14 @@ use std::sync::Arc;
 
 /// Rows shown per group in the picker.
 const LOCAL_ROWS: usize = 8;
-const CATALOG_ROWS: usize = 12;
+const CATALOG_ROWS: usize = 10;
+/// The online catalogs, in the order they are listed.
+const CATALOGS: [(font_catalog::Catalog, &str); 2] = [
+    (font_catalog::Catalog::Google, strings::GOOGLE_FONTS),
+    (font_catalog::Catalog::Fontsource, strings::FONTSOURCE),
+];
 
-/// State of the online catalog.
+/// State of an online catalog.
 #[derive(Clone, Default)]
 pub(super) enum Catalog {
     #[default]
@@ -41,21 +46,23 @@ impl Shell {
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         window.focus(&search.read(cx).focus);
         self.font_picker = Some(FontPicker { search });
-        if matches!(self.catalog, Catalog::Idle | Catalog::Failed(_)) {
-            self.load_catalog(cx);
+        for index in 0..CATALOGS.len() {
+            if matches!(self.catalogs[index], Catalog::Idle | Catalog::Failed(_)) {
+                self.load_catalog(index, cx);
+            }
         }
         cx.notify();
     }
 
-    fn load_catalog(&mut self, cx: &mut Context<Self>) {
-        self.catalog = Catalog::Loading;
+    fn load_catalog(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.catalogs[index] = Catalog::Loading;
         let cache = FontCache::new(&designer_engine::identity::data_dir());
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { cache.catalog(&UreqHttp) })
+                .background_spawn(async move { cache.catalog(&UreqHttp, CATALOGS[index].0) })
                 .await;
             this.update(cx, |this, cx| {
-                this.catalog = match result {
+                this.catalogs[index] = match result {
                     Ok(families) => Catalog::Ready(Arc::new(families)),
                     Err(error) => Catalog::Failed(error),
                 };
@@ -127,10 +134,17 @@ impl Shell {
                 .ok_or_else(|| strings::font_layer_gone().to_owned())?;
             operations.push(family(page, id).map_err(|()| strings::invalid_property().to_owned())?);
         }
+        // Before the change, which measures the text with its new font.
+        for operation in &operations {
+            if let Operation::AddFontAsset { data, .. } = operation
+                && let Ok((id, font)) = designer_core::fonts::inspect_font(name, data)
+            {
+                designer_render::text::register_font(&id.to_string(), name, font.data);
+            }
+        }
         self.session
             .apply(&operations)
             .map_err(|error| strings::change_failed(&error))?;
-        self.register_document_fonts();
         if draft {
             self.edit_draft(family, cx);
         } else if let Some(edit) = &mut self.text_edit
@@ -146,7 +160,7 @@ impl Shell {
     /// Make the fonts embedded in the document available to text layout.
     pub(super) fn register_document_fonts(&self) {
         for (id, font) in &self.session.document().fonts {
-            designer_render::text::register_font(&id.to_string(), font.data.clone());
+            designer_render::text::register_font(&id.to_string(), &font.family, font.data.clone());
         }
     }
 
@@ -204,31 +218,30 @@ impl Shell {
                 cx.listener(move |this, _, _, cx| this.choose_local_font(id, chosen.clone(), cx)),
             ));
         }
-        list = list.child(muted(strings::FONTS_ONLINE, palette));
-        match &self.catalog {
-            Catalog::Idle | Catalog::Loading => {
-                list = list.child(muted(strings::catalog_loading(), palette));
-            }
-            Catalog::Failed(error) => {
-                list = list.child(muted(strings::catalog_failed(error), palette));
-            }
-            Catalog::Ready(families) => {
-                let found = font_catalog::search(families, &query, CATALOG_ROWS);
-                if found.is_empty() {
-                    list = list.child(muted(strings::no_fonts_found(), palette));
+        let keys = ["font-google", "font-fontsource"];
+        for (((_, name), catalog), key) in CATALOGS.iter().zip(&self.catalogs).zip(keys) {
+            list = list.child(muted(*name, palette));
+            match catalog {
+                Catalog::Idle | Catalog::Loading => {
+                    list = list.child(muted(strings::catalog_loading(), palette));
                 }
-                for (index, family) in found.into_iter().enumerate() {
-                    let chosen = family.clone();
-                    list = list.child(
-                        row(
-                            ("font-online", index),
-                            family.family.clone(),
-                            family.category.clone(),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.choose_catalog_font(id, chosen.clone(), cx)
-                        })),
-                    );
+                Catalog::Failed(error) => {
+                    list = list.child(muted(strings::catalog_failed(error), palette));
+                }
+                Catalog::Ready(families) => {
+                    let found = font_catalog::search(families, &query, CATALOG_ROWS);
+                    if found.is_empty() {
+                        list = list.child(muted(strings::no_fonts_found(), palette));
+                    }
+                    for (index, family) in found.into_iter().enumerate() {
+                        let chosen = family.clone();
+                        list = list.child(
+                            row((key, index), family.family.clone(), family.category.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.choose_catalog_font(id, chosen.clone(), cx)
+                                })),
+                        );
+                    }
                 }
             }
         }

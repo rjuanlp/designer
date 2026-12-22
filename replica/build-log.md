@@ -654,3 +654,31 @@ covered only by small hand-written tests, not by a real download.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (321 tests). A first run stopped because the computer ran out
 of memory while compiling; with `CARGO_BUILD_JOBS=4` it did not.
+
+## 2026-12-22 — A second font catalog
+
+Fontsource was added beside Google Fonts for the families that Google does not
+have. Fontshare was left out: 64 of the 100 families it lists have a license of
+its own, and nothing was found to confirm that it allows fonts to be embedded in
+documents, as Designer does.
+
+- 386 families are not from Google, all under open licenses. The 59 variable
+  ones are not offered: 50 have no file for a single weight. Of the other 327,
+  one has no files at all and says so when chosen.
+- A WOFF file answered for the 335 families that list files. Some do not have
+  the TrueType file they announce, and that error took 5.5 s, so WOFF is asked
+  for first and unpacked here.
+- Files are downloaded six at a time over shared connections, for Google Fonts
+  too. The network test (two lists and four families) went from 150 s to 12 s.
+- Embedded fonts are now found by the name they were chosen with: "Geist Sans"
+  is "Geist" inside its files and would have been drawn with another font.
+- Families stop at 24 MB, regular and bold first. Four large Chinese ones
+  weigh more than the 16 MB allowed for one file and cannot be added.
+
+Checked in a release build with posted window messages: searching "geist" lists
+both catalogs, "Geist Sans" was drawn within 3 s of choosing it, and with Google
+Fonts out of reach once, Fontsource still worked. That test also showed that a
+text kept the width of the font it had before, with either catalog, because it
+was measured before the new one was available; it is now registered first.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (323 tests), and the network test on its own.
