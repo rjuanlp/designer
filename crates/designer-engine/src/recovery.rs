@@ -217,9 +217,7 @@ impl RecoveryStore {
             return Err(io::Error::other("not an abandoned recovery snapshot"));
         }
         if self.is_live(id) {
-            return Err(io::Error::other(
-                "the snapshot belongs to a running Designer window",
-            ));
+            return Err(io::Error::other("the snapshot belongs to a running window"));
         }
         remove_if_present(&self.file(id, "dsg"))?;
         remove_if_present(&self.file(id, "json"))?;

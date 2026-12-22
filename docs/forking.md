@@ -19,12 +19,11 @@ there.
 | --- | --- | --- | --- |
 | Display name (window title) | `identity::DISPLAY_NAME` | `Designer` | Yes |
 | Per-user data directory under `%APPDATA%` (preferences, recovery, font cache) | `identity::DATA_DIRECTORY` | `Designer` | Yes |
-| Data directory override for tests and portable use | environment variable read in `identity::data_dir` | `DESIGNER_DATA_DIR` | Yes, to `<YOURAPP>_DATA_DIR` |
+| Data directory override for tests and portable use | `identity::DATA_DIR_VARIABLE` | `DESIGNER_DATA_DIR` | Yes, to `<YOURAPP>_DATA_DIR` |
 | Live MCP session pipe | `identity::PIPE_PREFIX` (`session_pipe()` adds `-v1`) | `\\.\pipe\designer-session` | Yes |
 | Recovery folder inside the data directory | `identity::RECOVERY_DIRECTORY` | `recovery` | No (already under the data directory) |
-| HTTP user agent of the font catalog | `crates/designer-engine/src/font_catalog.rs` | `Designer` | Yes |
-| MCP server instructions | `get_info` in `crates/designer-mcp/src/main.rs` | "Designer local document server…" | Yes |
-| Executable and crate names | `[package] name` of `crates/designer` and `crates/designer-mcp` | `designer`, `designer-mcp` | Optional; also update `scripts/package.ps1` (`$binaries`, package name) |
+| HTTP user agent of the font catalog, MCP server instructions, connection messages | taken from `identity::DISPLAY_NAME` | `Designer` | Follows the display name |
+| Executable and crate names | `[package] name` of `crates/designer` and `crates/designer-mcp` | `designer`, `designer-mcp` | Optional; also update `scripts/package.ps1` (`$binaries`, package name) and the client commands shown in Preferences (`AGENT_CONNECT_COMMAND`, `AGENT_OPEN_COMMAND` in `strings.rs`) |
 | Package file name | `scripts/package.ps1` | `designer-<version>-windows-x64.zip` | Yes |
 | Interface texts | `crates/designer/src/strings.rs` (`APP_NAME` comes from `DISPLAY_NAME`) | Spanish strings | As needed |
 | Icons | `crates/designer/src/icons.rs` (drawn in code) | Original | As needed |

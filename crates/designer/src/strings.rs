@@ -385,7 +385,7 @@ pub const MCP_UPDATED: &str = "El documento se actualizó desde un cliente MCP."
 
 pub fn mcp_server_failed(error: &dyn Display) -> String {
     format!(
-        "Otra ventana de Designer ya tiene la conexión MCP en vivo, o no se pudo iniciar el puente local. Detalle: {error}"
+        "Otra ventana de {APP_NAME} ya tiene la conexión MCP en vivo, o no se pudo iniciar el puente local. Detalle: {error}"
     )
 }
 pub const SHORTCUTS: &str = "Atajos";

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Add strokes to every drawable layer, a pen tool with on-canvas anchor and
+  handle editing, shape conversion to paths, shape keys in the timeline and an
+  editable cubic-bezier easing curve. Write `.dsg` schema 5.
+- Add text styles with automatic sizing, a text tool that edits on the canvas,
+  and PNG/JPEG images stored as content-addressed document assets. Write
+  `.dsg` schema 6.
+- Add a font picker with installed families and the Google Fonts catalog.
+  Catalog fonts are downloaded on request, cached per user and embedded in the
+  documents that use them; see `THIRD_PARTY_NOTICES.md` for their licenses.
+- Add auto layout (rows and columns with gap, padding, alignment and hugging or
+  filling children) and resize constraints. Write `.dsg` schema 7; versions 1
+  to 6 remain readable.
+- Add components, variant sets and instances with overrides, reset and detach,
+  and linked local color and text styles, with a Components screen.
+- Import Figma auto layout, constraints, components, instances, local styles and
+  solid strokes, and offer all of the above through MCP transactions.
 - Add a hardware benchmark through the application's own canvas path:
   `designer --benchmark N [--frames N] [--report FILE]` with a generated
   scene (`designer_core::benchmark`), frame-interval, canvas, shell and

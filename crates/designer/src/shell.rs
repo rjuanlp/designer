@@ -417,7 +417,7 @@ impl Shell {
                 let reply = this
                     .update(cx, |this, cx| this.handle_mcp_request(request.command, cx))
                     .unwrap_or_else(|error| SessionReply::Error {
-                        error: format!("Designer window is unavailable: {error}"),
+                        error: format!("the editor window is unavailable: {error}"),
                     });
                 let _ = request.reply.send(reply);
             }
@@ -624,7 +624,7 @@ impl Shell {
         if changes_session && (self.drag.is_some() || self.prompt_pending) {
             return SessionReply::Error {
                 error: concat!(
-                    "Designer is busy with a canvas drag or unsaved-changes prompt; ",
+                    "the editor is busy with a canvas drag or unsaved-changes prompt; ",
                     "finish it before retrying"
                 )
                 .into(),

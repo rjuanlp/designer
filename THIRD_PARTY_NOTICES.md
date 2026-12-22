@@ -12,6 +12,21 @@ Cargo.lock, verify licenses of transitive dependencies and embedded fonts/assets
 and include the required license texts and notices in the package. This initial
 list is not a completed binary-distribution audit.
 
+## Fonts
+
+Designer ships no font files. Its interface uses fonts installed with Windows.
+
+When the user picks a family from the online catalog, Designer downloads its
+files from Google Fonts (`fonts.gstatic.com`), keeps them in the per-user data
+directory and embeds them in the `.dsg` documents that use the family. Those
+fonts belong to their authors and keep their own licenses, mostly the SIL Open
+Font License 1.1 and in some cases Apache-2.0 or the Ubuntu Font License; the
+family's page on https://fonts.google.com states which one applies. Designer
+does not record or display that license. Whoever distributes a document with
+embedded fonts is redistributing them and must meet its terms.
+
+## Vendored source
+
 A patched copy of GPUI 0.2.2 is vendored in `vendor/gpui` under its original
 Apache-2.0 license (`vendor/gpui/LICENSE-APACHE`). `vendor/README.md` identifies
 the upstream source and lists every local modification; changed regions are
