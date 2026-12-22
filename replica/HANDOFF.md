@@ -122,7 +122,7 @@ Paquete 1 terminado y fusionado en `main`. Sin puntos abiertos.
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify.ps1`:
   pasó; 142 pruebas, 3 pruebas GPU ignoradas por requerir hardware; fmt,
   clippy, doctests y rustdoc pasaron.
-## Paquete 2: estado (rama `codex/paths-and-strokes`, sin fusionar)
+## Paquete 2: estado (rama `codex/paths-and-strokes`, fusionado)
 
 Commits `53b2809` (A: trazo, `ConvertToPath`, `Easing::CubicBezier`, `.dsg`
 v5), `ca657d0` (B: pluma, modo de edición de trazados, trazo en el
@@ -149,7 +149,7 @@ Decisiones tomadas en la revisión:
 - Botones de propiedad (X, Y, Ancho, Alto, Opacidad, Forma) y de claves siguen
   siendo texto: son nombres y valores, no acciones.
 
-Pendiente antes de fusionar:
+Pendiente (se fusionó el 2026-12-21 con el visto bueno del usuario):
 
 1. Prueba con entrada real del usuario (lista corta en el informe del chat).
 2. ~~Tooltips del inspector~~: sí funcionan. El fallo era de la entrada
@@ -163,7 +163,7 @@ Pendiente antes de fusionar:
 5. La facilidad de las transiciones de prototipo no tiene editor (no había UI
    previa).
 
-## Paquete 3: estado (rama `codex/text-and-images`, sale de `codex/paths-and-strokes`, sin fusionar)
+## Paquete 3: estado (rama `codex/text-and-images`, sale de `codex/paths-and-strokes`, fusionado)
 
 Commits: `c5724b5` (A: `TextStyle`, nodos `Image`, `AddImageAsset`/`SetText`/
 `SetTextStyle`/`SetImageScaleMode`, `.dsg` v6 con `assets/<sha256>.<ext>`,
@@ -195,7 +195,7 @@ Pendiente del paquete 3:
 6. MCP: las operaciones nuevas ya están en las capacidades, pero no hay
    herramienta MCP específica para insertar imágenes desde un archivo.
 
-## Paquete 4: estado (rama `codex/layout-components`, sale de `codex/text-and-images`, sin fusionar)
+## Paquete 4: estado (rama `codex/layout-components`, sale de `codex/text-and-images`, fusionado)
 
 Commits: `f4c4e0a` y `65b0dbe` (A: auto layout y restricciones; probado en la
 app con entrada simulada), `561b89d`, `6e38f6f`, `236e6f8` (B: componentes,
@@ -223,7 +223,7 @@ Pendiente del paquete 4:
    muchos componentes en el benchmark del paquete 5.
 4. Prueba con entrada real del usuario (paquetes 2, 3 y 4).
 
-## Paquete 5 (hito 6): estado (misma rama, sin fusionar)
+## Paquete 5 (hito 6): estado (misma rama, fusionado)
 
 - Benchmark: `designer --benchmark N [--frames N] [--report F]`
   (`crates/designer/src/benchmark.rs`, `shell/benchmark_run.rs`, escena en
