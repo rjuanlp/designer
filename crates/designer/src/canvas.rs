@@ -11,10 +11,16 @@ use anyhow::{Context as _, Result, ensure};
 use designer_core::{Page, PageId};
 use designer_gpu_bridge::{SharedCanvas, SharedFrame};
 use designer_render::document::CanvasOverlay;
-use designer_render::document::{ViewTransform, content_bounds, fit_view, page_scene};
+use designer_render::document::{
+    DrawItem, ViewTransform, content_bounds, display_list, draw_overlay, fit_view, items_scene,
+};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
 
-use crate::{benchmark::Recorder, theme::metrics};
+use crate::{
+    benchmark::Recorder,
+    canvas_layers::{Layers, MIN_ITEMS},
+    theme::metrics,
+};
 
 /// Old canvases are kept for this many frame requests after a resize, so
 /// frames already handed to the compositor can still be opened.
@@ -62,6 +68,10 @@ pub struct CanvasHost {
     canvas: Option<SharedCanvas>,
     retired: Vec<(SharedCanvas, u32)>,
     rendered: Option<FrameKey>,
+    /// What the last frame of a large page showed, and where.
+    shown: Option<(PageId, ViewTransform, Vec<DrawItem>)>,
+    /// Textures that make dragging in large pages faster, while one goes on.
+    layers: Option<Layers>,
     overlay: Option<CanvasOverlay>,
     view: Option<(u64, PageId, ViewTransform)>,
     placement: Option<Placement>,
@@ -98,6 +108,8 @@ impl CanvasHost {
             canvas: None,
             retired: Vec::new(),
             rendered: None,
+            shown: None,
+            layers: None,
             overlay: None,
             view: None,
             placement: None,
@@ -302,6 +314,9 @@ impl CanvasHost {
     /// changes. `view_epoch` must change when the view should be fitted to
     /// the content again, as after opening a document.
     ///
+    /// `changing` tells that a gesture is changing the page, so more frames
+    /// like this one are coming.
+    ///
     /// There is no frame while the GPU is being prepared.
     ///
     /// An error disables the canvas; it is then reported by [`Self::error`].
@@ -311,6 +326,7 @@ impl CanvasHost {
         page: &Page,
         assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
         overlay: &CanvasOverlay,
+        changing: bool,
         generation: u64,
         view_epoch: u64,
         width: u32,
@@ -324,13 +340,16 @@ impl CanvasHost {
         }
         let began = std::time::Instant::now();
         self.advance_benchmark();
-        let result = self.frame_inner(page, assets, overlay, generation, view_epoch, width, height);
+        let result = self.frame_inner(
+            page, assets, overlay, changing, generation, view_epoch, width, height,
+        );
         if let (Some(recorder), Ok(frame)) = (self.benchmark.as_mut(), &result) {
             recorder.record(began, began.elapsed(), frame.retry, (width, height));
         }
         if let Err(error) = &result {
             self.gpu = Some(Err(format!("{error:#}")));
             self.canvas = None;
+            self.layers = None;
             self.rendered = None;
         }
         result
@@ -342,6 +361,7 @@ impl CanvasHost {
         page: &Page,
         assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
         overlay: &CanvasOverlay,
+        changing: bool,
         generation: u64,
         view_epoch: u64,
         width: u32,
@@ -398,7 +418,40 @@ impl CanvasHost {
                 view
             }
         };
-        let scene = page_scene(page, view, overlay, assets, &mut self.render_context);
+        if !canvas.can_render() {
+            return Ok(CanvasFrame {
+                frame: canvas.latest(),
+                retry: true,
+            });
+        }
+        let context = &mut self.render_context;
+        context.keep_images(assets);
+        let items = display_list(page);
+        let large = items.len() >= MIN_ITEMS;
+        let mut layered = false;
+        if large
+            && changing
+            && let Some((_, _, before)) = self
+                .shown
+                .as_ref()
+                .filter(|(id, shown, _)| *id == page.id && *shown == view)
+        {
+            if (self.layers.as_ref()).is_none_or(|layers| layers.size() != (width, height)) {
+                self.layers = Some(Layers::new(&gpu.device, width, height));
+            }
+            if let Some(layers) = &mut self.layers {
+                let gpu = (&gpu.device, &gpu.queue, &mut gpu.renderer);
+                layered = layers.draw(gpu, page, &items, before, view, overlay, assets, context)?;
+            }
+        } else if let Some(layers) = &mut self.layers {
+            layers.clear();
+        }
+        let scene = (!layered).then(|| {
+            let mut scene = items_scene(&items, view, assets, context);
+            draw_overlay(&mut scene, page, view, overlay);
+            scene
+        });
+        self.shown = large.then_some((page.id, view, items));
         let background = page.background;
         let params = RenderParams {
             base_color: Color::from_rgba8(background.r, background.g, background.b, background.a),
@@ -407,10 +460,16 @@ impl CanvasHost {
             antialiasing_method: AaConfig::Area,
         };
         let (device, queue, renderer) = (&gpu.device, &gpu.queue, &mut gpu.renderer);
-        let frame = canvas.render(queue, |view| {
-            renderer
-                .render_to_texture(device, queue, &scene, view, &params)
-                .map_err(Into::into)
+        let layers = &self.layers;
+        let frame = canvas.render(queue, |view| match (&scene, layers) {
+            (Some(scene), _) => renderer
+                .render_to_texture(device, queue, scene, view, &params)
+                .map_err(Into::into),
+            (None, Some(layers)) => {
+                layers.compose(device, queue, view);
+                Ok(())
+            }
+            (None, None) => Err("The canvas layers are missing".into()),
         })?;
         // Lets wgpu recycle finished resources. Never blocks.
         gpu.device.poll(wgpu::PollType::Poll)?;

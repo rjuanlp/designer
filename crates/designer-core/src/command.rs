@@ -396,6 +396,15 @@ pub enum Operation {
         /// New fill, or `None` to remove it.
         fill: Option<Color>,
     },
+    /// Fill a node with a gradient. A later plain fill replaces it.
+    SetGradient {
+        /// Target page.
+        page: PageId,
+        /// Target node.
+        node: NodeId,
+        /// The gradient.
+        gradient: crate::Gradient,
+    },
     /// Replace the geometry of a path node without changing its bounds.
     SetPath {
         /// Target page.
@@ -577,7 +586,9 @@ impl Operation {
     fn overridden_property(&self) -> Option<(PageId, NodeId, crate::Overridable)> {
         use crate::Overridable as O;
         Some(match self {
-            Self::SetFill { page, node, .. } => (*page, *node, O::Fill),
+            Self::SetFill { page, node, .. } | Self::SetGradient { page, node, .. } => {
+                (*page, *node, O::Fill)
+            }
             Self::SetStroke { page, node, .. } => (*page, *node, O::Stroke),
             Self::SetOpacity { page, node, .. } => (*page, *node, O::Opacity),
             Self::SetVisible { page, node, .. } => (*page, *node, O::Visible),
@@ -591,7 +602,7 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 50] = [
+    pub const NAMES: [&'static str; 51] = [
         "add_color_style",
         "add_text_style",
         "update_color_style",
@@ -625,6 +636,7 @@ impl Operation {
         "set_bounds",
         "set_name",
         "set_fill",
+        "set_gradient",
         "set_stroke",
         "convert_to_path",
         "set_path",
@@ -955,7 +967,9 @@ impl Document {
         self.apply_inner(operation, affected)?;
         // Editing a linked property by hand unlinks it from its style.
         let unlinked = match operation {
-            Operation::SetFill { page, node, .. } => Some((*page, *node, crate::StyleSlot::Fill)),
+            Operation::SetFill { page, node, .. } | Operation::SetGradient { page, node, .. } => {
+                Some((*page, *node, crate::StyleSlot::Fill))
+            }
             Operation::SetStroke { page, node, .. } => {
                 Some((*page, *node, crate::StyleSlot::Stroke))
             }
@@ -1136,6 +1150,7 @@ impl Document {
                     } else {
                         *fill
                     },
+                    gradient: None,
                     opacity: 1.0,
                     visible: true,
                     locked: false,
@@ -1276,7 +1291,22 @@ impl Document {
                 affected.push(*node);
             }
             Operation::SetFill { page, node, fill } => {
-                self.node_mut(*page, *node)?.fill = *fill;
+                let target = self.node_mut(*page, *node)?;
+                target.fill = *fill;
+                target.gradient = None;
+                affected.push(*node);
+            }
+            Operation::SetGradient {
+                page,
+                node,
+                gradient,
+            } => {
+                let target = self.node_mut(*page, *node)?;
+                if matches!(target.kind, NodeKind::Group | NodeKind::Image { .. }) {
+                    return Err(CommandError::WrongNodeKind(*node));
+                }
+                target.fill = Some(gradient.first_color());
+                target.gradient = Some(gradient.clone());
                 affected.push(*node);
             }
             Operation::SetPath { page, node, path } => {
@@ -1722,6 +1752,7 @@ impl Document {
                     bounds: Rect::new(*x, *y, source.bounds.width, source.bounds.height),
                     fill: source.fill,
                     stroke: source.stroke,
+                    gradient: None,
                     opacity: source.opacity,
                     visible: true,
                     locked: false,
@@ -1849,6 +1880,7 @@ impl Document {
                                 color: crate::Color::rgb(151, 71, 255),
                                 width: 1.0,
                             }),
+                            gradient: None,
                             opacity: 1.0,
                             visible: true,
                             locked: false,
@@ -1954,6 +1986,48 @@ impl Document {
         Ok((next, affected))
     }
 
+    /// Move nodes of a draft made by [`Self::transact`] to other places,
+    /// without the work of a transaction. Only for showing a drag: it does
+    /// nothing and returns false unless each operation just moves a node
+    /// that no layout, group or component depends on, so the result is what
+    /// the transaction would give.
+    pub fn shift(&mut self, operations: &[Operation]) -> bool {
+        fn free(nodes: &[Node], id: NodeId) -> Option<&Node> {
+            nodes.iter().find_map(|node| {
+                if node.id == id {
+                    return Some(node);
+                }
+                let plain = matches!(node.kind, NodeKind::Frame { .. })
+                    && node.component.is_none()
+                    && node.layout.auto.is_none();
+                plain.then(|| free(&node.children, id)).flatten()
+            })
+        }
+        let shifts = operations.iter().all(|operation| {
+            let Operation::SetBounds { page, node, bounds } = operation else {
+                return false;
+            };
+            let Some(node) = self.page(*page).and_then(|page| free(&page.nodes, *node)) else {
+                return false;
+            };
+            bounds.is_valid()
+                && !node.locked
+                && node.component.is_none()
+                && (node.bounds.width, node.bounds.height) == (bounds.width, bounds.height)
+        });
+        if !shifts {
+            return false;
+        }
+        for operation in operations {
+            if let Operation::SetBounds { page, node, bounds } = operation
+                && let Ok(node) = self.node_mut(*page, *node)
+            {
+                node.bounds = *bounds;
+            }
+        }
+        true
+    }
+
     /// Whether this document holds exactly this page, untouched.
     pub(crate) fn shares(&self, page: &crate::SharedPage) -> bool {
         self.pages.iter().any(|own| own.is_same(page))
@@ -2019,6 +2093,7 @@ impl Operation {
         "duplicate_page",
         "reorder_page",
         "set_page_background",
+        "set_gradient",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
     pub fn discriminator(&self) -> &'static str {
@@ -2062,6 +2137,7 @@ impl Operation {
             Self::SetBounds { .. } => Self::DISCRIMINATORS[2],
             Self::SetName { .. } => Self::DISCRIMINATORS[3],
             Self::SetFill { .. } => Self::DISCRIMINATORS[4],
+            Self::SetGradient { .. } => "set_gradient",
             Self::SetOpacity { .. } => Self::DISCRIMINATORS[5],
             Self::SetKeyframe { .. } => Self::DISCRIMINATORS[6],
             Self::RemoveKeyframe { .. } => Self::DISCRIMINATORS[7],
@@ -2616,6 +2692,81 @@ mod tests {
     }
 
     #[test]
+    fn shifting_a_draft_gives_what_the_transaction_would() {
+        let document = crate::sample_document();
+        let page = &document.pages[0];
+        let frame = page
+            .nodes
+            .iter()
+            .find(|node| node.children.len() > 1 && node.layout.auto.is_none() && !node.locked)
+            .expect("a frame with layers");
+        let moved = |nodes: &[&Node], by: f64| -> Vec<Operation> {
+            nodes
+                .iter()
+                .map(|node| Operation::SetBounds {
+                    page: page.id,
+                    node: node.id,
+                    bounds: node.bounds.translated(by, by * 2.0),
+                })
+                .collect()
+        };
+        for nodes in [
+            vec![frame],
+            frame
+                .children
+                .iter()
+                .filter(|node| !node.locked)
+                .take(2)
+                .collect(),
+        ] {
+            let (mut draft, _) = document.transact(&moved(&nodes, 3.0)).unwrap();
+            assert!(draft.shift(&moved(&nodes, 40.0)));
+            assert_eq!(draft, document.transact(&moved(&nodes, 40.0)).unwrap().0);
+        }
+        // Anything but a move needs the whole transaction.
+        let mut resized = moved(&[frame], 5.0);
+        if let Operation::SetBounds { bounds, .. } = &mut resized[0] {
+            bounds.width += 1.0;
+        }
+        let mut draft = document.clone();
+        assert!(!draft.shift(&resized));
+        assert!(!draft.shift(&[Operation::SetVisible {
+            page: page.id,
+            node: frame.id,
+            visible: false,
+        }]));
+        assert_eq!(draft, document);
+    }
+
+    #[test]
+    fn a_gradient_replaces_the_fill_and_the_other_way_round() {
+        let document = crate::sample_document();
+        let page = document.pages[0].id;
+        let node = document.pages[0].nodes[0].id;
+        let (red, blue) = (Color::rgb(200, 0, 0), Color::rgb(0, 0, 200));
+        let gradient = crate::Gradient::between(crate::GradientKind::Free, 0.0, red, blue);
+        let set = |gradient: &crate::Gradient| Operation::SetGradient {
+            page,
+            node,
+            gradient: gradient.clone(),
+        };
+        let (blended, _) = document.transact(&[set(&gradient)]).unwrap();
+        let painted = blended.pages[0].node(node).unwrap();
+        assert_eq!(painted.fill, Some(red));
+        assert_eq!(painted.gradient.as_ref(), Some(&gradient));
+        let plain = Operation::SetFill {
+            page,
+            node,
+            fill: Some(blue),
+        };
+        let (plain, _) = blended.transact(&[plain]).unwrap();
+        assert_eq!(plain.pages[0].node(node).unwrap().gradient, None);
+        let mut broken = gradient;
+        broken.stops.truncate(1);
+        assert!(document.transact(&[set(&broken)]).is_err());
+    }
+
+    #[test]
     fn operations_round_trip_through_json_with_stable_names() {
         let operations = vec![
             Operation::AddColorStyle {
@@ -2770,6 +2921,16 @@ mod tests {
                 page: PAGE,
                 node: NodeId(1),
                 fill: None,
+            },
+            Operation::SetGradient {
+                page: PAGE,
+                node: NodeId(1),
+                gradient: crate::Gradient::between(
+                    crate::GradientKind::Angular,
+                    45.0,
+                    Color::rgb(1, 2, 3),
+                    Color::rgb(4, 5, 6),
+                ),
             },
             Operation::SetStroke {
                 page: PAGE,

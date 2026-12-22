@@ -73,6 +73,7 @@ fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
         kind,
         bounds,
         fill: Some(Color::rgb(1, 2, 3)),
+        gradient: None,
         opacity: 1.0,
         visible: true,
         locked: false,
@@ -149,9 +150,8 @@ fn text_and_images_keep_paint_order_bounds_and_visibility() {
     assert!(display_list(&p).is_empty());
 }
 
-#[test]
-#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
-fn text_and_image_render_to_pixels() {
+/// Paint a scene on white, 256 by 128, and read its RGBA pixels back.
+fn render_pixels(scene: &vello::Scene) -> Vec<u8> {
     use vello::{AaConfig, RenderParams, Renderer, RendererOptions, wgpu};
     let (device, queue) = pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -164,6 +164,74 @@ fn text_and_image_render_to_pixels() {
             .await
             .unwrap()
     });
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 256,
+            height: 128,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    Renderer::new(&device, RendererOptions::default())
+        .unwrap()
+        .render_to_texture(
+            &device,
+            &queue,
+            scene,
+            &texture.create_view(&Default::default()),
+            &RenderParams {
+                base_color: vello::peniko::Color::WHITE,
+                width: 256,
+                height: 128,
+                antialiasing_method: AaConfig::Area,
+            },
+        )
+        .unwrap();
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 256 * 128 * 4,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(1024),
+                rows_per_image: Some(128),
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let (send, receive) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            send.send(result).unwrap()
+        });
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })
+        .unwrap();
+    receive.recv().unwrap().unwrap();
+    buffer.slice(..).get_mapped_range().unwrap().to_vec()
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn text_and_image_render_to_pixels() {
     let mut encoded = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
         2,
@@ -212,69 +280,7 @@ fn text_and_image_render_to_pixels() {
         &assets,
         &mut Default::default(),
     );
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d {
-            width: 256,
-            height: 128,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    Renderer::new(&device, RendererOptions::default())
-        .unwrap()
-        .render_to_texture(
-            &device,
-            &queue,
-            &scene,
-            &texture.create_view(&Default::default()),
-            &RenderParams {
-                base_color: vello::peniko::Color::WHITE,
-                width: 256,
-                height: 128,
-                antialiasing_method: AaConfig::Area,
-            },
-        )
-        .unwrap();
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: 256 * 128 * 4,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(1024),
-                rows_per_image: Some(128),
-            },
-        },
-        texture.size(),
-    );
-    queue.submit([encoder.finish()]);
-    let (send, receive) = std::sync::mpsc::channel();
-    buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            send.send(result).unwrap()
-        });
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })
-        .unwrap();
-    receive.recv().unwrap().unwrap();
-    let pixels = buffer.slice(..).get_mapped_range().unwrap();
+    let pixels = render_pixels(&scene);
     let changed =
         |x: usize, y: usize| pixels[(y * 256 + x) * 4..(y * 256 + x) * 4 + 3] != [255, 255, 255];
     assert!(
@@ -283,6 +289,60 @@ fn text_and_image_render_to_pixels() {
     );
     assert!(changed(175, 35), "image box is blank");
     assert!(!changed(240, 100), "background changed");
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn gradients_paint_the_colors_the_model_gives() {
+    use designer_core::{Gradient, GradientKind, GradientStop};
+    let stops = vec![
+        GradientStop::new(0.0, Color::rgb(230, 20, 40)),
+        GradientStop::new(0.4, Color::rgb(20, 200, 60)),
+        GradientStop::new(1.0, Color::rgb(30, 60, 240)),
+    ];
+    for kind in [
+        GradientKind::Linear,
+        GradientKind::Radial,
+        GradientKind::Angular,
+        GradientKind::Free,
+    ] {
+        // Same proportions as its box, so that every kind keeps its shape.
+        let mut layer = node(
+            1,
+            NodeKind::Rectangle { corner_radius: 0.0 },
+            Rect::new(0.0, 0.0, 128.0, 128.0),
+            vec![],
+        );
+        let gradient = Gradient {
+            kind,
+            angle: 0.0,
+            stops: stops.clone(),
+        };
+        layer.fill = Some(gradient.first_color());
+        layer.gradient = Some(gradient.clone());
+        let pixels = render_pixels(&page_scene(
+            &page(vec![layer]),
+            ViewTransform::IDENTITY,
+            &Default::default(),
+        ));
+        for (x, y) in [(20, 30), (64, 30), (100, 90), (40, 100)] {
+            let at = (y * 256 + x) * 4;
+            let shown = [pixels[at], pixels[at + 1], pixels[at + 2]];
+            let wanted = gradient.color_in(
+                (x as f64 + 0.5) / 128.0,
+                (y as f64 + 0.5) / 128.0,
+                128.0,
+                128.0,
+            );
+            let wanted = [wanted.r, wanted.g, wanted.b];
+            assert!(
+                shown.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 8),
+                "{kind:?} at {x},{y}: {shown:?} instead of {wanted:?}"
+            );
+        }
+        // The layer ends where its box does.
+        assert_eq!(pixels[(60 * 256 + 200) * 4..][..3], [255, 255, 255]);
+    }
 }
 
 #[test]

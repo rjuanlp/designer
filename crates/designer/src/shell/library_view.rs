@@ -255,7 +255,17 @@ impl Shell {
             .flex()
             .flex_col()
             .size_full()
-            .child(div().flex_1().min_h_0().child(self.inspector(palette, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    // What is typed on the canvas counts before anything
+                    // here changes it.
+                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        this.settle_text(window, cx);
+                    }))
+                    .child(self.inspector(palette, cx)),
+            )
             .child(components)
     }
 
@@ -357,15 +367,18 @@ impl Shell {
             frame = frame.child(
                 line()
                     .child(
-                        div()
-                            .flex_none()
-                            .size(px(metrics::SWATCH))
-                            .rounded(px(metrics::SPACE_XS))
-                            .border_1()
-                            .border_color(rgb(palette.border))
-                            .bg(rgb((u32::from(c.r) << 16)
-                                | (u32::from(c.g) << 8)
-                                | u32::from(c.b))),
+                        inspector_view::paint_swatch(c, None, palette)
+                            .id(("style-swatch", id.0))
+                            .occlude()
+                            .cursor_pointer()
+                            .hover(|style| style.border_color(rgb(palette.accent)))
+                            .tooltip(tooltip(strings::OPEN_PALETTE, palette))
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    let target = color_view::PickTarget::Style(id);
+                                    this.open_picker(target, event.position(), window, cx);
+                                },
+                            )),
                     )
                     .children(
                         field(id, StyleField::Name)

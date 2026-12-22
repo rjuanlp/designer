@@ -421,6 +421,7 @@ mod tests {
             bounds,
             fill: None,
             stroke: None,
+            gradient: None,
             opacity: 1.0,
             visible: true,
             locked: false,

@@ -392,6 +392,12 @@ impl SharedCanvas {
             .map(|(index, _)| index)
     }
 
+    /// Whether [`Self::render`] would find a free target now. Lets callers
+    /// skip preparing a frame that could not be drawn.
+    pub fn can_render(&mut self) -> bool {
+        self.free_slot().is_some()
+    }
+
     /// Render one frame into a free target and publish it.
     ///
     /// `draw` receives the target view and must submit its GPU work on

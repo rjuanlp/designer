@@ -1,6 +1,8 @@
 //! The application shell: navigation, the design workspace and its panels.
 
+mod arrange_view;
 mod benchmark_run;
+mod color_view;
 mod component_view;
 mod dialogs;
 mod floating;
@@ -324,6 +326,14 @@ pub struct Shell {
     text_ctx: RefCell<designer_render::RenderContext>,
     /// The open font picker.
     font_picker: Option<font_view::FontPicker>,
+    /// The open color palette.
+    picker: Option<color_view::Picker>,
+    /// Room left between arranged layers, and its field.
+    arrange_gap: f64,
+    arrange_field: Option<gpui::Entity<crate::text_field::view::FieldView>>,
+    /// The page and the layers the drag preview was worked out from, if
+    /// they may be moved in it directly.
+    drag_base: Option<(SharedPage, Vec<NodeId>)>,
     /// The online font catalog, loaded on first use.
     catalog: font_view::Catalog,
     /// Catalog family being downloaded.
@@ -584,6 +594,10 @@ impl Shell {
             text_press: None,
             text_ctx: RefCell::default(),
             font_picker: None,
+            picker: None,
+            arrange_gap: arrange_view::DEFAULT_GAP,
+            arrange_field: None,
+            drag_base: None,
             catalog: font_view::Catalog::default(),
             font_download: None,
             preview: None,
@@ -1192,7 +1206,7 @@ impl Shell {
             self.close_dialog(window, cx);
             return;
         }
-        if self.scrub_cancel(cx) {
+        if self.cancel_pick(window, cx) || self.scrub_cancel(cx) {
             return;
         }
         if self.path_edit.is_some() || !self.pen.anchors.is_empty() {
@@ -1746,7 +1760,9 @@ impl Shell {
             return;
         }
         let state = PrototypeStateId(id);
-        let fill = node.fill.map(|mut color| {
+        // A gradient has no single color to change: it fades instead.
+        let plain = node.fill.filter(|_| node.gradient.is_none());
+        let fill = plain.map(|mut color| {
             let shift: i16 = if trigger == PrototypeTrigger::Hover {
                 36
             } else {
@@ -1757,10 +1773,7 @@ impl Shell {
             color.b = (i16::from(color.b) + shift).clamp(0, 255) as u8;
             FillOverride::Set(color)
         });
-        let opacity = node
-            .fill
-            .is_none()
-            .then_some((node.opacity * 0.72).max(0.12));
+        let opacity = plain.is_none().then_some((node.opacity * 0.72).max(0.12));
         let mut prototype = page.prototype.clone();
         let name = match trigger {
             PrototypeTrigger::Hover => format!("Al pasar {id}"),
@@ -1961,17 +1974,40 @@ impl Shell {
     /// Show the result of the drags in progress for the latest pointer.
     fn preview_drags(&mut self) {
         self.preview_scrub();
+        self.preview_pick();
         let Some(point) = self.dragged_to.take() else {
             return;
         };
         if self.drag.is_none() {
             return;
         }
-        // An invalid preview is simply not shown; the commit reports it.
-        self.preview = self
-            .pointer_operations(point, false)
-            .and_then(|operations| self.session.document().transact(&operations).ok())
-            .map(|(document, _)| document);
+        let operations = self.pointer_operations(point, false);
+        let moved = |operation: &Operation| match operation {
+            Operation::SetBounds { node, .. } => Some(*node),
+            _ => None,
+        };
+        let base = operations.as_ref().and_then(|operations| {
+            let nodes: Option<Vec<_>> = operations.iter().map(moved).collect();
+            let mut pages = self.session.document().pages.iter();
+            Some((pages.find(|page| page.id == self.page)?.clone(), nodes?))
+        });
+        let same = match (&base, &self.drag_base) {
+            (Some((page, nodes)), Some((known, before))) => page.is_same(known) && nodes == before,
+            _ => false,
+        };
+        // Moving the same layers a bit further needs no new transaction.
+        let shifted = same
+            && match (&mut self.preview, &operations) {
+                (Some(preview), Some(operations)) => preview.shift(operations),
+                _ => false,
+            };
+        if !shifted {
+            // An invalid preview is simply not shown; the commit reports it.
+            self.preview = operations
+                .and_then(|operations| self.session.document().transact(&operations).ok())
+                .map(|(document, _)| document);
+        }
+        self.drag_base = base;
         self.touch();
     }
 
@@ -3082,6 +3118,7 @@ impl Shell {
             .editing_text()
             .then(|| (cx.entity(), self.text_focus.clone()));
         let (generation, view_epoch) = (self.generation, self.view_epoch);
+        let changing = self.preview.is_some() || self.animation.is_playing();
         let host = self.canvas.clone();
         let assets = self.session.document().assets.clone();
         let vello_canvas = canvas(
@@ -3106,7 +3143,7 @@ impl Shell {
                     height,
                 );
                 match host.frame(
-                    &page, &assets, &overlay, generation, view_epoch, width, height,
+                    &page, &assets, &overlay, changing, generation, view_epoch, width, height,
                 ) {
                     Ok(result) => {
                         if let Some(frame) = result.frame {
@@ -3333,6 +3370,9 @@ impl Render for Shell {
         self.sync_style_fields(window, cx);
         self.sync_page_field(window, cx);
         self.sync_canvas_field(window, cx);
+        self.sync_arrange_field(window, cx);
+        self.sync_picker(window, cx);
+        self.keep_text_focus(window, cx);
         // Under the opaque start screen there is nothing to draw.
         let shown = !self.splash.covers();
         let content = shown.then(|| {
@@ -3348,6 +3388,7 @@ impl Render for Shell {
             .layer_menu_view(window, &palette, cx)
             .or_else(|| self.page_menu_view(window, &palette, cx));
         let dragged = self.dragged_label(&palette);
+        let picker = self.picker_view(&palette, cx).filter(|_| shown);
         let dialog = if shown {
             self.dialog_view(window, &palette, cx)
         } else {
@@ -3444,6 +3485,7 @@ impl Render for Shell {
             .children(menu)
             .children(layer_menu)
             .children(dragged)
+            .children(picker)
             .children(dialog)
             .children(splash)
     }

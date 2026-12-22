@@ -460,12 +460,12 @@ impl Shell {
             (
                 StyleSlot::Fill,
                 strings::FILL_STYLE,
-                inspector::Field::Fill.available(node) && node.fill.is_some(),
+                node.styles.get(StyleSlot::Fill).is_some(),
             ),
             (
                 StyleSlot::Stroke,
                 strings::STROKE_STYLE,
-                node.stroke.is_some(),
+                node.styles.get(StyleSlot::Stroke).is_some(),
             ),
             (
                 StyleSlot::Text,

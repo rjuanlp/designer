@@ -102,6 +102,36 @@ pub enum Icon {
     ZoomOut,
     /// Fit the content in view.
     ZoomFit,
+    /// A plain color.
+    FillSolid,
+    /// A gradient along a line.
+    GradientLinear,
+    /// A gradient from the center.
+    GradientRadial,
+    /// A gradient around the center.
+    GradientAngular,
+    /// A gradient with colors placed freely.
+    GradientFree,
+    /// Line up layers at the left.
+    LayersLeft,
+    /// Line up the middles of layers, side to side.
+    LayersCenterX,
+    /// Line up layers at the right.
+    LayersRight,
+    /// Line up layers at the top.
+    LayersTop,
+    /// Line up the middles of layers, top to bottom.
+    LayersCenterY,
+    /// Line up layers at the bottom.
+    LayersBottom,
+    /// Put layers in a row.
+    LineRow,
+    /// Put layers in a column.
+    LineColumn,
+    /// Leave the same room between layers, side to side.
+    SpreadX,
+    /// Leave the same room between layers, top to bottom.
+    SpreadY,
     /// Align text to the left.
     AlignLeft,
     /// Center text.
@@ -170,7 +200,22 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 78] = [
+    pub const ALL: [Self; 93] = [
+        Self::FillSolid,
+        Self::GradientLinear,
+        Self::GradientRadial,
+        Self::GradientAngular,
+        Self::GradientFree,
+        Self::LayersLeft,
+        Self::LayersCenterX,
+        Self::LayersRight,
+        Self::LayersTop,
+        Self::LayersCenterY,
+        Self::LayersBottom,
+        Self::LineRow,
+        Self::LineColumn,
+        Self::SpreadX,
+        Self::SpreadY,
         Self::Settings,
         Self::Close,
         Self::ChevronDown,
@@ -385,11 +430,11 @@ impl Icon {
             Self::ChevronUp => ("icons/chevron-up.svg", r#"<path d="M4 10 8 6 12 10"/>"#),
             Self::KeyFull => (
                 "icons/key-full.svg",
-                r#"<path d="M8 1.500 14.500 8 8 14.500 1.500 8Z" fill="black"/>"#,
+                r#"<path d="M8 1.5 14.5 8 8 14.5 1.5 8Z" fill="black"/>"#,
             ),
             Self::KeyEmpty => (
                 "icons/key-empty.svg",
-                r#"<path d="M8 1.500 14.500 8 8 14.500 1.500 8Z"/>"#,
+                r#"<path d="M8 1.5 14.5 8 8 14.5 1.5 8Z"/>"#,
             ),
             Self::Key => (
                 "icons/key.svg",
@@ -467,6 +512,66 @@ impl Icon {
             Self::ZoomFit => (
                 "icons/zoom-fit.svg",
                 r#"<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>"#,
+            ),
+            Self::FillSolid => (
+                "icons/fill-solid.svg",
+                r##"<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="#000" stroke="none"/>"##,
+            ),
+            Self::GradientLinear => (
+                "icons/gradient-linear.svg",
+                r##"<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M3 3h3v10H3Z" fill="#000" stroke="none"/><path d="M6 3h3v10H6Z" fill="#000" stroke="none" opacity="0.55"/><path d="M9 3h2v10H9Z" fill="#000" stroke="none" opacity="0.25"/>"##,
+            ),
+            Self::GradientRadial => (
+                "icons/gradient-radial.svg",
+                r##"<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="4" fill="#000" stroke="none" opacity="0.35"/><circle cx="8" cy="8" r="2" fill="#000" stroke="none"/>"##,
+            ),
+            Self::GradientAngular => (
+                "icons/gradient-angular.svg",
+                r##"<circle cx="8" cy="8" r="5.5"/><path d="M8 8V2.5A5.5 5.5 0 0 1 13.5 8Z" fill="#000" stroke="none"/><path d="M8 8h5.5A5.5 5.5 0 0 1 8 13.5Z" fill="#000" stroke="none" opacity="0.4"/>"##,
+            ),
+            Self::GradientFree => (
+                "icons/gradient-free.svg",
+                r##"<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><circle cx="6" cy="6" r="1.6" fill="#000" stroke="none"/><circle cx="11" cy="7.5" r="1.3" fill="#000" stroke="none" opacity="0.6"/><circle cx="7" cy="11" r="1.3" fill="#000" stroke="none" opacity="0.4"/>"##,
+            ),
+            Self::LayersLeft => (
+                "icons/layers-left.svg",
+                r##"<path d="M2.5 2v12M5 4h8v3H5ZM5 9.5h5v3H5Z"/>"##,
+            ),
+            Self::LayersCenterX => (
+                "icons/layers-center-x.svg",
+                r##"<path d="M8 2v2M8 7v2.5M8 12.5v1.5M4 4h8v3H4ZM5.5 9.5h5v3h-5Z"/>"##,
+            ),
+            Self::LayersRight => (
+                "icons/layers-right.svg",
+                r##"<path d="M13.5 2v12M3 4h8v3H3ZM6 9.5h5v3H6Z"/>"##,
+            ),
+            Self::LayersTop => (
+                "icons/layers-top.svg",
+                r##"<path d="M2 2.5h12M4 5v8h3V5ZM9.5 5v5h3V5Z"/>"##,
+            ),
+            Self::LayersCenterY => (
+                "icons/layers-center-y.svg",
+                r##"<path d="M2 8h2M7 8h2.5M12.5 8h1.5M4 4v8h3V4ZM9.5 5.5v5h3v-5Z"/>"##,
+            ),
+            Self::LayersBottom => (
+                "icons/layers-bottom.svg",
+                r##"<path d="M2 13.5h12M4 3v8h3V3ZM9.5 6v5h3V6Z"/>"##,
+            ),
+            Self::LineRow => (
+                "icons/line-row.svg",
+                r##"<path d="M1.5 5.5h3v5h-3ZM6.5 5.5h3v5h-3ZM11.5 5.5h3v5h-3Z"/>"##,
+            ),
+            Self::LineColumn => (
+                "icons/line-column.svg",
+                r##"<path d="M5.5 1.5h5v3h-5ZM5.5 6.5h5v3h-5ZM5.5 11.5h5v3h-5Z"/>"##,
+            ),
+            Self::SpreadX => (
+                "icons/spread-x.svg",
+                r##"<path d="M2 2v12M14 2v12M6.5 4.5h3v7h-3Z"/>"##,
+            ),
+            Self::SpreadY => (
+                "icons/spread-y.svg",
+                r##"<path d="M2 2h12M2 14h12M4.5 6.5h7v3h-7Z"/>"##,
             ),
             Self::AlignLeft => (
                 "icons/align-left.svg",

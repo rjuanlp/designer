@@ -730,14 +730,16 @@ pub const VARIANTS: &str = "Propiedades";
 pub const COMPONENTS: &str = "Componentes y estilos";
 pub const SHOW_COMPONENTS: &str = "Mostrar componentes y estilos";
 pub const HIDE_COMPONENTS: &str = "Ocultar componentes y estilos";
-pub const LIBRARY_EMPTY: &str = "Este documento aún no tiene componentes ni estilos.";
-pub const LIBRARY_EMPTY_HINT: &str = "Selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K), o crea un estilo desde el relleno o el texto de una capa.";
+pub const LIBRARY_EMPTY: &str = "Lo que cambias una vez y se actualiza en todo el documento.";
+pub const LIBRARY_EMPTY_HINT: &str = "Para repetir una pieza, selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K). Para repetir un color, guárdalo desde la paleta.";
 pub const LIBRARY_COMPONENTS: &str = "Componentes";
-pub const LIBRARY_NO_COMPONENTS: &str = "Sin componentes.";
-pub const LIBRARY_COLORS: &str = "Estilos de color";
-pub const LIBRARY_NO_COLORS: &str = "Sin estilos de color.";
-pub const LIBRARY_TEXTS: &str = "Estilos de texto";
-pub const LIBRARY_NO_TEXTS: &str = "Sin estilos de texto.";
+pub const LIBRARY_NO_COMPONENTS: &str = "Un componente es una pieza que repites, como un botón: al cambiar el original cambian sus copias.";
+pub const LIBRARY_COLORS: &str = "Colores guardados";
+pub const LIBRARY_NO_COLORS: &str =
+    "Guarda un color desde la paleta: al cambiarlo aquí, cambia en todas las capas que lo usan.";
+pub const LIBRARY_TEXTS: &str = "Textos guardados";
+pub const LIBRARY_NO_TEXTS: &str =
+    "Guarda la fuente y el tamaño de un texto para que varios los compartan.";
 pub const LIBRARY_MISSING: &str = "Dependencias perdidas";
 pub const LIBRARY_MISSING_HINT: &str =
     "Estas instancias siguen a un componente que ya no existe; conservan su último contenido.";
@@ -745,11 +747,52 @@ pub const LIBRARY_OVERRIDES: &str = "Instancias con cambios";
 pub const GO_TO_LAYER: &str = "Mostrar en el lienzo";
 pub const DELETE_STYLE: &str = "Eliminar estilo";
 pub const UPDATE_TEXT_STYLE: &str = "Tomar el estilo del texto seleccionado";
-pub const FILL_STYLE: &str = "Estilo relleno";
-pub const STROKE_STYLE: &str = "Estilo trazo";
-pub const TEXT_STYLE: &str = "Estilo texto";
-pub const CREATE_STYLE: &str = "Crear estilo con este valor";
-pub const UNLINK_STYLE: &str = "Desvincular estilo";
+pub const FILL_STYLE: &str = "Color guardado";
+pub const STROKE_STYLE: &str = "Trazo guardado";
+pub const TEXT_STYLE: &str = "Texto guardado";
+pub const CREATE_STYLE: &str = "Guardar para usarlo en otras capas";
+pub const UNLINK_STYLE: &str = "Dejar de seguirlo";
+pub const OPEN_PALETTE: &str = "Abrir la paleta";
+pub const PAGE_COLORS: &str = "Colores de la página";
+pub const SAVED_COLORS: &str = "Colores guardados";
+pub const SAVE_COLOR: &str = "Guardar este color";
+pub const COLOR_OPACITY: &str = "Opacidad del color";
+pub const FILL_SOLID: &str = "Color liso";
+pub const GRADIENT_ADD: &str = "Añadir un color";
+pub const GRADIENT_ADD_HERE: &str =
+    "Pulsa para añadir un color; arrastra los que hay para moverlos";
+pub const GRADIENT_REMOVE: &str = "Quitar este color";
+pub const GRADIENT_ANGLE: &str = "Girar el degradado (Mayús: de 15 en 15 grados)";
+pub const ARRANGE: &str = "Alinear y repartir";
+pub const ARRANGE_GAP: &str = "Separación";
+pub const ARRANGE_GAP_HINT: &str = "Espacio entre las capas de una fila o columna";
+pub const ALIGN_LEFT: &str = "Alinear a la izquierda";
+pub const ALIGN_CENTER_X: &str = "Centrar en horizontal";
+pub const ALIGN_RIGHT: &str = "Alinear a la derecha";
+pub const ALIGN_TOP: &str = "Alinear arriba";
+pub const ALIGN_CENTER_Y: &str = "Centrar en vertical";
+pub const ALIGN_BOTTOM: &str = "Alinear abajo";
+pub const LINE_UP_ROW: &str = "Poner en fila, centradas";
+pub const LINE_UP_COLUMN: &str = "Poner en columna, centradas";
+pub const SPREAD_X: &str = "Repartir a lo ancho con el mismo espacio";
+pub const SPREAD_Y: &str = "Repartir a lo alto con el mismo espacio";
+pub const FONT_LAYER_GONE: &str = "el texto ya no existe";
+
+/// The name of a kind of gradient.
+pub fn gradient_name(kind: designer_core::GradientKind) -> &'static str {
+    use designer_core::GradientKind;
+    match kind {
+        GradientKind::Linear => "Degradado lineal",
+        GradientKind::Radial => "Degradado radial",
+        GradientKind::Angular => "Degradado angular",
+        GradientKind::Free => "Degradado personalizado",
+    }
+}
+
+/// Which color of a gradient is being edited.
+pub fn gradient_color(number: usize, count: usize) -> String {
+    format!("Color {number} de {count}")
+}
 
 /// A component's page and how many instances use it.
 pub fn library_place(page: &str, instances: usize) -> String {

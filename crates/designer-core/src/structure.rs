@@ -195,6 +195,7 @@ pub(crate) fn group(
             bounds: area.translated(-to.0, -to.1),
             fill: None,
             stroke: None,
+            gradient: None,
             opacity: 1.0,
             visible: true,
             locked: false,

@@ -11,7 +11,20 @@
   the canvas color is shown while no layer is selected.
 - Drag layers in large documents without repeating the work of every page on
   each mouse event.
-- New MCP operations: `move_node`, `group_nodes`, `ungroup_node`,
+- Fix choosing a font for a text that was still being typed, which failed with
+  "Valor no válido" for every font.
+- Choose colors in a palette for fills, strokes, the canvas, saved colors and
+  prototype states: shades, hue, opacity, base colors, the page's colors and
+  the saved ones.
+- Fill layers with linear, radial, angular and custom gradients of 2 to 16
+  colors, each with its opacity. In a custom gradient every color is dragged
+  to its place, in the palette or on the layer. Write `.dsg` schema 8;
+  versions 1 to 7 still open.
+- Align several layers and lay them out in a centered row or column with a
+  gap, or spread them evenly.
+- Repaint only the moving layers while dragging on pages with many layers.
+- Explain what components and saved styles are for in their panel.
+- New MCP operations: `set_gradient`, `move_node`, `group_nodes`, `ungroup_node`,
   `duplicate_page`, `reorder_page` and `set_page_background`.
 
 ## 0.1.0-preview.2 — 2026-12-21

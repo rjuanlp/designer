@@ -147,6 +147,7 @@ fn layer(id: NodeId, name: String, kind: NodeKind, bounds: Rect, fill: Option<Co
         bounds,
         fill,
         stroke: None,
+        gradient: None,
         opacity: 1.0,
         visible: true,
         locked: false,

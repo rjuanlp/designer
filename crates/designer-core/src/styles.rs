@@ -146,6 +146,7 @@ pub(crate) fn apply(nodes: &mut [Node], styles: &Styles) {
     for node in nodes {
         if let Some(style) = node.styles.fill.and_then(|id| styles.colors.get(&id)) {
             node.fill = Some(style.color);
+            node.gradient = None;
         }
         if let (Some(style), Some(stroke)) = (
             node.styles.stroke.and_then(|id| styles.colors.get(&id)),

@@ -338,6 +338,13 @@ fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {
     } else {
         target.opacity = interpolate(target.opacity, source.opacity, progress);
     }
+    if target.gradient != source.gradient {
+        target.gradient = crate::gradient::between_fills(
+            (target.fill, target.gradient.as_ref()),
+            (source.fill, source.gradient.as_ref()),
+            progress,
+        );
+    }
     if target.fill != source.fill {
         target.fill = interpolate_fill(target.fill, source.fill, progress);
     }
@@ -355,6 +362,9 @@ fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {
 fn apply_override(node: &mut Node, change: &NodeOverride) {
     if let Some(bounds) = change.bounds {
         node.bounds = bounds;
+    }
+    if change.fill.is_some() {
+        node.gradient = None;
     }
     match change.fill {
         Some(FillOverride::Set(fill)) => node.fill = Some(fill),
@@ -458,6 +468,7 @@ mod tests {
                 kind: NodeKind::Rectangle { corner_radius: 0.0 },
                 bounds: Rect::new(0.0, 0.0, 100.0, 80.0),
                 fill: Some(Color::rgb(0, 0, 0)),
+                gradient: None,
                 opacity: 1.0,
                 visible: true,
                 locked: false,
@@ -530,6 +541,7 @@ mod tests {
             kind: NodeKind::Group,
             bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
             fill: None,
+            gradient: None,
             opacity: 1.0,
             visible: true,
             locked: false,

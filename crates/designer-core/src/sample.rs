@@ -39,6 +39,7 @@ fn node(ids: &mut Ids, name: &str, kind: NodeKind, bounds: Rect, fill: Option<Co
         kind,
         bounds,
         fill,
+        gradient: None,
         opacity: 1.0,
         visible: true,
         locked: false,

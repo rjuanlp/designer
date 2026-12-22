@@ -106,9 +106,9 @@ impl Field {
                 .layout
                 .auto
                 .map_or_else(String::new, |a| padding_label(a.padding)),
-            Self::StrokeColor => node.stroke.map_or_else(String::new, |s| {
-                format!("{}{:02X}", s.color.hex(), s.color.a)
-            }),
+            Self::StrokeColor => node
+                .stroke
+                .map_or_else(String::new, |s| color_text(s.color)),
             Self::StrokeWidth => node.stroke.map_or_else(String::new, |s| number(s.width)),
             Self::Name => node.name.clone(),
             Self::X => number(node.bounds.x),
@@ -123,13 +123,10 @@ impl Field {
                 }
             }
             Self::Opacity => number(node.opacity * 100.0),
-            Self::Fill => node.fill.map_or_else(String::new, |c| {
-                if c.a == 255 {
-                    c.hex()
-                } else {
-                    format!("{}{:02X}", c.hex(), c.a)
-                }
-            }),
+            Self::Fill => match &node.gradient {
+                Some(gradient) => crate::strings::gradient_name(gradient.kind).into(),
+                None => node.fill.map_or_else(String::new, color_text),
+            },
             Self::Visible => node.visible.to_string(),
             Self::Locked => node.locked.to_string(),
             Self::Clips => matches!(
@@ -296,6 +293,15 @@ pub(crate) fn parse_line_height(input: &str) -> Option<LineHeight> {
         (1.0..=10000.0)
             .contains(&value)
             .then_some(LineHeight::Pixels(value))
+    }
+}
+
+/// A color as typed in a field: the opacity only when it has some.
+pub(crate) fn color_text(color: Color) -> String {
+    if color.a == 255 {
+        color.hex()
+    } else {
+        format!("{}{:02X}", color.hex(), color.a)
     }
 }
 

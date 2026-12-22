@@ -98,7 +98,7 @@ fn the_sample_document_round_trips_with_stable_identifiers() {
 }
 
 #[test]
-fn writer_marks_the_schema_as_version_seven() {
+fn writer_marks_the_schema_as_version_eight() {
     let bytes = dsg::to_bytes(&sample_document()).expect("writes");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("archive");
     let mut manifest = String::new();
@@ -108,7 +108,7 @@ fn writer_marks_the_schema_as_version_seven() {
         .read_to_string(&mut manifest)
         .expect("manifest text");
     let manifest: serde_json::Value = serde_json::from_str(&manifest).expect("manifest json");
-    assert_eq!(manifest["schema_version"], 7);
+    assert_eq!(manifest["schema_version"], 8);
 }
 
 #[test]
@@ -258,13 +258,13 @@ fn damaged_and_foreign_files_are_refused() {
     let future = archive(&[
         (
             "manifest.json",
-            br#"{"format":"designer-dsg","schema_version":8}"#,
+            br#"{"format":"designer-dsg","schema_version":9}"#,
         ),
         ("document.json", &good),
     ]);
     assert!(matches!(
         dsg::from_bytes(&future),
-        Err(DsgError::UnsupportedVersion(8))
+        Err(DsgError::UnsupportedVersion(9))
     ));
 }
 
@@ -338,7 +338,7 @@ fn unsafe_entry_names_and_oversized_manifests_are_refused() {
 }
 
 #[test]
-fn version_four_defaults_strokes_and_writes_version_seven() {
+fn version_four_defaults_strokes_and_writes_version_eight() {
     let document = sample_document();
     let bytes = archive(&[
         (
@@ -359,6 +359,35 @@ fn version_four_defaults_strokes_and_writes_version_seven() {
         .unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&manifest).unwrap()["schema_version"],
-        7
+        8
     );
+}
+
+#[test]
+fn gradients_survive_save_and_open() {
+    use designer_core::{Color, Gradient, GradientKind, Operation};
+    let document = designer_core::sample_document();
+    let page = &document.pages[0];
+    let node = page
+        .nodes
+        .iter()
+        .find(|node| node.fill.is_some())
+        .expect("a filled layer");
+    let mut gradient = Gradient::between(
+        GradientKind::Free,
+        30.0,
+        Color::rgb(250, 10, 20),
+        Color::rgb(10, 20, 250),
+    );
+    gradient.stops[0].color.a = 90;
+    gradient.stops[1].x = 0.25;
+    let (document, _) = document
+        .transact(&[Operation::SetGradient {
+            page: page.id,
+            node: node.id,
+            gradient,
+        }])
+        .unwrap();
+    let opened = dsg::from_bytes(&dsg::to_bytes(&document).unwrap()).unwrap();
+    assert_eq!(opened, document);
 }

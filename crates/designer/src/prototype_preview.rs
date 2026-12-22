@@ -255,6 +255,7 @@ mod tests {
                 kind: NodeKind::Rectangle { corner_radius: 0.0 },
                 bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
                 fill: Some(Color::rgb(10, 10, 10)),
+                gradient: None,
                 opacity: 1.0,
                 visible: true,
                 locked: false,

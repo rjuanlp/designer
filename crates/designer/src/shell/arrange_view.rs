@@ -1,0 +1,212 @@
+//! The inspector section that lines up and spaces the selected layers.
+use super::*;
+use crate::arrange::{self, Align, Axis};
+use crate::text_field::view::FieldView;
+use std::collections::HashSet;
+
+/// Room between layers until the user chooses another.
+pub(super) const DEFAULT_GAP: f64 = 16.0;
+/// With more layers, finding out how they are arranged on each frame would
+/// slow the interface down.
+const MOST_MEASURED: usize = 64;
+/// Largest room between layers.
+const MAX_GAP: f64 = 100_000.0;
+
+impl Shell {
+    fn arranged(&self) -> HashSet<NodeId> {
+        self.selected_nodes().into_iter().collect()
+    }
+
+    /// Whether the selection could be arranged now.
+    fn can_arrange(&self) -> bool {
+        self.selection.is_some()
+            && self.screen.edits()
+            && !self.showing_moment()
+            && !self.editing_text()
+    }
+
+    fn arrange(
+        &mut self,
+        operations: impl FnOnce(&Page, &HashSet<NodeId>) -> Vec<Operation>,
+        cx: &mut Context<Self>,
+    ) {
+        let chosen = self.arranged();
+        let operations = match self.session.document().page(self.page) {
+            Some(page) => operations(page, &chosen),
+            None => return,
+        };
+        self.apply_edit(&operations, cx);
+    }
+
+    /// The room to show: the one the layers have, or the one they would get.
+    fn shown_gap(&self) -> f64 {
+        let chosen = self.arranged();
+        let current = self
+            .current_page()
+            .filter(|_| chosen.len() <= MOST_MEASURED)
+            .and_then(|page| arrange::current(page, &chosen));
+        match current {
+            Some((_, Some(gap))) => gap,
+            _ => self.arrange_gap,
+        }
+    }
+
+    /// Change the room between the layers, moving them if they already are
+    /// in a row or a column.
+    fn commit_gap(&mut self, text: &str, cx: &mut Context<Self>) -> String {
+        let gap = text.trim().replace(',', ".").parse::<f64>().ok();
+        match gap.filter(|gap| gap.is_finite() && gap.abs() <= MAX_GAP) {
+            Some(gap) => {
+                self.arrange_gap = gap;
+                self.arrange(
+                    |page, chosen| match arrange::current(page, chosen) {
+                        Some((axis, _)) => arrange::line_up(page, chosen, axis, gap),
+                        None => Vec::new(),
+                    },
+                    cx,
+                );
+            }
+            None => {
+                self.status = Some(strings::INVALID_PROPERTY.into());
+                cx.notify();
+            }
+        }
+        crate::inspector::number(self.shown_gap())
+    }
+
+    pub(super) fn sync_arrange_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_arrange() || !self.many_selected() {
+            self.arrange_field = None;
+            return;
+        }
+        let palette = self.palette();
+        let value = crate::inspector::number(self.shown_gap());
+        if let Some(view) = &self.arrange_field {
+            view.update(cx, |view, _| view.sync(value, palette));
+            return;
+        }
+        let shell = cx.weak_entity();
+        let nudged = shell.clone();
+        self.arrange_field = Some(cx.new(|cx| {
+            FieldView::new(value, palette, window, cx, move |text, _, cx| {
+                shell
+                    .update(cx, |this, cx| this.commit_gap(&text, cx))
+                    .unwrap_or(text)
+            })
+            .with_nudge(move |delta, shift, _, cx| {
+                nudged
+                    .update(cx, |this, cx| {
+                        let step = if shift { 10.0 } else { 1.0 };
+                        let gap = this.shown_gap() + delta * step;
+                        this.commit_gap(&crate::inspector::number(gap), cx)
+                    })
+                    .ok()
+            })
+            .with_inset(metrics::SPACE_S)
+        }));
+    }
+
+    /// Aligning, lining up and spacing the selected layers.
+    pub(super) fn arrange_section(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.can_arrange() {
+            return None;
+        }
+        let page = self.current_page()?;
+        let chosen = self.arranged();
+        let many = chosen.len() > 1;
+        if chosen.len() <= MOST_MEASURED && !arrange::can_align(page, &chosen) {
+            return None;
+        }
+        let row = || div().flex().items_center().gap(px(2.0));
+        let aligns = [
+            (Align::Left, Icon::LayersLeft, strings::ALIGN_LEFT),
+            (Align::CenterX, Icon::LayersCenterX, strings::ALIGN_CENTER_X),
+            (Align::Right, Icon::LayersRight, strings::ALIGN_RIGHT),
+            (Align::Top, Icon::LayersTop, strings::ALIGN_TOP),
+            (Align::CenterY, Icon::LayersCenterY, strings::ALIGN_CENTER_Y),
+            (Align::Bottom, Icon::LayersBottom, strings::ALIGN_BOTTOM),
+        ];
+        let aligns = row()
+            .justify_between()
+            .children(aligns.map(|(to, icon, label)| {
+                command(
+                    label,
+                    icon,
+                    label,
+                    true,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.arrange(|page, chosen| arrange::align(page, chosen, to), cx);
+                    }),
+                )
+            }));
+        let mut rows = vec![aligns.into_any_element()];
+        if many {
+            let lines = [
+                (Axis::Row, Icon::LineRow, strings::LINE_UP_ROW),
+                (Axis::Column, Icon::LineColumn, strings::LINE_UP_COLUMN),
+            ]
+            .map(|(axis, icon, label)| {
+                command(
+                    label,
+                    icon,
+                    label,
+                    true,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        let gap = this.arrange_gap;
+                        this.arrange(|page, chosen| arrange::line_up(page, chosen, axis, gap), cx);
+                    }),
+                )
+            });
+            let spreads = [
+                (Axis::Row, Icon::SpreadX, strings::SPREAD_X),
+                (Axis::Column, Icon::SpreadY, strings::SPREAD_Y),
+            ]
+            .map(|(axis, icon, label)| {
+                command(
+                    label,
+                    icon,
+                    label,
+                    chosen.len() > 2,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.arrange(|page, chosen| arrange::spread(page, chosen, axis), cx);
+                    }),
+                )
+            });
+            rows.push(
+                row()
+                    .justify_between()
+                    .children(lines)
+                    .children(spreads)
+                    .into_any_element(),
+            );
+            rows.extend(self.arrange_field.as_ref().map(|field| {
+                div()
+                    .id("arrange-gap")
+                    .flex()
+                    .items_center()
+                    .gap(px(metrics::SPACE_S))
+                    .tooltip(tooltip(strings::ARRANGE_GAP_HINT, palette))
+                    .child(
+                        muted(strings::ARRANGE_GAP, palette)
+                            .flex_1()
+                            .text_size(px(metrics::TEXT_S)),
+                    )
+                    .child(div().w(px(84.0)).child(field.clone()))
+                    .into_any_element()
+            }));
+        }
+        Some(inspector_view::section(
+            strings::ARRANGE,
+            None,
+            rows,
+            palette,
+        ))
+    }
+}

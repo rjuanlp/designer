@@ -148,6 +148,7 @@ mod tests {
             bounds: Rect::new(100.0, 50.0, 400.0, 400.0),
             fill: Some(Color::rgb(255, 255, 255)),
             stroke: None,
+            gradient: None,
             opacity: 1.0,
             visible: true,
             locked: false,

@@ -3,7 +3,9 @@
 //! The display list is pure data, so paint order, visibility and transforms
 //! can be tested without a GPU.
 
-use designer_core::{Color, Node, NodeId, NodeKind, Page, PathData, PathSegment, Rect};
+use designer_core::{
+    Color, Gradient, GradientKind, Node, NodeId, NodeKind, Page, PathData, PathSegment, Rect,
+};
 use vello::{
     Scene,
     kurbo::{
@@ -92,8 +94,10 @@ pub struct DrawItem {
     pub bounds: Rect,
     /// Geometry.
     pub shape: Shape,
-    /// Fill color.
+    /// Fill color; the first one of a gradient.
     pub fill: Color,
+    /// Gradient painted instead of the color.
+    pub gradient: Option<Gradient>,
     /// Outline width when this item paints a stroke instead of a fill.
     pub stroke_width: Option<f64>,
 }
@@ -173,6 +177,22 @@ fn fill_with_opacity(mut fill: Color, opacity: f64) -> Option<Color> {
     (fill.a != 0).then_some(fill)
 }
 
+/// What a node is filled with at an opacity, if any of it shows.
+fn paint_with_opacity(node: &Node, opacity: f64) -> Option<(Color, Option<Gradient>)> {
+    let Some(gradient) = &node.gradient else {
+        return Some((fill_with_opacity(node.fill?, opacity)?, None));
+    };
+    let faded = gradient.map_colors(|color| Color {
+        a: (f64::from(color.a) * opacity).round() as u8,
+        ..color
+    });
+    faded
+        .stops
+        .iter()
+        .any(|stop| stop.color.a != 0)
+        .then(|| (faded.first_color(), Some(faded)))
+}
+
 fn collect(
     node: &Node,
     origin: (f64, f64),
@@ -188,21 +208,19 @@ fn collect(
         return;
     }
     let bounds = node.bounds.translated(origin.0, origin.1);
-    if let (Some(shape), Some(fill)) = (
-        shape_of(node),
-        (if matches!(node.kind, NodeKind::Image { .. }) {
-            Some(Color::rgb(255, 255, 255))
-        } else {
-            node.fill
-        })
-        .and_then(|fill| fill_with_opacity(fill, opacity)),
-    ) {
+    let paint = if matches!(node.kind, NodeKind::Image { .. }) {
+        fill_with_opacity(Color::rgb(255, 255, 255), opacity).map(|fill| (fill, None))
+    } else {
+        paint_with_opacity(node, opacity)
+    };
+    if let (Some(shape), Some((fill, gradient))) = (shape_of(node), paint) {
         items.push(DrawItem {
             clips: clips.clone(),
             node: node.id,
             bounds,
             shape,
             fill,
+            gradient,
             stroke_width: None,
         });
     }
@@ -236,6 +254,7 @@ fn collect(
                 shape
             },
             fill,
+            gradient: None,
             stroke_width: Some(stroke.width),
         });
     }
@@ -474,10 +493,7 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
     child.or_else(|| {
         let shape = shape_of(node)?;
         ((matches!(node.kind, NodeKind::Image { .. } | NodeKind::Text { .. })
-            || node
-                .fill
-                .and_then(|fill| fill_with_opacity(fill, opacity))
-                .is_some())
+            || paint_with_opacity(node, opacity).is_some())
             && contains(&shape, bounds, x, y))
         .then_some(node.id)
     })
@@ -546,6 +562,78 @@ fn color(color: Color) -> peniko::Color {
     peniko::Color::from_rgba8(color.r, color.g, color.b, color.a)
 }
 
+/// The brush of an item in its own coordinates, and the transform that fits
+/// it to the bounds.
+fn brush(
+    item: &DrawItem,
+    bounds: Rect,
+    context: &mut crate::RenderContext,
+) -> (peniko::Brush, Option<Affine>) {
+    let Some(gradient) = &item.gradient else {
+        return (color(item.fill).into(), None);
+    };
+    let center = Point::new(
+        bounds.x + bounds.width / 2.0,
+        bounds.y + bounds.height / 2.0,
+    );
+    let angle = gradient.angle.to_radians();
+    let (shape, transform) = match gradient.kind {
+        GradientKind::Linear => {
+            let direction = vello::kurbo::Vec2::from_angle(angle);
+            // Long enough for the corners to get the first and last colors.
+            let half = (bounds.width / 2.0 * direction.x).abs()
+                + (bounds.height / 2.0 * direction.y).abs();
+            let (start, end) = (center - direction * half, center + direction * half);
+            (peniko::Gradient::new_linear(start, end), None)
+        }
+        GradientKind::Radial => (
+            peniko::Gradient::new_radial(Point::ZERO, 1.0),
+            Some(
+                Affine::translate(center.to_vec2())
+                    * Affine::scale_non_uniform(
+                        (bounds.width / 2.0).max(f64::EPSILON),
+                        (bounds.height / 2.0).max(f64::EPSILON),
+                    ),
+            ),
+        ),
+        GradientKind::Free => {
+            let side = f64::from(crate::images::FREE_GRADIENT_SIDE);
+            let place = Affine::translate((bounds.x, bounds.y))
+                * Affine::scale_non_uniform(
+                    (bounds.width / side).max(f64::EPSILON),
+                    (bounds.height / side).max(f64::EPSILON),
+                );
+            let picture = peniko::ImageBrush::new(context.images.free_gradient(gradient));
+            return (peniko::Brush::Image(picture), Some(place));
+        }
+        GradientKind::Angular => (
+            peniko::Gradient::new_sweep(Point::ZERO, 0.0, std::f32::consts::TAU),
+            Some(Affine::translate(center.to_vec2()) * Affine::rotate(angle)),
+        ),
+    };
+    let stops: Vec<peniko::ColorStop> = gradient
+        .stops
+        .iter()
+        .map(|stop| (stop.position as f32, color(stop.color)).into())
+        .collect();
+    (shape.with_stops(stops.as_slice()).into(), transform)
+}
+
+/// How many items at the start and at the end of two display lists are the
+/// same, without counting any twice.
+pub fn unchanged_ends(before: &[DrawItem], after: &[DrawItem]) -> (usize, usize) {
+    let start = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let room = before.len().min(after.len()) - start;
+    let end = before
+        .iter()
+        .rev()
+        .zip(after.iter().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    (start, end)
+}
+
 /// Build the Vello scene of a page. The page background is not included; pass
 /// it as the render base color. `selection` adds an outline around one node.
 pub fn page_scene(
@@ -555,13 +643,25 @@ pub fn page_scene(
     assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
     context: &mut crate::RenderContext,
 ) -> Scene {
+    context.keep_images(assets);
+    let mut scene = items_scene(&display_list(page), view, assets, context);
+    draw_overlay(&mut scene, page, view, overlay);
+    scene
+}
+
+/// The Vello scene of some consecutive items of a display list.
+pub fn items_scene(
+    items: &[DrawItem],
+    view: ViewTransform,
+    assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
+    context: &mut crate::RenderContext,
+) -> Scene {
     let mut scene = Scene::new();
-    context.images.prune(assets);
     let transform = view.affine();
     // Consecutive items share their open clips. Opening every ancestor again for
     // each item overflowed the GPU buffers and left large pages blank.
     let mut open: Vec<Rect> = Vec::new();
-    for item in display_list(page) {
+    for item in items {
         let shared = open
             .iter()
             .zip(&item.clips)
@@ -630,6 +730,9 @@ pub fn page_scene(
             }
             scene.pop_layer();
         } else if let Shape::Text { content, style } = &item.shape {
+            // Glyphs are placed from the corner of the box.
+            let own = Rect::new(0.0, 0.0, item.bounds.width, item.bounds.height);
+            let (brush, brush_transform) = brush(item, own, context);
             crate::text::draw(
                 &mut scene,
                 context,
@@ -637,16 +740,22 @@ pub fn page_scene(
                 style,
                 item.bounds,
                 transform,
-                color(item.fill),
+                (&brush, brush_transform),
             );
         } else {
-            scene.fill(Fill::NonZero, transform, color(item.fill), None, &outline);
+            let (brush, brush_transform) = brush(item, item.bounds, context);
+            scene.fill(Fill::NonZero, transform, &brush, brush_transform, &outline);
         }
     }
     for _ in open {
         scene.pop_layer();
     }
+    scene
+}
 
+/// Add the selection and the other marks that are not part of the page.
+pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay: &CanvasOverlay) {
+    let transform = view.affine();
     // Drawn in target pixels so outlines keep their width at any zoom.
     let screen_rect = |bounds: Rect| {
         let left = bounds.x * view.scale + view.offset_x;
@@ -744,5 +853,4 @@ pub fn page_scene(
             &vello::kurbo::Rect::new(p.0 - size, p.1 - size, p.0 + size, p.1 + size),
         );
     }
-    scene
 }

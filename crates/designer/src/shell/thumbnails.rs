@@ -156,6 +156,15 @@ impl Thumbnail {
         cx: &mut App,
     ) {
         let color = hsla(item.fill);
+        // A miniature is too small to need more than the two ends.
+        let paint: gpui::Background = match &item.gradient {
+            Some(gradient) => gpui::linear_gradient(
+                gradient.angle as f32 + 90.0,
+                gpui::linear_color_stop(color, 0.0),
+                gpui::linear_color_stop(hsla(gradient.color_at(1.0)), 1.0),
+            ),
+            None => color.into(),
+        };
         let stroke = item
             .stroke_width
             .map(|width| px(((width * scale) as f32).max(0.5)));
@@ -168,7 +177,7 @@ impl Thumbnail {
                 color,
                 gpui::BorderStyle::Solid,
             )),
-            None => window.paint_quad(gpui::fill(at, color).corner_radii(Corners::all(radius))),
+            None => window.paint_quad(gpui::fill(at, paint).corner_radii(Corners::all(radius))),
         };
         match &item.shape {
             Shape::Rectangle { corner_radius } => {
@@ -310,7 +319,7 @@ fn builder(stroke: Option<Pixels>) -> PathBuilder {
     stroke.map_or_else(PathBuilder::fill, PathBuilder::stroke)
 }
 
-fn hsla(color: Color) -> gpui::Hsla {
+pub(super) fn hsla(color: Color) -> gpui::Hsla {
     gpui::rgba(u32::from_be_bytes([color.r, color.g, color.b, color.a])).into()
 }
 

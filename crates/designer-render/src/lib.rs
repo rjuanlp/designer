@@ -15,6 +15,16 @@ pub struct RenderContext {
     text: text::TextContext,
 }
 
+impl RenderContext {
+    /// Forget the pictures a document no longer has.
+    pub fn keep_images(
+        &mut self,
+        assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
+    ) {
+        self.images.prune(assets);
+    }
+}
+
 use vello::{
     Scene,
     kurbo::{Affine, Circle, Rect},

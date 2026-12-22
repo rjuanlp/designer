@@ -85,33 +85,7 @@ impl Shell {
                 .await;
             this.update(cx, |this, cx| {
                 this.font_download = None;
-                let result = files.and_then(|files| {
-                    let style = this
-                        .session
-                        .document()
-                        .page(page)
-                        .ok_or_else(|| strings::INVALID_PROPERTY.to_owned())
-                        .and_then(|p| {
-                            crate::inspector::operation(
-                                p,
-                                id,
-                                crate::inspector::Field::FontFamily,
-                                &name,
-                            )
-                            .map_err(|()| strings::INVALID_PROPERTY.to_owned())
-                        })?;
-                    let mut operations: Vec<Operation> = files
-                        .into_iter()
-                        .map(|data| Operation::AddFontAsset {
-                            family: name.clone(),
-                            data,
-                        })
-                        .collect();
-                    operations.push(style);
-                    this.session
-                        .apply(&operations)
-                        .map_err(|error| error.to_string())
-                });
+                let result = files.and_then(|files| this.use_font(page, id, &name, files, cx));
                 this.status = Some(
                     match result {
                         Ok(_) => strings::font_embedded(&name),
@@ -124,6 +98,49 @@ impl Shell {
             .ok();
         })
         .detach();
+    }
+
+    /// Embed the files of a family and give it to a text in one step.
+    fn use_font(
+        &mut self,
+        page: PageId,
+        id: NodeId,
+        name: &str,
+        files: Vec<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        use crate::inspector::{Field, operation};
+        let mut operations: Vec<Operation> = files
+            .into_iter()
+            .map(|data| Operation::AddFontAsset {
+                family: name.to_owned(),
+                data,
+            })
+            .collect();
+        let family = |page: &Page, id| operation(page, id, Field::FontFamily, name);
+        // A new text still being typed takes the font when it is created.
+        let draft = self.typing_new_text() && self.selection == Some(id) && self.page == page;
+        if !draft {
+            let page = self.session.document().page(page);
+            let page = page
+                .filter(|page| page.node(id).is_some())
+                .ok_or_else(|| strings::FONT_LAYER_GONE.to_owned())?;
+            operations.push(family(page, id).map_err(|()| strings::INVALID_PROPERTY.to_owned())?);
+        }
+        self.session
+            .apply(&operations)
+            .map_err(|error| strings::change_failed(&error))?;
+        self.register_document_fonts();
+        if draft {
+            self.edit_draft(family, cx);
+        } else if let Some(edit) = &mut self.text_edit
+            && edit.node == Some(id)
+        {
+            // Its text is being edited: show the new font at once.
+            edit.style.family = name.to_owned();
+            self.refresh_text(cx);
+        }
+        Ok(())
     }
 
     /// Make the fonts embedded in the document available to text layout.

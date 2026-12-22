@@ -82,6 +82,32 @@ impl TextEdit {
         })
     }
 
+    /// Take the style, color and box that an operation gives the text in a
+    /// document that shows it, for a new text that is not in one yet.
+    pub(crate) fn change(
+        &mut self,
+        shown: &Document,
+        page: PageId,
+        id: NodeId,
+        change: impl FnOnce(&Page, NodeId) -> Result<Operation, ()>,
+    ) -> Result<(), ()> {
+        let operation = change(shown.page(page).ok_or(())?, id)?;
+        let moved = matches!(operation, Operation::SetBounds { .. });
+        let (changed, _) = shown.transact(&[operation]).map_err(|_| ())?;
+        let node = changed
+            .page(page)
+            .and_then(|page| page.node(id))
+            .ok_or(())?;
+        if let NodeKind::Text { style, .. } = &node.kind {
+            self.style = style.clone();
+        }
+        self.fill = node.fill.unwrap_or(self.fill);
+        if moved {
+            self.bounds = node.bounds;
+        }
+        Ok(())
+    }
+
     /// Top-left of the text box on the page.
     pub(crate) fn origin(&self) -> (f64, f64) {
         (
@@ -329,5 +355,37 @@ mod tests {
         assert!(matches!(&edit.commit_operations(page.id).unwrap()[..],
             [Operation::DeleteNode { node, .. }] if *node == id));
         assert!(TextEdit::existing(&sample_document().pages[0], NodeId(9999), absolute).is_none());
+    }
+
+    #[test]
+    fn a_new_text_takes_a_font_before_it_is_in_the_document() {
+        use crate::inspector::{self, Field};
+        let document = Document::empty("t");
+        let page = document.pages[0].id;
+        for typed in ["", "Hola"] {
+            let mut edit = TextEdit::new_text((10.0, 20.0), None, None);
+            edit.state.replace(None, typed, false);
+            let (shown, id) = edit
+                .preview(&document, page, |_, _, _| (50.0, 20.0))
+                .unwrap();
+            // The document knows nothing about it, which is why choosing a
+            // font used to fail.
+            let family =
+                |page: &Page, id| inspector::operation(page, id, Field::FontFamily, "Montserrat");
+            assert!(family(document.page(page).unwrap(), id).is_err());
+            edit.change(&shown, page, id, family).unwrap();
+            assert_eq!(edit.style.family, "Montserrat");
+            assert_eq!(edit.bounds.x, 10.0);
+        }
+        let mut edit = TextEdit::new_text((10.0, 20.0), None, None);
+        edit.state.replace(None, "Hola", false);
+        edit.style.family = "Montserrat".into();
+        let (document, _) = document
+            .transact(&edit.commit_operations(page).unwrap())
+            .unwrap();
+        let NodeKind::Text { style, .. } = &document.pages[0].nodes[0].kind else {
+            panic!("a text");
+        };
+        assert_eq!(style.family, "Montserrat");
     }
 }

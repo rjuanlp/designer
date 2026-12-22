@@ -2,8 +2,9 @@
 use designer_core::{LineHeight, TextAlign, TextStyle};
 use parley::{FontContext, Layout, LayoutContext, StyleProperty};
 
-/// Clear the layout cache before inserting entry 257. Font/shaping resources are reused.
-pub const MAX_LAYOUT_ENTRIES: usize = 256;
+/// The layout cache is cleared when it holds this many. A page may show
+/// thousands of texts, and laying them out again on each frame is slow.
+pub const MAX_LAYOUT_ENTRIES: usize = 4096;
 
 /// Font files added at run time (downloaded or embedded in a document), in
 /// the order they were added. Every text context registers them before its
@@ -20,10 +21,15 @@ pub fn register_font(id: &str, data: std::sync::Arc<[u8]>) {
     }
 }
 
+/// A layout and what it was made from.
+type Entry = (String, TextStyle, Option<f64>, Layout<()>);
+
 #[derive(Default)]
 pub(crate) struct TextContext {
     resources: Option<(FontContext, LayoutContext<()>)>,
-    entries: Vec<(String, TextStyle, Option<f64>, Layout<()>)>,
+    /// Layouts by the hash of their content, size and width.
+    entries: std::collections::HashMap<u64, Vec<Entry>>,
+    kept: usize,
     /// How many of [`EXTRA_FONTS`] the font context has registered.
     registered: usize,
 }
@@ -42,6 +48,7 @@ impl TextContext {
                 context.collection.register_fonts(blob, None);
             }
             self.entries.clear();
+            self.kept = 0;
         }
         self.registered = fonts.len();
     }
@@ -57,12 +64,17 @@ impl TextContext {
             self.registered = 0;
         }
         self.sync_fonts();
-        if let Some(index) = self
-            .entries
-            .iter()
-            .position(|(c, s, w, _)| c == content && s == style && *w == width)
-        {
-            return &self.entries[index].3;
+        let key = {
+            use std::hash::BuildHasher;
+            let parts = (content, style.size.to_bits(), width.map(f64::to_bits));
+            self.entries.hasher().hash_one(parts)
+        };
+        let known = self.entries.get(&key).and_then(|same| {
+            same.iter()
+                .position(|(c, s, w, _)| c == content && s == style && *w == width)
+        });
+        if let Some(index) = known {
+            return &self.entries[&key][index].3;
         }
         let (fonts, layouts) = self
             .resources
@@ -99,12 +111,14 @@ impl TextContext {
             Default::default(),
         );
         layout.break_all_lines(width.map(|w| w as f32));
-        if self.entries.len() >= MAX_LAYOUT_ENTRIES {
+        if self.kept >= MAX_LAYOUT_ENTRIES {
             self.entries.clear();
+            self.kept = 0;
         }
-        self.entries
-            .push((content.into(), style.clone(), width, layout));
-        &self.entries.last().unwrap().3
+        self.kept += 1;
+        let same = self.entries.entry(key).or_default();
+        same.push((content.into(), style.clone(), width, layout));
+        &same[same.len() - 1].3
     }
 }
 
@@ -212,7 +226,7 @@ pub(crate) fn draw(
     style: &TextStyle,
     bounds: designer_core::Rect,
     transform: vello::kurbo::Affine,
-    color: vello::peniko::Color,
+    (brush, brush_transform): (&vello::peniko::Brush, Option<vello::kurbo::Affine>),
 ) {
     let width = (style.sizing != designer_core::TextSizing::AutoWidth).then_some(bounds.width);
     let layout = ctx.text.layout(content, style, width);
@@ -231,7 +245,8 @@ pub(crate) fn draw(
                     .normalized_coords(&coords)
                     .hint(false)
                     .transform(transform * vello::kurbo::Affine::translate((bounds.x, bounds.y)))
-                    .brush(color)
+                    .brush(brush)
+                    .brush_transform(brush_transform)
                     .draw(
                         vello::peniko::Fill::NonZero,
                         glyphs.positioned_glyphs().map(|g| vello::Glyph {

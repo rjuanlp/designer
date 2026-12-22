@@ -19,8 +19,54 @@ impl Shell {
         self.text_edit.is_some()
     }
 
+    /// Whether the text being typed is a new one. It is not in the document
+    /// until the edit ends, so nothing there can be changed for it.
+    pub(super) fn typing_new_text(&self) -> bool {
+        self.text_edit
+            .as_ref()
+            .is_some_and(|edit| edit.node.is_none())
+    }
+
+    /// Before the panels change something: the text typed so far becomes a
+    /// layer like any other. A new one still empty waits for its first
+    /// letter, and [`Self::edit_draft`] changes it meanwhile.
+    pub(super) fn settle_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let empty = |edit: &TextEdit| edit.node.is_none() && edit.state.text().trim().is_empty();
+        if self.text_edit.as_ref().is_some_and(|edit| !empty(edit)) {
+            self.finish_text_edit(Some(window), cx);
+        }
+    }
+
+    /// Keep the keyboard on the text being typed when nothing else has it.
+    pub(super) fn keep_text_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let idle = window
+            .focused(cx)
+            .is_none_or(|focused| focused == self.focus);
+        if self.editing_text() && idle {
+            window.focus(&self.text_focus);
+        }
+    }
+
+    /// Change the new text being typed. Returns nothing if there is none,
+    /// so the change belongs to the document.
+    pub(super) fn edit_draft(
+        &mut self,
+        change: impl FnOnce(&Page, NodeId) -> Result<Operation, ()>,
+        cx: &mut Context<Self>,
+    ) -> Option<Result<(), ()>> {
+        let edit = self.text_edit.as_mut().filter(|edit| edit.node.is_none())?;
+        let id = NodeId(self.session.document().next_node_id);
+        let result = self
+            .preview
+            .as_ref()
+            .ok_or(())
+            .and_then(|shown| edit.change(shown, self.page, id, change));
+        self.refresh_text(cx);
+        Some(result)
+    }
+
     /// Show the text typed so far on the canvas.
-    fn refresh_text(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_text(&mut self, cx: &mut Context<Self>) {
         let Some(edit) = &self.text_edit else {
             return;
         };

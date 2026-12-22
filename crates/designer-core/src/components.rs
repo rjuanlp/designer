@@ -144,6 +144,7 @@ fn copy_property(from: &Node, to: &mut Node, property: Overridable) {
         // A style link travels with the value it sets.
         Overridable::Fill => {
             to.fill = from.fill;
+            to.gradient.clone_from(&from.gradient);
             to.styles.fill = from.styles.fill;
         }
         Overridable::Stroke => {
@@ -263,6 +264,7 @@ fn sync_instance(
     let own = instance.clone();
     instance.kind = main.kind.clone();
     instance.fill = main.fill;
+    instance.gradient.clone_from(&main.gradient);
     instance.stroke = main.stroke;
     instance.opacity = main.opacity;
     instance.visible = main.visible;

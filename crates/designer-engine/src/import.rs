@@ -588,6 +588,7 @@ impl ImportContext {
             kind,
             bounds,
             fill,
+            gradient: None,
             opacity,
             visible,
             locked,

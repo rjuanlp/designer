@@ -77,11 +77,12 @@ independently open a document held by the GUI; use `--connect`. Save As locks th
 destination before writing. Stale sidecars do not block access. See
 [format](dsg-format.md).
 
-The tools cover the current model: geometry, fills and strokes, paths, text,
+The tools cover the current model: geometry, fills, gradients (`set_gradient`,
+see [format](dsg-format.md); `set_fill` removes the gradient) and strokes, paths, text,
 images (`add_image_asset` takes base64 and may precede the `add_node` that uses
 it in the same transaction), auto layout, components and instances, color and
 text styles, keyframe animation and prototype states; `describe_capabilities`
-lists every operation. Adding or removing pages, selection and view state are
+lists every operation. Selection and view state are
 not available. `render_snapshot` takes `page_id` and `time_ms` and returns
 evaluated model data, not a PNG. There is no shell or script execution tool.
 

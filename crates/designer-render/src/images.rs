@@ -1,5 +1,5 @@
 //! Image placement and bounded decoding cache. Pixels use straight RGBA8 alpha.
-use designer_core::{AssetId, ImageAsset, ImageScaleMode, Rect};
+use designer_core::{AssetId, Gradient, ImageAsset, ImageScaleMode, Rect};
 use std::{collections::BTreeMap, io::Cursor, sync::Arc};
 use vello::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 
@@ -9,6 +9,12 @@ pub const MAX_DECODED_SIDE: u32 = 8192;
 pub const MAX_CACHE_BYTES: usize = 256 * 1024 * 1024;
 /// Maximum cached entries, including failures. Entries absent from the asset map are pruned.
 pub const MAX_CACHE_ENTRIES: usize = designer_core::images::MAX_ASSETS;
+
+/// Side in pixels of the picture a free gradient is painted with. The colors
+/// change slowly, so it is stretched over the layer without visible steps.
+pub const FREE_GRADIENT_SIDE: u32 = 96;
+/// Free gradients kept between frames.
+const MAX_FREE_GRADIENTS: usize = 64;
 
 /// Center an image in bounds using cover, contain, or stretch.
 pub fn placement(bounds: Rect, width: u32, height: u32, mode: ImageScaleMode) -> Rect {
@@ -36,12 +42,41 @@ pub fn placement(bounds: Rect, width: u32, height: u32, mode: ImageScaleMode) ->
 pub(crate) struct ImageCache {
     entries: BTreeMap<AssetId, Option<ImageData>>,
     bytes: usize,
+    free: Vec<(Gradient, ImageData)>,
 }
 
 impl ImageCache {
     pub(crate) fn prune(&mut self, assets: &BTreeMap<AssetId, ImageAsset>) {
         self.entries.retain(|id, _| assets.contains_key(id));
         self.bytes = self.entries.values().flatten().map(|i| i.data.len()).sum();
+    }
+
+    /// The picture of a free gradient, the same one until its colors change.
+    pub(crate) fn free_gradient(&mut self, gradient: &Gradient) -> ImageData {
+        if let Some((_, image)) = self.free.iter().find(|(known, _)| known == gradient) {
+            return image.clone();
+        }
+        let side = FREE_GRADIENT_SIDE;
+        let place = |pixel: u32| (f64::from(pixel) + 0.5) / f64::from(side);
+        let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+        for y in 0..side {
+            for x in 0..side {
+                let color = gradient.free_color(place(x), place(y));
+                pixels.extend([color.r, color.g, color.b, color.a]);
+            }
+        }
+        let image = ImageData {
+            width: side,
+            height: side,
+            data: Blob::new(Arc::new(pixels)),
+            format: ImageFormat::Rgba8,
+            alpha_type: ImageAlphaType::Alpha,
+        };
+        if self.free.len() >= MAX_FREE_GRADIENTS {
+            self.free.remove(0);
+        }
+        self.free.push((gradient.clone(), image.clone()));
+        image
     }
 
     pub(crate) fn get(&mut self, id: &AssetId, asset: &ImageAsset) -> Option<ImageData> {
@@ -99,6 +134,18 @@ fn decode(asset: &ImageAsset) -> Option<ImageData> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_free_gradient_keeps_its_picture_until_it_changes() {
+        use designer_core::{Color, GradientKind};
+        let mut cache = ImageCache::default();
+        let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+        let mut gradient = Gradient::between(GradientKind::Free, 0.0, red, blue);
+        let first = cache.free_gradient(&gradient);
+        assert_eq!(first.data.id(), cache.free_gradient(&gradient).data.id());
+        assert!(first.data.data()[0] > 250);
+        gradient.stops[0].x = 1.0;
+        assert_ne!(first.data.id(), cache.free_gradient(&gradient).data.id());
+    }
     #[test]
     fn wide_and_tall_placement() {
         let b = Rect::new(10.0, 20.0, 100.0, 100.0);

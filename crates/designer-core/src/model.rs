@@ -306,6 +306,9 @@ pub struct Node {
     pub bounds: Rect,
     /// Fill, if the node paints one.
     pub fill: Option<Color>,
+    /// Gradient painted instead of the fill, which then holds its first color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<crate::Gradient>,
     /// Centered outline, if present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<Stroke>,
@@ -429,6 +432,8 @@ pub enum ModelError {
     NoPages,
     /// A node has an invalid stroke width or a group has a stroke.
     InvalidStroke(NodeId),
+    /// A gradient with unsupported stops, or on a node that paints no fill.
+    InvalidGradient(NodeId),
     /// Two pages share an identifier.
     DuplicatePage(PageId),
     /// Two nodes share an identifier.
@@ -452,6 +457,11 @@ impl fmt::Display for ModelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidAsset(reason) => write!(f, "invalid image asset: {reason}"),
+            Self::InvalidGradient(id) => write!(
+                f,
+                "node {} has an invalid gradient (2 to 16 stops in order between 0 and 1, on a node that paints a fill)",
+                id.0
+            ),
             Self::InvalidStroke(id) => write!(
                 f,
                 "node {} has an invalid stroke (width must be finite, greater than 0 and at most 1000; groups cannot have strokes)",
@@ -511,6 +521,13 @@ impl Node {
             .is_some_and(|s| !s.is_valid() || matches!(self.kind, NodeKind::Group))
         {
             return Err(ModelError::InvalidStroke(self.id));
+        }
+        if self.gradient.as_ref().is_some_and(|gradient| {
+            !gradient.is_valid()
+                || self.fill.is_none()
+                || matches!(self.kind, NodeKind::Group | NodeKind::Image { .. })
+        }) {
+            return Err(ModelError::InvalidGradient(self.id));
         }
         let radius_valid = match self.kind {
             NodeKind::Rectangle { corner_radius } => {
@@ -797,6 +814,7 @@ mod tests {
             kind: NodeKind::Group,
             bounds,
             fill: None,
+            gradient: None,
             opacity: 1.0,
             visible: true,
             locked: false,

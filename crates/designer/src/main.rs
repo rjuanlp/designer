@@ -20,8 +20,12 @@
 //! opens a generated scene, pans it for N measured frames, writes the report
 //! and quits. See `benchmark.rs`.
 
+#[cfg(any(windows, test))]
+mod arrange;
 #[cfg(windows)]
 mod brand;
+#[cfg(any(windows, test))]
+mod color_space;
 mod easing_editor;
 mod icons;
 mod inspector;
@@ -46,6 +50,8 @@ mod benchmark;
 mod bridge;
 #[cfg(windows)]
 mod canvas;
+#[cfg(windows)]
+mod canvas_layers;
 #[cfg(windows)]
 mod image_insert;
 #[cfg(windows)]

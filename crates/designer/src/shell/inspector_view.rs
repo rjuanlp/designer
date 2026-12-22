@@ -46,6 +46,22 @@ pub(super) fn section(
         .into_any_element()
 }
 
+/// A small sample of a color or gradient.
+pub(super) fn paint_swatch(
+    color: Color,
+    gradient: Option<designer_core::Gradient>,
+    palette: &Palette,
+) -> Div {
+    div()
+        .flex_none()
+        .size(px(metrics::SWATCH))
+        .rounded(px(metrics::SPACE_XS))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .overflow_hidden()
+        .child(color_view::paint_sample(color, gradient, 2.0, palette))
+}
+
 /// Room a field keeps for the label inside it.
 fn label_inset(field: Field, label: &str) -> f32 {
     if matches!(field, Field::Fill | Field::StrokeColor) {
@@ -124,9 +140,9 @@ pub(super) struct Scrub {
 /// The layers the fields edit, the main one first, in one prototype state.
 #[derive(Clone, PartialEq)]
 pub(super) struct Target {
-    page: PageId,
-    nodes: Vec<NodeId>,
-    state: Option<PrototypeStateId>,
+    pub(super) page: PageId,
+    pub(super) nodes: Vec<NodeId>,
+    pub(super) state: Option<PrototypeStateId>,
 }
 
 impl inspector::Choice {
@@ -412,6 +428,11 @@ impl Shell {
         choice: inspector::Choice,
         cx: &mut Context<Self>,
     ) {
+        if let Some(result) = self.edit_draft(|page, id| choice.operation(page, id), cx) {
+            self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+            cx.notify();
+            return;
+        }
         let nodes = self.edited_with(id);
         let result = self
             .current_page()
@@ -467,7 +488,7 @@ impl Shell {
                 .is_none_or(|families| families.iter().any(|f| f.eq_ignore_ascii_case(family)))
     }
 
-    fn edit_state(&self) -> Option<PrototypeStateId> {
+    pub(super) fn edit_state(&self) -> Option<PrototypeStateId> {
         (self.screen == Screen::Preview).then_some(self.prototype_preview.state())
     }
     /// The layer with the values shown: those of the prototype state, or of
@@ -480,7 +501,7 @@ impl Shell {
         inspector::effective_node(self.document().page(self.page)?, id, self.edit_state())
     }
     /// Whether the canvas shows a moment of the animation.
-    fn showing_moment(&self) -> bool {
+    pub(super) fn showing_moment(&self) -> bool {
         self.screen == Screen::Animate && self.animation.preview
     }
 
@@ -518,7 +539,7 @@ impl Shell {
     }
 
     /// The operations that give each layer its value.
-    fn values_operations(
+    pub(super) fn values_operations(
         &self,
         (page_id, state): (PageId, Option<PrototypeStateId>),
         field: Field,
@@ -555,12 +576,28 @@ impl Shell {
         reset: bool,
         cx: &mut Context<Self>,
     ) {
-        let target = Target {
+        let target = self.target_with(id);
+        self.commit_target(&target, field, value, reset, cx);
+    }
+    /// The layers edited along with one, on this page and in this state.
+    pub(super) fn target_with(&self, id: NodeId) -> Target {
+        Target {
             page: self.page,
             nodes: self.edited_with(id),
             state: self.edit_state(),
+        }
+    }
+    /// Apply some operations as one step, reporting a failure.
+    pub(super) fn apply_edit(&mut self, operations: &[Operation], cx: &mut Context<Self>) {
+        self.status = if operations.is_empty() {
+            None
+        } else {
+            let result = self.session.apply(operations);
+            result
+                .err()
+                .map(|error| strings::change_failed(&error).into())
         };
-        self.commit_target(&target, field, value, reset, cx);
+        self.redraw(cx);
     }
     fn commit_target(
         &mut self,
@@ -595,6 +632,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let (page_id, state) = (target.page, target.state);
+        if let [(id, value)] = values
+            && let Some(result) =
+                self.edit_draft(|page, _| inspector::operation(page, *id, field, value), cx)
+        {
+            self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+            cx.notify();
+            return;
+        }
         let result = (|| {
             let ops = self.values_operations((page_id, state), field, values, reset)?;
             self.session.apply(&ops).map_err(|_| ())?;
@@ -886,12 +931,18 @@ impl Shell {
                 .flex()
                 .items_center()
                 .child(
-                    div()
-                        .size(px(metrics::SWATCH))
-                        .rounded(px(metrics::SPACE_XS))
-                        .border_1()
-                        .border_color(rgb(palette.border))
-                        .bg(paint(current)),
+                    paint_swatch(current, None, palette)
+                        .id("canvas-swatch")
+                        .occlude()
+                        .cursor_pointer()
+                        .hover(|style| style.border_color(rgb(palette.accent)))
+                        .tooltip(tooltip(strings::OPEN_PALETTE, palette))
+                        .on_click(cx.listener(
+                            move |this, event: &gpui::ClickEvent, window, cx| {
+                                let target = color_view::PickTarget::Canvas(id);
+                                this.open_picker(target, event.position(), window, cx);
+                            },
+                        )),
                 ),
         );
         let choices = strings::CANVAS_COLORS.map(|(name, [r, g, b])| {
@@ -950,16 +1001,27 @@ impl Shell {
             _ => None,
         };
         let mark = match swatch {
-            Some(color) => div()
-                .flex_none()
-                .size(px(metrics::SWATCH))
-                .rounded(px(metrics::SPACE_XS))
-                .border_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb((u32::from(color.r) << 16)
-                    | (u32::from(color.g) << 8)
-                    | u32::from(color.b)))
-                .into_any_element(),
+            Some(color) => {
+                let gradient = node.gradient.clone().filter(|_| field == Field::Fill);
+                paint_swatch(color, gradient, palette)
+                    .id(("swatch", field as u64))
+                    .occlude()
+                    .when(enabled, |this| {
+                        this.cursor_pointer()
+                            .hover(|style| style.border_color(rgb(palette.accent)))
+                            .tooltip(tooltip(strings::OPEN_PALETTE, palette))
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    // The sample keeps the press from the
+                                    // column, which does this elsewhere.
+                                    this.settle_text(window, cx);
+                                    let target = this.paint_target(id, field);
+                                    this.open_picker(target, event.position(), window, cx);
+                                },
+                            ))
+                    })
+                    .into_any_element()
+            }
             None => div().child(label).into_any_element(),
         };
         let mark = div()
@@ -1266,6 +1328,7 @@ impl Shell {
             .filter(|field| all || field.overridable())
             .collect();
         let mut sections = Vec::new();
+        sections.extend(self.arrange_section(palette, cx));
 
         let mut rows = self.field_pairs(node, &place, palette, cx);
         if all && Field::Clips.available(node) {

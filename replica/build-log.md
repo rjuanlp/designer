@@ -514,3 +514,33 @@ something is held over them.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (273 tests; composited probe at a 7.0 ms mean
 frame interval).
+
+## 2026-12-22 — Fonts while typing, color palette, gradients and arranging
+
+Choosing a font for a text that was still being typed failed for every family:
+a new text is not in the document until the edit ends, and the change looked for
+it there. A press on the properties now ends the edit first, and a text still
+empty keeps the choice until it is created.
+
+At the user's request: a palette for fills, strokes, the canvas, saved colors
+and prototype states; linear, radial, angular and custom gradients of 2 to 16
+colors with their own opacity, where the colors of a custom one are dragged on
+the layer; and aligning several layers or laying them out in a centered row or
+column with a gap. The `.dsg` format is now schema 8, because an older build
+would have dropped the gradients silently; it refuses these files instead.
+Gradients are for fills only and are not read from Figma files.
+
+Dragging a layer on the largest page (3,157 layers, release, 144 Hz display):
+median frame interval from 20.4 ms to 14.9 ms (95th percentile 18.5 ms). Only
+the moving layers are drawn again over a picture of the rest, and moving the
+same layers further no longer repeats the transaction (3.4 to 0.25 ms).
+Captures while dragging and after dropping differ by at most one color level.
+
+Checked in the debug app with posted window messages and captures: three catalog
+fonts, on an empty and on a typed text; the palette on a fill, a stroke, the
+canvas, a text and a prototype state; every gradient kind, opacity, moving a
+color on the layer, saving and reopening, undo; saving a color; row, column and
+gap. Not checked: real input, screen readers (the palette's areas are not
+exposed), and other graphics cards.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (295 tests).

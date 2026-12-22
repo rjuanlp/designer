@@ -949,6 +949,7 @@ mod tests {
                 kind: NodeKind::Ellipse,
                 bounds: Rect::new(10.0, 20.0, 30.0, 40.0),
                 fill: None,
+                gradient: None,
                 opacity: 1.0,
                 visible: true,
                 locked: false,
