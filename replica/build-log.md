@@ -544,3 +544,24 @@ gap. Not checked: real input, screen readers (the palette's areas are not
 exposed), and other graphics cards.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (295 tests).
+
+## 2026-12-22 — Ten color themes and folding the whole tree
+
+The user approved a color proposal drawn in Designer: the four themes redrawn
+and six new ones. A theme now decides its panels and canvas surroundings too,
+in light and dark; Crema and Lavanda use a light header where the mode colors
+its tab. In dark, buttons use a lighter shade of the mode where the header's
+one would sink into the panels. Contrast (4.5:1 for text) is tested for every
+theme, mode and brightness. Older builds do not know the new theme names in the
+preferences file.
+
+The layers panel has a button that folds the tree down to its outermost layers
+and unfolds it when it already is; screen readers get it too.
+
+Checked in the debug app with posted window messages and captures: every theme
+in light or dark (not both for each), four of them with another mode selected,
+the narrow layout with Crema, choosing a theme in the settings and its
+persistence, and the button both ways. Not checked: real input, screen reader
+speech.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (297 tests).

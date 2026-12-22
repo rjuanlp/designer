@@ -23,6 +23,12 @@
 - Align several layers and lay them out in a centered row or column with a
   gap, or spread them evenly.
 - Repaint only the moving layers while dragging on pages with many layers.
+- Ten color themes, each light and dark: the four existing ones redrawn, and
+  Bosque, Cobalto, Medianoche, Grafito, Arcilla and Lavanda. A theme now tints
+  the panels and the canvas surroundings too; Crema and Lavanda have a light
+  header.
+- A button in the layers panel folds the whole tree down to its outermost
+  layers, or unfolds it.
 - Explain what components and saved styles are for in their panel.
 - New MCP operations: `set_gradient`, `move_node`, `group_nodes`, `ungroup_node`,
   `duplicate_page`, `reorder_page` and `set_page_background`.

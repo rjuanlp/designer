@@ -941,6 +941,10 @@ impl Shell {
                 self.guarded(Pending::Sample, window, cx);
                 return;
             }
+            A11Y_FOLD_ALL => {
+                self.toggle_fold_all(cx);
+                return;
+            }
             A11Y_COMPONENTS => {
                 self.toggle_components(window, cx);
                 return;
@@ -3248,7 +3252,7 @@ impl Shell {
                             .flex_none()
                             .justify_center()
                             .h(px(metrics::BAR_HEIGHT))
-                            .bg(rgb(palette.selected))
+                            .bg(rgb(palette.band))
                             .child(self.mode_switch(&palette.on_band(), cx)),
                     )
                     .child(self.status_bar(palette))

@@ -196,11 +196,17 @@ pub enum Icon {
     Ungroup,
     /// A page or its canvas.
     Page,
+    /// Fold the whole tree.
+    FoldAll,
+    /// Unfold the whole tree.
+    UnfoldAll,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 93] = [
+    pub const ALL: [Self; 95] = [
+        Self::FoldAll,
+        Self::UnfoldAll,
         Self::FillSolid,
         Self::GradientLinear,
         Self::GradientRadial,
@@ -427,6 +433,14 @@ impl Icon {
             ),
             Self::Close => ("icons/close.svg", r#"<path d="M4 4 12 12M12 4 4 12"/>"#),
             Self::ChevronDown => ("icons/chevron-down.svg", r#"<path d="M4 6 8 10 12 6"/>"#),
+            Self::FoldAll => (
+                "icons/fold-all.svg",
+                r#"<path d="M4 2.500 8 6.500 12 2.500M4 13.500 8 9.500 12 13.500"/>"#,
+            ),
+            Self::UnfoldAll => (
+                "icons/unfold-all.svg",
+                r#"<path d="M4 6 8 2 12 6M4 10 8 14 12 10"/>"#,
+            ),
             Self::ChevronUp => ("icons/chevron-up.svg", r#"<path d="M4 10 8 6 12 10"/>"#),
             Self::KeyFull => (
                 "icons/key-full.svg",

@@ -1,6 +1,6 @@
 //! The logo and the drawings that take their colors from the theme.
 //!
-//! The logo is one drawing in four palettes: `assets/logo.svg` holds the
+//! The logo is one drawing in one palette per theme: `assets/logo.svg` holds the
 //! first one and the others replace its colors.
 
 use designer_engine::preferences::Accent;
@@ -38,6 +38,12 @@ pub fn logo_colors(accent: Accent) -> LogoColors {
         Accent::Sea => (0x0c3b3e, 0xff6b3d, 0xffc145, 0xf8f0dc),
         Accent::Raspberry => (0xd81e5b, 0x7a0f3a, 0xffb02e, 0xffffff),
         Accent::Cream => (0xfff3dc, 0xf0246b, 0xffb02e, 0x2b1038),
+        Accent::Forest => (0x12351f, 0x6cc24a, 0xf4c95d, 0xfbf6e3),
+        Accent::Cobalt => (0x10206b, 0xff7a2f, 0x6fb7ff, 0xffffff),
+        Accent::Midnight => (0x0b1026, 0x7c6bff, 0x35c9e8, 0xf4f6ff),
+        Accent::Graphite => (0x1c1c1c, 0x8c8c8c, 0xc9c9c9, 0xffffff),
+        Accent::Clay => (0x53200f, 0xf08a4b, 0xc9c36a, 0xfff1e2),
+        Accent::Lavender => (0xe4dbff, 0x7a52e0, 0xff8fb8, 0x2c1c66),
     };
     LogoColors {
         tile,

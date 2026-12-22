@@ -65,6 +65,9 @@ pub(crate) const A11Y_TIMELINE: u64 = 3020;
 /// Stable components panel identity.
 pub(crate) const A11Y_COMPONENTS: u64 = 3022;
 
+/// Folds or unfolds the whole layer tree.
+pub(crate) const A11Y_FOLD_ALL: u64 = 3023;
+
 /// Stable play identity.
 pub(crate) const A11Y_PLAY: u64 = 3021;
 
@@ -412,6 +415,14 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         }
         (None, Screen::Design | Screen::Animate) => {
             let timeline = screen == Screen::Animate;
+            if let Some(page) = page.filter(|page| crate::layers::nested(&page.nodes)) {
+                let label = if crate::layers::any_open(&page.nodes, &folded) {
+                    strings::FOLD_ALL
+                } else {
+                    strings::UNFOLD_ALL
+                };
+                controls.push((A11Y_FOLD_ALL, label, true, None));
+            }
             controls.push((A11Y_COMPONENTS, strings::COMPONENTS, true, Some(components)));
             controls.push((A11Y_TIMELINE, strings::TIMELINE, true, Some(timeline)));
             if timeline {
@@ -1099,6 +1110,21 @@ mod tests {
         let doc = designer_core::sample_document();
         let mut state = snapshot(Screen::Design);
         state.page = Some(&doc.pages[0]);
+        for (folded, label) in [
+            (Default::default(), strings::FOLD_ALL),
+            (
+                crate::layers::parents(&doc.pages[0].nodes)
+                    .into_iter()
+                    .collect(),
+                strings::UNFOLD_ALL,
+            ),
+        ] {
+            let mut state = state.clone();
+            state.folded = folded;
+            let tree = build_accessibility_tree(state);
+            let button = tree.nodes.iter().find(|(id, _)| id.0 == A11Y_FOLD_ALL);
+            assert_eq!(button.expect("a button").1.label(), Some(label));
+        }
         state.selection = Some(doc.pages[0].nodes[0].id);
         let tree = build_accessibility_tree(state);
         let width = &tree
@@ -1204,6 +1230,7 @@ mod tests {
             A11Y_SAVE_AS,
             A11Y_SAMPLE,
             A11Y_COMPONENTS,
+            A11Y_FOLD_ALL,
             A11Y_TIMELINE,
             A11Y_PLAY,
             A11Y_HOVER,

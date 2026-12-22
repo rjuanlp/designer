@@ -111,6 +111,12 @@ pub fn accent_label(accent: designer_engine::preferences::Accent) -> &'static st
         Accent::Sea => "Mar",
         Accent::Raspberry => "Frambuesa",
         Accent::Cream => "Crema",
+        Accent::Forest => "Bosque",
+        Accent::Cobalt => "Cobalto",
+        Accent::Midnight => "Medianoche",
+        Accent::Graphite => "Grafito",
+        Accent::Clay => "Arcilla",
+        Accent::Lavender => "Lavanda",
     }
 }
 
@@ -127,7 +133,7 @@ pub const START_HINT: &str = "Elige una tarea o abre un documento";
 /// Name of the frame a new task starts with.
 pub const FIRST_FRAME: &str = "Pantalla";
 pub const APPEARANCE_MODE: &str = "Modo";
-pub const THEME_HINT: &str = "El logotipo y los tres modos cambian con el tema.";
+pub const THEME_HINT: &str = "El logotipo, los fondos y los tres modos cambian con el tema.";
 pub const TOOLBAR_HANDLE: &str = "Arrastra para mover la barra. Doble clic la devuelve abajo";
 pub const INTERACTIONS: &str = "Interacciones";
 pub const NO_INTERACTIONS: &str =

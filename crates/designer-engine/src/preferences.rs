@@ -43,13 +43,36 @@ pub enum Accent {
     Sea,
     /// Raspberry.
     Raspberry,
-    /// Cream with pink.
+    /// Cream with pink, under a light header.
     Cream,
+    /// Pine green, clay and lake blue.
+    Forest,
+    /// Bright blue, orange and turquoise.
+    Cobalt,
+    /// Near-black blue with violet and cyan.
+    Midnight,
+    /// Grays without any tint.
+    Graphite,
+    /// Baked clay, olive and petrol.
+    Clay,
+    /// Pastel violet, under a light header.
+    Lavender,
 }
 
 impl Accent {
     /// Every family, in the order they are offered.
-    pub const ALL: [Self; 4] = [Self::Plum, Self::Sea, Self::Raspberry, Self::Cream];
+    pub const ALL: [Self; 10] = [
+        Self::Plum,
+        Self::Sea,
+        Self::Raspberry,
+        Self::Cream,
+        Self::Forest,
+        Self::Cobalt,
+        Self::Midnight,
+        Self::Graphite,
+        Self::Clay,
+        Self::Lavender,
+    ];
 
     /// Stable name, the same one the preferences file uses.
     pub fn id(self) -> &'static str {
@@ -58,6 +81,12 @@ impl Accent {
             Self::Sea => "sea",
             Self::Raspberry => "raspberry",
             Self::Cream => "cream",
+            Self::Forest => "forest",
+            Self::Cobalt => "cobalt",
+            Self::Midnight => "midnight",
+            Self::Graphite => "graphite",
+            Self::Clay => "clay",
+            Self::Lavender => "lavender",
         }
     }
 }
@@ -324,6 +353,14 @@ mod tests {
         assert_eq!(old.theme, Theme::Light);
         assert_eq!(old.accent, Accent::Plum);
         assert_eq!(old.toolbar, ToolbarPlace::default());
+    }
+
+    #[test]
+    fn color_families_are_stored_by_their_id() {
+        for accent in Accent::ALL {
+            let stored = serde_json::to_value(accent).expect("stored");
+            assert_eq!(stored, accent.id());
+        }
     }
 
     #[test]

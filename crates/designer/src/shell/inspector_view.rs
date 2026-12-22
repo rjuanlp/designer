@@ -1605,6 +1605,30 @@ impl Shell {
     pub(super) fn layer_order_controls(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let mut controls = div().flex().flex_none().pr(px(metrics::SPACE_XS));
         use crate::layers::Order;
+        let (nested, open) = self.current_page().map_or((false, false), |page| {
+            (
+                crate::layers::nested(&page.nodes),
+                crate::layers::any_open(&page.nodes, &self.folded),
+            )
+        });
+        let (icon, label) = if open || !nested {
+            (Icon::FoldAll, strings::FOLD_ALL)
+        } else {
+            (Icon::UnfoldAll, strings::UNFOLD_ALL)
+        };
+        controls = controls.child(command(
+            // Its own name for each use, so that the tooltip follows.
+            label,
+            icon,
+            label,
+            nested,
+            palette,
+            cx.listener(|this, _, window, cx| {
+                // This button gives way to the opposite one.
+                window.focus(&this.focus);
+                this.toggle_fold_all(cx);
+            }),
+        ));
         let ungroup = self.can_ungroup();
         controls = controls.child(if ungroup {
             command(

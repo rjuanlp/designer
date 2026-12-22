@@ -16,7 +16,7 @@ fn wanted_size(dialog: Dialog, tab: SettingsTab) -> (f32, f32) {
     match (dialog, tab) {
         (Dialog::Documents, _) => (980.0, 620.0),
         (Dialog::Import, _) => (640.0, 520.0),
-        (Dialog::Settings, SettingsTab::Appearance) => (760.0, 468.0),
+        (Dialog::Settings, SettingsTab::Appearance) => (760.0, 572.0),
         (Dialog::Settings, _) => (760.0, 652.0),
     }
 }
@@ -733,6 +733,7 @@ impl Shell {
             .enumerate()
             .map(|(index, accent)| {
                 let chosen = self.accent == accent;
+                let own = Palette::new(accent, self.screen, self.dark);
                 div()
                     .id(("accent", index))
                     .tab_index(0)
@@ -758,20 +759,20 @@ impl Shell {
                                     .flex_col()
                                     .items_center()
                                     .justify_between()
-                                    .w(px(158.0))
-                                    .h(px(140.0))
+                                    .w(px(122.0))
+                                    .h(px(116.0))
                                     .pt(px(14.0))
                                     .pb(px(10.0))
                                     .rounded(px(9.0))
                                     .overflow_hidden()
-                                    .bg(rgb(palette.well))
-                                    .child(motion::hover(palette.hover, 9.0))
-                                    .child(splash::logo(accent, 68.0))
+                                    .bg(rgb(if self.dark { own.raised } else { own.app }))
+                                    .child(motion::hover(own.hover, 9.0))
+                                    .child(splash::logo(accent, 54.0))
                                     .child(div().flex().gap(px(3.0)).children(
                                         Screen::ALL.into_iter().map(|mode| {
                                             div()
-                                                .w(px(44.0))
-                                                .h(px(32.0))
+                                                .w(px(32.0))
+                                                .h(px(22.0))
                                                 .rounded(px(5.0))
                                                 .bg(rgb(theme::hue(accent, mode).band))
                                         }),

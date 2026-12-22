@@ -332,6 +332,26 @@ impl Shell {
         }
     }
 
+    /// Leave only the outermost layers in the tree, or show every one.
+    fn fold_all(&mut self, folded: bool) {
+        if !folded {
+            self.folded.clear();
+        } else if let Some(page) = self.session.document().page(self.page) {
+            self.folded.extend(layers::parents(&page.nodes));
+            self.layers_scroll
+                .scroll_to_item(0, gpui::ScrollStrategy::Top);
+        }
+    }
+
+    /// Fold the whole tree, or unfold it when it already is.
+    pub(super) fn toggle_fold_all(&mut self, cx: &mut Context<Self>) {
+        let open = self
+            .current_page()
+            .is_some_and(|page| layers::any_open(&page.nodes, &self.folded));
+        self.fold_all(open);
+        cx.notify();
+    }
+
     /// Unfold what hides a layer in the tree and scroll to it.
     pub(super) fn reveal_layer(&mut self, id: NodeId) {
         let Some(page) = self.session.document().page(self.page) else {
@@ -995,7 +1015,7 @@ impl Shell {
         if one && !node.children.is_empty() {
             tree.push(Command::Fold(!self.folded.contains(&node.id)));
         }
-        if page.nodes.iter().any(|node| !node.children.is_empty()) {
+        if layers::nested(&page.nodes) {
             tree.extend([Command::FoldAll, Command::UnfoldAll]);
         }
         let delete = whole.then_some(Command::Delete).into_iter().collect();
@@ -1025,8 +1045,8 @@ impl Shell {
             Command::Locked(false) => (Icon::Unlock, strings::UNLOCK, ""),
             Command::Fold(true) => (Icon::ChevronUp, strings::FOLD_LAYER, ""),
             Command::Fold(false) => (Icon::ChevronDown, strings::UNFOLD_LAYER, ""),
-            Command::FoldAll => (Icon::ChevronUp, strings::FOLD_ALL, ""),
-            Command::UnfoldAll => (Icon::ChevronDown, strings::UNFOLD_ALL, ""),
+            Command::FoldAll => (Icon::FoldAll, strings::FOLD_ALL, ""),
+            Command::UnfoldAll => (Icon::UnfoldAll, strings::UNFOLD_ALL, ""),
             Command::SelectAll => (Icon::Shapes, strings::SELECT_ALL, "Ctrl+A"),
             Command::Fit => (Icon::ZoomFit, strings::ZOOM_FIT, "Ctrl+0"),
             Command::AutoLayout if auto => (
@@ -1052,13 +1072,8 @@ impl Shell {
             Command::Ungroup => return self.ungroup_layers(cx),
             Command::Order(to) => return self.order_selection(to, cx),
             Command::Delete => return self.delete_layers(cx),
-            Command::FoldAll => {
-                if let Some(page) = self.session.document().page(self.page) {
-                    self.folded.extend(layers::parents(&page.nodes));
-                }
-                return;
-            }
-            Command::UnfoldAll => return self.folded.clear(),
+            Command::FoldAll => return self.fold_all(true),
+            Command::UnfoldAll => return self.fold_all(false),
             _ => {}
         }
         let Some(id) = self.selection else {

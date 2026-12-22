@@ -99,8 +99,8 @@ impl Shell {
         let band = palette.on_band();
         // A new theme sweeps in whole; a new mode blends.
         let ground = match self.recolor {
-            Some(change) if change.sweep => self.target_palette().selected,
-            _ => palette.selected,
+            Some(change) if change.sweep => self.target_palette().band,
+            _ => palette.band,
         };
         let header = div()
             .relative()
@@ -122,7 +122,7 @@ impl Shell {
                     .bottom_0()
                     .left(px(from))
                     .w(px((width - from).max(0.0)))
-                    .bg(rgb(change.from.selected))
+                    .bg(rgb(change.from.band))
             }));
         let settings = icon_button(
             "open-settings",
@@ -245,7 +245,7 @@ impl Shell {
             .w(px(SWITCH.0))
             .h(px(SWITCH.1))
             .rounded(px(7.0))
-            .bg(rgb(band.selected_deep))
+            .bg(rgb(band.band_deep))
             .children(
                 slide.map(|slide| thumb(slide.thumb(self.screen, motion::LAG[1]), colors.outer)),
             )
@@ -254,7 +254,7 @@ impl Shell {
             )
             .child(thumb(
                 slide.map_or(rest, |slide| slide.thumb(self.screen, Duration::ZERO)),
-                0xffffff,
+                band.tab,
             ))
             .children(Screen::ALL.into_iter().enumerate().map(|(index, screen)| {
                 let active = self.screen == screen;
@@ -276,18 +276,22 @@ impl Shell {
                     .cursor_pointer()
                     .when(!active, |this| {
                         this.child(motion::hover(
-                            theme::mix(band.selected, 0xffffff, 0.12),
+                            theme::mix(band.band, band.band_text, 0.12),
                             5.0,
                         ))
                     })
                     .focus(|style| {
                         style.border_color(rgb(if active {
-                            band.selected
+                            band.tab_text
                         } else {
                             band.focus_ring
                         }))
                     })
-                    .text_color(rgb(if active { band.selected } else { 0xffffff }))
+                    .text_color(rgb(if active {
+                        band.tab_text
+                    } else {
+                        band.band_text
+                    }))
                     .when(active, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
                     .child(screen.label())
                     .on_click(cx.listener(move |this, _, _, cx| {

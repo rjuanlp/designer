@@ -81,6 +81,19 @@ pub(crate) fn parents(nodes: &[Node]) -> Vec<NodeId> {
         .collect()
 }
 
+/// Whether some outermost layer has layers inside.
+pub(crate) fn nested(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| !node.children.is_empty())
+}
+
+/// Whether some layer shows what it has inside, so the tree can be gathered
+/// down to its outermost layers.
+pub(crate) fn any_open(nodes: &[Node], folded: &HashSet<NodeId>) -> bool {
+    nodes
+        .iter()
+        .any(|node| !node.children.is_empty() && !folded.contains(&node.id))
+}
+
 /// The chosen layers in paint order, without those inside another chosen one
 /// nor those that are locked or follow a main component: what can be moved,
 /// deleted or copied as a whole.
@@ -506,6 +519,9 @@ mod tests {
         assert_eq!(ids(&[]), [5, 1, 4, 3, 2]);
         assert_eq!(ids(&[1]), [5, 1]);
         assert_eq!(numbers(parents(nodes)), [1]);
+        assert!(any_open(nodes, &set(&[])));
+        assert!(!any_open(nodes, &parents(nodes).into_iter().collect()));
+        assert!(!any_open(&nodes[1..], &set(&[])), "nothing to fold");
         assert_eq!(numbers(ancestors(nodes, NodeId(3))), [1]);
         assert!(ancestors(nodes, NodeId(5)).is_empty());
     }
