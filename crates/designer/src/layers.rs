@@ -1,0 +1,379 @@
+//! The layer tree and selections of several layers, without interface.
+
+use std::collections::HashSet;
+
+use designer_core::{ComponentRole, Node, NodeId, NodeKind, Operation, Page, Rect};
+
+use crate::inspector;
+
+/// How far a copy lands from its original, in document units.
+const COPY_OFFSET: f64 = 10.0;
+
+/// One row of the layer list.
+#[derive(Clone, Copy)]
+pub(crate) struct Row<'a> {
+    pub(crate) depth: usize,
+    pub(crate) node: &'a Node,
+}
+
+/// The rows in view, topmost layer first, without what is folded away.
+pub(crate) fn rows<'a>(nodes: &'a [Node], folded: &HashSet<NodeId>) -> Vec<Row<'a>> {
+    fn walk<'a>(
+        nodes: &'a [Node],
+        depth: usize,
+        folded: &HashSet<NodeId>,
+        rows: &mut Vec<Row<'a>>,
+    ) {
+        for node in nodes.iter().rev() {
+            rows.push(Row { depth, node });
+            if !folded.contains(&node.id) {
+                walk(&node.children, depth + 1, folded, rows);
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    walk(nodes, 0, folded, &mut rows);
+    rows
+}
+
+/// The rows between two layers, both included, starting at `from`.
+pub(crate) fn range(rows: &[Row], from: NodeId, to: NodeId) -> Vec<NodeId> {
+    let at = |id| rows.iter().position(|row| row.node.id == id);
+    let (Some(from), Some(to)) = (at(from), at(to)) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<NodeId> = rows[from.min(to)..=from.max(to)]
+        .iter()
+        .map(|row| row.node.id)
+        .collect();
+    if from > to {
+        ids.reverse();
+    }
+    ids
+}
+
+/// The layers that contain `id`, outermost first.
+pub(crate) fn ancestors(nodes: &[Node], id: NodeId) -> Vec<NodeId> {
+    fn walk(nodes: &[Node], id: NodeId, path: &mut Vec<NodeId>) -> bool {
+        nodes.iter().any(|node| {
+            if node.id == id {
+                return true;
+            }
+            path.push(node.id);
+            let found = walk(&node.children, id, path);
+            if !found {
+                path.pop();
+            }
+            found
+        })
+    }
+    let mut path = Vec::new();
+    walk(nodes, id, &mut path);
+    path
+}
+
+/// Every layer that has layers inside.
+pub(crate) fn parents(nodes: &[Node]) -> Vec<NodeId> {
+    nodes
+        .iter()
+        .filter(|node| !node.children.is_empty())
+        .flat_map(|node| std::iter::once(node.id).chain(parents(&node.children)))
+        .collect()
+}
+
+/// The chosen layers in paint order, without those inside another chosen one
+/// nor those that are locked or follow a main component: what can be moved,
+/// deleted or copied as a whole.
+pub(crate) fn roots<'a>(nodes: &'a [Node], chosen: &HashSet<NodeId>) -> Vec<&'a Node> {
+    nodes
+        .iter()
+        .filter(|node| !node.locked)
+        .flat_map(|node| {
+            if chosen.contains(&node.id) {
+                if inspector::is_copy(node) {
+                    Vec::new()
+                } else {
+                    vec![node]
+                }
+            } else {
+                roots(&node.children, chosen)
+            }
+        })
+        .collect()
+}
+
+/// Whether pressing on this layer starts a selection box instead of moving
+/// it: a frame on the page that holds other layers.
+pub(crate) fn is_backdrop(page: &Page, id: NodeId) -> bool {
+    page.nodes.iter().any(|node| {
+        node.id == id && matches!(node.kind, NodeKind::Frame { .. }) && !node.children.is_empty()
+    })
+}
+
+/// The layers a selection box takes. A frame with layers inside is taken
+/// whole when the box covers it; otherwise the box takes what it touches
+/// inside a frame of the page, or of the frame it started in.
+pub(crate) fn in_box(page: &Page, area: Rect, start: (f64, f64)) -> Vec<NodeId> {
+    fn walk(
+        nodes: &[Node],
+        origin: (f64, f64),
+        top: bool,
+        area: Rect,
+        start: (f64, f64),
+        found: &mut Vec<NodeId>,
+    ) {
+        for node in nodes.iter().filter(|node| node.visible && !node.locked) {
+            let b = node.bounds;
+            let (left, top_edge) = (origin.0 + b.x, origin.1 + b.y);
+            let (right, bottom) = (left + b.width, top_edge + b.height);
+            let touches = left < area.x + area.width
+                && area.x < right
+                && top_edge < area.y + area.height
+                && area.y < bottom;
+            if !touches {
+                continue;
+            }
+            let covered = area.x <= left
+                && area.y <= top_edge
+                && right <= area.x + area.width
+                && bottom <= area.y + area.height;
+            let holds_start =
+                (left..=right).contains(&start.0) && (top_edge..=bottom).contains(&start.1);
+            let opens = matches!(node.kind, NodeKind::Frame { .. })
+                && !node.children.is_empty()
+                && (top || holds_start);
+            if opens && !covered {
+                walk(&node.children, (left, top_edge), false, area, start, found);
+            } else {
+                found.push(node.id);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&page.nodes, (0.0, 0.0), true, area, start, &mut found);
+    found
+}
+
+/// A change of place among the sibling layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Order {
+    Front,
+    Raise,
+    Lower,
+    Back,
+}
+
+/// The operations that reorder the chosen layers, keeping their own order.
+/// Nothing when they are already there.
+pub(crate) fn order(page: &Page, chosen: &HashSet<NodeId>, to: Order) -> Vec<Operation> {
+    fn walk(page: &Page, nodes: &[Node], moving: &HashSet<NodeId>, to: Order) -> Vec<Operation> {
+        let mut ids: Vec<NodeId> = nodes.iter().map(|node| node.id).collect();
+        let mut operations = Vec::new();
+        let mut step = |ids: &mut Vec<NodeId>, from: usize, index: usize| {
+            if from != index {
+                let node = ids.remove(from);
+                ids.insert(index, node);
+                operations.push(Operation::ReorderNode {
+                    page: page.id,
+                    node,
+                    index,
+                });
+            }
+        };
+        let upwards = matches!(to, Order::Front | Order::Raise);
+        let mut wanted: Vec<NodeId> = ids
+            .iter()
+            .copied()
+            .filter(|id| moving.contains(id))
+            .collect();
+        if upwards {
+            wanted.reverse();
+        }
+        let last = ids.len().saturating_sub(1);
+        for (done, id) in wanted.into_iter().enumerate() {
+            let from = ids.iter().position(|other| *other == id).unwrap_or(0);
+            // Those already moved rest at the end it moves towards.
+            let limit = if upwards { last - done } else { done };
+            let index = match to {
+                Order::Front | Order::Back => limit,
+                Order::Raise => (from + 1).min(limit),
+                Order::Lower => from.saturating_sub(1).max(limit),
+            };
+            // A neighbor that also moves but could not leaves no room.
+            let blocked = matches!(to, Order::Raise | Order::Lower) && moving.contains(&ids[index]);
+            if !blocked {
+                step(&mut ids, from, index);
+            }
+        }
+        for node in nodes {
+            operations.extend(walk(page, &node.children, moving, to));
+        }
+        operations
+    }
+    let moving = roots(&page.nodes, chosen).iter().map(|n| n.id).collect();
+    walk(page, &page.nodes, &moving, to)
+}
+
+/// The operations that copy the chosen layers next to them.
+pub(crate) fn copies(page: &Page, chosen: &HashSet<NodeId>) -> Vec<Operation> {
+    roots(&page.nodes, chosen)
+        .into_iter()
+        .map(|node| {
+            let in_set = inspector::parent_of(page, node.id)
+                .is_some_and(|parent| matches!(parent.component, Some(ComponentRole::Set)));
+            if in_set {
+                Operation::AddVariant {
+                    page: page.id,
+                    node: node.id,
+                }
+            } else {
+                Operation::DuplicateNode {
+                    page: page.id,
+                    node: node.id,
+                    dx: COPY_OFFSET,
+                    dy: COPY_OFFSET,
+                }
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use designer_core::{Color, Document, PageId};
+
+    const PAGE: PageId = PageId(1);
+
+    fn add(parent: Option<u64>, frame: bool, bounds: Rect) -> Operation {
+        Operation::AddNode {
+            page: PAGE,
+            parent: parent.map(NodeId),
+            name: "n".into(),
+            kind: if frame {
+                NodeKind::Frame {
+                    clips_content: true,
+                }
+            } else {
+                NodeKind::Rectangle { corner_radius: 0.0 }
+            },
+            bounds,
+            fill: Some(Color::rgb(0, 0, 0)),
+        }
+    }
+
+    /// Frame 1 with 2, 3 and 4 in a row, and 5 beside the frame.
+    fn document() -> Document {
+        let small = |x| Rect::new(x, 10.0, 20.0, 20.0);
+        Document::empty("d")
+            .transact(&[
+                add(None, true, Rect::new(100.0, 100.0, 200.0, 100.0)),
+                add(Some(1), false, small(10.0)),
+                add(Some(1), false, small(50.0)),
+                add(Some(1), false, small(90.0)),
+                add(None, false, Rect::new(400.0, 100.0, 50.0, 50.0)),
+            ])
+            .expect("valid")
+            .0
+    }
+
+    fn set(ids: &[u64]) -> HashSet<NodeId> {
+        ids.iter().copied().map(NodeId).collect()
+    }
+
+    fn numbers(ids: Vec<NodeId>) -> Vec<u64> {
+        ids.into_iter().map(|id| id.0).collect()
+    }
+
+    fn children(document: &Document) -> Vec<u64> {
+        numbers(
+            document.pages[0].nodes[0]
+                .children
+                .iter()
+                .map(|n| n.id)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn folded_layers_hide_what_is_inside() {
+        let document = document();
+        let nodes = &document.pages[0].nodes;
+        let ids = |folded: &[u64]| {
+            let rows = rows(nodes, &set(folded));
+            numbers(rows.iter().map(|row| row.node.id).collect())
+        };
+        assert_eq!(ids(&[]), [5, 1, 4, 3, 2]);
+        assert_eq!(ids(&[1]), [5, 1]);
+        assert_eq!(numbers(parents(nodes)), [1]);
+        assert_eq!(numbers(ancestors(nodes, NodeId(3))), [1]);
+        assert!(ancestors(nodes, NodeId(5)).is_empty());
+    }
+
+    #[test]
+    fn a_range_starts_at_its_anchor() {
+        let document = document();
+        let rows = rows(&document.pages[0].nodes, &HashSet::new());
+        assert_eq!(numbers(range(&rows, NodeId(1), NodeId(3))), [1, 4, 3]);
+        assert_eq!(numbers(range(&rows, NodeId(3), NodeId(1))), [3, 4, 1]);
+        assert!(range(&rows, NodeId(3), NodeId(99)).is_empty());
+    }
+
+    #[test]
+    fn a_box_takes_layers_inside_a_frame_or_the_whole_frame() {
+        let mut document = document();
+        let take = |document: &Document, area: Rect, start| {
+            numbers(in_box(&document.pages[0], area, start))
+        };
+        let part = Rect::new(105.0, 105.0, 60.0, 50.0);
+        assert_eq!(take(&document, part, (105.0, 105.0)), [2, 3]);
+        let across = Rect::new(180.0, 90.0, 230.0, 200.0);
+        assert_eq!(take(&document, across, (410.0, 90.0)), [4, 5]);
+        let all = Rect::new(0.0, 0.0, 900.0, 900.0);
+        assert_eq!(take(&document, all, (0.0, 0.0)), [1, 5]);
+        document.pages[0].nodes[0].children[0].locked = true;
+        assert_eq!(take(&document, part, (105.0, 105.0)), [3]);
+        assert!(is_backdrop(&document.pages[0], NodeId(1)));
+        assert!(!is_backdrop(&document.pages[0], NodeId(5)));
+    }
+
+    #[test]
+    fn only_whole_unlocked_layers_are_moved_or_deleted() {
+        let mut document = document();
+        let ids = |document: &Document, chosen: &[u64]| {
+            let roots = roots(&document.pages[0].nodes, &set(chosen));
+            numbers(roots.iter().map(|node| node.id).collect())
+        };
+        assert_eq!(ids(&document, &[5, 3, 1]), [1, 5]);
+        assert_eq!(ids(&document, &[4, 2]), [2, 4]);
+        document.pages[0].nodes[0].locked = true;
+        assert_eq!(ids(&document, &[2, 5]), [5]);
+    }
+
+    #[test]
+    fn several_layers_are_reordered_together() {
+        let document = document();
+        let after = |chosen: &[u64], to| {
+            let operations = order(&document.pages[0], &set(chosen), to);
+            if operations.is_empty() {
+                return children(&document);
+            }
+            children(&document.transact(&operations).expect("valid").0)
+        };
+        assert_eq!(after(&[2, 3], Order::Front), [4, 2, 3]);
+        assert_eq!(after(&[3, 4], Order::Back), [3, 4, 2]);
+        assert_eq!(after(&[2, 3], Order::Raise), [4, 2, 3]);
+        assert_eq!(after(&[3, 4], Order::Raise), [2, 3, 4]);
+        assert_eq!(after(&[2, 4], Order::Raise), [3, 2, 4]);
+        assert_eq!(after(&[2, 4], Order::Lower), [2, 4, 3]);
+        assert!(order(&document.pages[0], &set(&[4]), Order::Raise).is_empty());
+    }
+
+    #[test]
+    fn copies_keep_the_order_and_leave_the_originals() {
+        let document = document();
+        let operations = copies(&document.pages[0], &set(&[2, 3]));
+        let (after, _) = document.transact(&operations).expect("valid");
+        assert_eq!(children(&after), [2, 6, 3, 7, 4]);
+    }
+}

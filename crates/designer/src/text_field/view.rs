@@ -40,6 +40,13 @@ impl FieldView {
             });
         })
         .detach();
+        // Typing over the notice that several layers differ replaces it.
+        cx.on_focus(&focus, window, |this: &mut Self, _, cx| {
+            if this.state.text == crate::strings::MIXED {
+                this.select_all(cx);
+            }
+        })
+        .detach();
         Self {
             focus,
             state: EditState::new(value),
@@ -77,6 +84,11 @@ impl FieldView {
             let value = self.state.commit();
             self.state = EditState::new((self.commit)(value, window, cx));
         }
+    }
+    /// Select the whole text, so typing replaces it.
+    pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.state.select_all();
+        cx.notify();
     }
     /// The text currently in the field, including uncommitted typing.
     pub(crate) fn text(&self) -> &str {
@@ -134,11 +146,16 @@ impl Render for FieldView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    let entering = !this.focus.is_focused(window);
                     window.focus(&this.focus);
-                    let index = this.index(event.position);
-                    this.state.caret = index;
-                    if !event.modifiers.shift {
-                        this.state.anchor = index;
+                    if entering && this.state.text == crate::strings::MIXED {
+                        this.state.select_all();
+                    } else {
+                        let index = this.index(event.position);
+                        this.state.caret = index;
+                        if !event.modifiers.shift {
+                            this.state.anchor = index;
+                        }
                     }
                     this.state.unmark();
                     cx.stop_propagation();

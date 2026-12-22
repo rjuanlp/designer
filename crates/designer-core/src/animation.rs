@@ -490,6 +490,57 @@ impl Animation {
         remove(&mut self.sequences, id)
     }
 
+    /// Give copied nodes the tracks of their originals. `pairs` starts with
+    /// the copied root, whose position moves by `offset`.
+    pub(crate) fn copy_nodes(&mut self, pairs: &[(NodeId, NodeId)], offset: (f64, f64)) {
+        fn copy(
+            tracks: &mut Vec<Track>,
+            morphs: &mut Vec<MorphTrack>,
+            pairs: &[(NodeId, NodeId)],
+            offset: (f64, f64),
+        ) {
+            let new_id = |id: NodeId| pairs.iter().find(|(old, _)| *old == id).map(|p| p.1);
+            let root = pairs.first().map(|pair| pair.0);
+            let copied: Vec<Track> = tracks
+                .iter()
+                .filter_map(|track| {
+                    let mut new = track.clone();
+                    new.node = new_id(track.node)?;
+                    let by = match track.property {
+                        Property::X if Some(track.node) == root => offset.0,
+                        Property::Y if Some(track.node) == root => offset.1,
+                        _ => 0.0,
+                    };
+                    new.keys.iter_mut().for_each(|key| key.value += by);
+                    Some(new)
+                })
+                .collect();
+            tracks.extend(copied);
+            let copied: Vec<MorphTrack> = morphs
+                .iter()
+                .filter_map(|track| {
+                    let mut new = track.clone();
+                    new.node = new_id(track.node)?;
+                    Some(new)
+                })
+                .collect();
+            morphs.extend(copied);
+        }
+        fn walk(sequences: &mut [Sequence], pairs: &[(NodeId, NodeId)], offset: (f64, f64)) {
+            for sequence in sequences {
+                copy(
+                    &mut sequence.tracks,
+                    &mut sequence.morph_tracks,
+                    pairs,
+                    offset,
+                );
+                walk(&mut sequence.children, pairs, offset);
+            }
+        }
+        copy(&mut self.tracks, &mut self.morph_tracks, pairs, offset);
+        walk(&mut self.sequences, pairs, offset);
+    }
+
     /// Insert or replace a keyframe on a nested sequence.
     pub(crate) fn set_sequence_key(
         &mut self,

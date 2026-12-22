@@ -154,17 +154,26 @@ pub enum Icon {
     KeyFull,
     /// A keyframe.
     KeyEmpty,
+    /// Copy a layer.
+    Duplicate,
+    /// Above every sibling layer.
+    ToFront,
+    /// Below every sibling layer.
+    ToBack,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 72] = [
+    pub const ALL: [Self; 75] = [
         Self::Settings,
         Self::Close,
         Self::ChevronDown,
         Self::ChevronUp,
         Self::KeyFull,
         Self::KeyEmpty,
+        Self::Duplicate,
+        Self::ToFront,
+        Self::ToBack,
         Self::Component,
         Self::Instance,
         Self::InstanceAdd,
@@ -297,6 +306,18 @@ impl Icon {
             Self::Unlock => (
                 "icons/unlock.svg",
                 r#"<rect x="3.5" y="7" width="9" height="7" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1"/>"#,
+            ),
+            Self::Duplicate => (
+                "icons/duplicate.svg",
+                r#"<path d="M6 6h7.5v7.5H6ZM10 3.5V2.5H2.5V10h1"/>"#,
+            ),
+            Self::ToFront => (
+                "icons/to-front.svg",
+                r#"<path d="M3 2.5h10M8 14V5.5M4.5 9 8 5.5 11.5 9"/>"#,
+            ),
+            Self::ToBack => (
+                "icons/to-back.svg",
+                r#"<path d="M3 13.5h10M8 2v8.5M4.5 7 8 10.5 11.5 7"/>"#,
             ),
             Self::ArrowUp => ("icons/arrow-up.svg", r#"<path d="M8 13V3M4 7l4-4 4 4"/>"#),
             Self::ArrowDown => ("icons/arrow-down.svg", r#"<path d="M8 3v10M4 9l4 4 4-4"/>"#),

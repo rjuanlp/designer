@@ -25,6 +25,7 @@ mod brand;
 mod easing_editor;
 mod icons;
 mod inspector;
+mod layers;
 mod path_edit;
 mod prototype_preview;
 mod strings;
@@ -319,10 +320,22 @@ mod app {
                     KeyBinding::new("ctrl-shift-k", shell::InsertImage, context),
                     KeyBinding::new("shift-a", shell::ToggleAutoLayout, context),
                     KeyBinding::new("ctrl-alt-k", shell::CreateComponent, context),
+                    KeyBinding::new("ctrl-a", shell::SelectAll, context),
+                    KeyBinding::new("ctrl-d", shell::DuplicateSelection, context),
+                    KeyBinding::new("f2", shell::RenameLayer, context),
+                    KeyBinding::new("left", shell::FoldLayer, Some("LayerTree")),
+                    KeyBinding::new("right", shell::UnfoldLayer, Some("LayerTree")),
                 ]);
                 cx.bind_keys(
-                    ["delete", "backspace", "escape", "shift-a"]
-                        .map(|key| KeyBinding::new(key, gpui::NoAction, Some("TextField"))),
+                    [
+                        "delete",
+                        "backspace",
+                        "escape",
+                        "shift-a",
+                        "ctrl-a",
+                        "ctrl-d",
+                    ]
+                    .map(|key| KeyBinding::new(key, gpui::NoAction, Some("TextField"))),
                 );
                 let saved_window = designer_engine::preferences::Preferences::load(
                     &designer_engine::identity::data_dir(),

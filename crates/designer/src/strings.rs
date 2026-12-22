@@ -513,7 +513,11 @@ pub const SHORTCUT_GROUPS: [(&str, &[(&str, &str)]); 2] = [
             ("Nuevo documento", "Ctrl+N"),
             ("Deshacer", "Ctrl+Z"),
             ("Rehacer", "Ctrl+Y"),
-            ("Borrar la capa", "Supr"),
+            ("Seleccionar todo", "Ctrl+A"),
+            ("Sumar a la selección", "Mayús+clic"),
+            ("Duplicar", "Ctrl+D"),
+            ("Cambiar nombre", "F2"),
+            ("Borrar lo seleccionado", "Supr"),
             ("Insertar imagen", "Ctrl+Mayús+K"),
             ("Crear componente", "Ctrl+Alt+K"),
             ("Auto layout", "Mayús+A"),
@@ -534,6 +538,7 @@ pub const SHORTCUT_GROUPS: [(&str, &[(&str, &str)]); 2] = [
             ("Mover el foco", "Tab"),
             ("Activar el control", "Intro"),
             ("Recorrer una lista", "Flechas"),
+            ("Contraer o ampliar capas", "← →"),
         ],
     ),
 ];
@@ -556,6 +561,30 @@ pub const HIDE_LAYER: &str = "Ocultar capa";
 pub const SHOW_LAYER: &str = "Mostrar capa";
 pub const LOCK_LAYER: &str = "Bloquear capa";
 pub const UNLOCK_LAYER: &str = "Desbloquear capa";
+pub const FOLD_LAYER: &str = "Contraer";
+pub const UNFOLD_LAYER: &str = "Ampliar";
+pub const FOLD_ALL: &str = "Contraer todas";
+pub const UNFOLD_ALL: &str = "Ampliar todas";
+pub const SELECT_ALL: &str = "Seleccionar todo";
+pub const RENAME: &str = "Cambiar nombre";
+pub const DUPLICATE: &str = "Duplicar";
+pub const TO_FRONT: &str = "Traer al frente";
+pub const RAISE: &str = "Subir";
+pub const LOWER: &str = "Bajar";
+pub const TO_BACK: &str = "Enviar al fondo";
+pub const SHOW: &str = "Mostrar";
+pub const HIDE: &str = "Ocultar";
+pub const LOCK: &str = "Bloquear";
+pub const UNLOCK: &str = "Desbloquear";
+pub const MAKE_COMPONENT: &str = "Crear componente";
+pub const MENU_ADD_AUTO_LAYOUT: &str = "Añadir auto layout";
+pub const MENU_REMOVE_AUTO_LAYOUT: &str = "Quitar auto layout";
+pub const DELETE: &str = "Eliminar";
+/// Value of a property that differs between the selected layers.
+pub const MIXED: &str = "Varios";
+pub fn layers_selected(count: usize) -> String {
+    format!("{count} capas seleccionadas")
+}
 pub const RAISE_LAYER: &str = "Subir capa";
 pub const LOWER_LAYER: &str = "Bajar capa";
 

@@ -673,6 +673,23 @@ pub(crate) fn adjusted_value(
     }
 }
 
+/// The text each layer's field holds after adjusting them all by `delta`.
+pub(crate) fn adjusted_texts(
+    field: Field,
+    starts: &[(NodeId, f64, bool)],
+    delta: f64,
+    shift: bool,
+    alt: bool,
+) -> Vec<(NodeId, String)> {
+    starts
+        .iter()
+        .map(|(id, start, percent)| {
+            let value = adjusted_value(field, *start, *percent, delta, shift, alt);
+            (*id, numeric_text(field, value, *percent))
+        })
+        .collect()
+}
+
 /// The text a numeric field would hold for `value`.
 pub(crate) fn numeric_text(field: Field, value: f64, percent: bool) -> String {
     if field == Field::LineHeight && percent {

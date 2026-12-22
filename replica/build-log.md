@@ -462,3 +462,25 @@ Fixed in the vendored patch and checked in the app with that same document, at
 the default width and while resizing the panel; no automated test covers it.
 Empty pages no longer say that they are empty, at the user's request. Verified
 again with the same command: exit 0.
+
+## 2026-12-22 — Several layers at once
+
+At the user's request: dragging on the canvas or over the rows of the layers
+panel selects several layers; Shift and Ctrl extend the selection. Moving,
+properties, order, visibility, lock, duplicate and delete apply to all of them
+in one undo step. A property that differs shows «Varios» and typing replaces
+it. The layers panel has a line between rows and folds layers with content; a
+right-click menu offers the commands in the panel and on the canvas. A frame
+with content is now selected with a click before it can be dragged, because a
+drag inside it draws the selection box. New operation `duplicate_node`, also
+available over MCP.
+
+Checked in the debug app with posted window messages and captures: every
+gesture above, the menu on one layer, several and the empty canvas, renaming
+with F2, folding with the mouse and the arrows, the opacity of several layers in a
+prototype state, and undoing the deletion of
+several layers. Not checked: real input, screen readers, and scrolling a long
+panel while dragging.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (266 tests). The composited probe ran at 15.5 ms
+while test windows were open; repeated alone, twice, 6.9 ms mean.

@@ -275,6 +275,21 @@ pub enum Operation {
         #[serde(default)]
         fill: Option<Color>,
     },
+    /// Copy a node with its descendants and their animation tracks, right
+    /// above it. Copies of a main component are plain frames; prototype
+    /// interactions are not copied.
+    DuplicateNode {
+        /// Target page.
+        page: PageId,
+        /// Node to copy.
+        node: NodeId,
+        /// Horizontal distance from the original.
+        #[serde(default)]
+        dx: f64,
+        /// Vertical distance from the original.
+        #[serde(default)]
+        dy: f64,
+    },
     /// Delete a node, its descendants and their animation tracks.
     DeleteNode {
         /// Target page.
@@ -520,7 +535,7 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 46] = [
+    pub const NAMES: [&'static str; 47] = [
         "add_color_style",
         "add_text_style",
         "update_color_style",
@@ -546,6 +561,7 @@ impl Operation {
         "reorder_node",
         "set_clips_content",
         "add_node",
+        "duplicate_node",
         "delete_node",
         "set_bounds",
         "set_name",
@@ -675,6 +691,38 @@ fn reorder(nodes: &mut Vec<Node>, id: NodeId, index: usize) -> bool {
     nodes
         .iter_mut()
         .any(|node| reorder(&mut node.children, id, index))
+}
+
+/// Every node of a subtree with its counterpart in a copy, the root first.
+fn pair_ids(original: &Node, copy: &Node, pairs: &mut Vec<(NodeId, NodeId)>) {
+    pairs.push((original.id, copy.id));
+    for (original, copy) in original.children.iter().zip(&copy.children) {
+        pair_ids(original, copy, pairs);
+    }
+}
+
+/// Turn main components and sets into plain frames, so a copy does not
+/// define the same component twice.
+fn strip_mains(node: &mut Node) {
+    if matches!(
+        node.component,
+        Some(ComponentRole::Main { .. } | ComponentRole::Set)
+    ) {
+        node.component = None;
+    }
+    node.children.iter_mut().for_each(strip_mains);
+}
+
+/// Put `new` right above `id` among its siblings.
+fn insert_after(nodes: &mut Vec<Node>, id: NodeId, new: Node) {
+    if let Some(index) = nodes.iter().position(|node| node.id == id) {
+        nodes.insert(index + 1, new);
+    } else if let Some(node) = nodes
+        .iter_mut()
+        .find(|node| parent_id(std::slice::from_ref(node), id).is_some())
+    {
+        insert_after(&mut node.children, id, new);
+    }
 }
 
 /// Property name of the variants a new component set numbers.
@@ -1039,6 +1087,21 @@ impl Document {
                 });
                 affected.push(id);
             }
+            Operation::DuplicateNode { page, node, dx, dy } => {
+                let mut next = self.next_node_id;
+                let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
+                let original = page.node(*node).ok_or(UnknownNode(*node))?;
+                let mut copy = crate::components::duplicate(original, &mut next);
+                let mut ids = Vec::new();
+                pair_ids(original, &copy, &mut ids);
+                strip_mains(&mut copy);
+                copy.bounds.x += dx;
+                copy.bounds.y += dy;
+                affected.push(copy.id);
+                insert_after(&mut page.nodes, *node, copy);
+                page.animation.copy_nodes(&ids, (*dx, *dy));
+                self.next_node_id = next;
+            }
             Operation::DeleteNode { page, node } => {
                 let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
                 let removed = remove(&mut page.nodes, *node).ok_or(UnknownNode(*node))?;
@@ -1382,6 +1445,7 @@ impl Document {
             | Operation::SetClipsContent { page, node, .. }
             | Operation::SetName { page, node, .. }
             | Operation::DeleteNode { page, node }
+            | Operation::DuplicateNode { page, node, .. }
             | Operation::ReorderNode { page, node, .. }
             | Operation::CreateComponent { page, node }
                 if copy(page, node) =>
@@ -1828,12 +1892,14 @@ impl Operation {
         "add_page",
         "delete_page",
         "rename_page",
+        "duplicate_node",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
     pub fn discriminator(&self) -> &'static str {
         match self {
             Self::AddPage { .. } => "add_page",
             Self::DeletePage { .. } => "delete_page",
+            Self::DuplicateNode { .. } => "duplicate_node",
             Self::RenamePage { .. } => "rename_page",
             Self::AddFontAsset { .. } => "add_font_asset",
             Self::SetLayout { .. } => "set_layout",
@@ -2533,6 +2599,12 @@ mod tests {
                 clips_content: true,
             },
             add(None, 1.0),
+            Operation::DuplicateNode {
+                page: PAGE,
+                node: NodeId(1),
+                dx: 10.0,
+                dy: 10.0,
+            },
             Operation::DeleteNode {
                 page: PAGE,
                 node: NodeId(1),

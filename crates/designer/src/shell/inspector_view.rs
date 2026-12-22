@@ -107,14 +107,24 @@ impl Field {
 
 /// A press on a numeric field's label that becomes a drag adjustment once
 /// the pointer travels [`inspector::SCRUB_THRESHOLD`].
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Scrub {
     field: Field,
-    target: (PageId, NodeId, Option<PrototypeStateId>),
+    page: PageId,
+    state: Option<PrototypeStateId>,
     origin_x: f32,
-    start: f64,
-    percent: bool,
+    /// Each layer with its value when the drag started, and whether that is
+    /// a percentage.
+    starts: Vec<(NodeId, f64, bool)>,
     active: bool,
+}
+
+/// The layers the fields edit, the main one first, in one prototype state.
+#[derive(Clone, PartialEq)]
+pub(super) struct Target {
+    page: PageId,
+    nodes: Vec<NodeId>,
+    state: Option<PrototypeStateId>,
 }
 
 impl inspector::Choice {
@@ -277,13 +287,13 @@ impl Shell {
         if node.locked {
             return;
         }
-        if let Some((start, percent)) = inspector::numeric_value(field, &node) {
+        if inspector::numeric_value(field, &node).is_some() {
             self.scrub = Some(Scrub {
                 field,
-                target: (self.page, id, self.edit_state()),
+                page: self.page,
+                state: self.edit_state(),
                 origin_x: x,
-                start,
-                percent,
+                starts: self.numeric_values(field, &self.edited_with(id)),
                 active: false,
             });
         }
@@ -292,40 +302,50 @@ impl Shell {
     /// The operations the scrub stands for with the pointer at `x`.
     fn scrub_operations(
         &self,
-        scrub: Scrub,
+        scrub: &Scrub,
         x: f32,
         shift: bool,
         alt: bool,
     ) -> Option<Vec<Operation>> {
         let delta = f64::from(x - scrub.origin_x).round();
-        let value =
-            inspector::adjusted_value(scrub.field, scrub.start, scrub.percent, delta, shift, alt);
-        let text = inspector::numeric_text(scrub.field, value, scrub.percent);
-        self.field_operations(scrub.target, scrub.field, &text, false)
+        let values = inspector::adjusted_texts(scrub.field, &scrub.starts, delta, shift, alt);
+        self.values_operations((scrub.page, scrub.state), scrub.field, &values, false)
             .ok()
+    }
+
+    /// The numbers of a field in the layers that have it.
+    fn numeric_values(&self, field: Field, nodes: &[NodeId]) -> Vec<(NodeId, f64, bool)> {
+        nodes
+            .iter()
+            .filter_map(|id| {
+                let node = self.effective_node(*id)?;
+                let (value, percent) = inspector::numeric_value(field, &node)?;
+                field.editable_on(&node).then_some((*id, value, percent))
+            })
+            .collect()
     }
 
     /// Follow the pointer during a scrub. Returns whether one is in progress.
     pub(super) fn scrub_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
-        let Some(mut scrub) = self.scrub else {
+        let Some(mut scrub) = self.scrub.take() else {
             return false;
         };
         if !event.dragging() {
-            self.scrub = None;
             return false;
         }
         let x = f32::from(event.position.x);
         if !scrub.active && (x - scrub.origin_x).abs() < inspector::SCRUB_THRESHOLD {
+            self.scrub = Some(scrub);
             return true;
         }
         scrub.active = true;
-        self.scrub = Some(scrub);
         let (shift, alt) = (event.modifiers.shift, event.modifiers.alt);
         // An invalid intermediate value is simply not shown.
         self.preview = self
-            .scrub_operations(scrub, x, shift, alt)
+            .scrub_operations(&scrub, x, shift, alt)
             .and_then(|ops| self.session.document().transact(&ops).ok())
             .map(|(document, _)| document);
+        self.scrub = Some(scrub);
         self.redraw(cx);
         true
     }
@@ -344,7 +364,7 @@ impl Shell {
         self.preview = None;
         if scrub.active {
             let ops = self.scrub_operations(
-                scrub,
+                &scrub,
                 f32::from(event.position.x),
                 event.modifiers.shift,
                 event.modifiers.alt,
@@ -378,11 +398,19 @@ impl Shell {
         choice: inspector::Choice,
         cx: &mut Context<Self>,
     ) {
+        let nodes = self.edited_with(id);
         let result = self
             .current_page()
             .ok_or(())
-            .and_then(|page| choice.operation(page, id))
-            .and_then(|op| self.session.apply(&[op]).map(|_| ()).map_err(|_| ()));
+            .and_then(|page| {
+                // Of several layers, those without the choice stay the same.
+                let operations: Vec<_> = nodes
+                    .iter()
+                    .filter_map(|id| choice.operation(page, *id).ok())
+                    .collect();
+                (!operations.is_empty()).then_some(operations).ok_or(())
+            })
+            .and_then(|ops| self.session.apply(&ops).map(|_| ()).map_err(|_| ()));
         self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
         self.redraw(cx);
     }
@@ -446,12 +474,12 @@ impl Shell {
     /// property gets a key there, since its base value would not be seen.
     fn field_operations(
         &self,
+        page: &Page,
         (page_id, id, state): (PageId, NodeId, Option<PrototypeStateId>),
         field: Field,
         value: &str,
         reset: bool,
     ) -> Result<Vec<Operation>, ()> {
-        let page = self.session.document().page(page_id).ok_or(())?;
         let operations = inspector::edit_operation(page, id, state, field, value, reset)?;
         let animated = animated_property(field).filter(|property| {
             self.showing_moment() && page_id == self.page && self.key_state(id, *property).0
@@ -475,6 +503,36 @@ impl Shell {
         Ok(vec![self.key_operation(id, property, value).ok_or(())?])
     }
 
+    /// The operations that give each layer its value.
+    fn values_operations(
+        &self,
+        (page_id, state): (PageId, Option<PrototypeStateId>),
+        field: Field,
+        values: &[(NodeId, String)],
+        reset: bool,
+    ) -> Result<Vec<Operation>, ()> {
+        let document = self.session.document();
+        let mut operations = Vec::new();
+        // Changes to a prototype state replace all of it, so each one must
+        // start from the previous.
+        let mut changed: Option<Document> = None;
+        for (id, value) in values {
+            let page = changed
+                .as_ref()
+                .unwrap_or(document)
+                .page(page_id)
+                .ok_or(())?;
+            let next = self.field_operations(page, (page_id, *id, state), field, value, reset)?;
+            if state.is_some() && values.len() > 1 {
+                let base = changed.as_ref().unwrap_or(document);
+                changed = Some(base.transact(&next).map_err(|_| ())?.0);
+            }
+            operations.extend(next);
+        }
+        Ok(operations)
+    }
+
+    /// Change a field of a layer, and of the others selected with it.
     pub(super) fn commit_field(
         &mut self,
         id: NodeId,
@@ -483,19 +541,48 @@ impl Shell {
         reset: bool,
         cx: &mut Context<Self>,
     ) {
-        self.commit_target((self.page, id, self.edit_state()), field, value, reset, cx);
+        let target = Target {
+            page: self.page,
+            nodes: self.edited_with(id),
+            state: self.edit_state(),
+        };
+        self.commit_target(&target, field, value, reset, cx);
     }
     fn commit_target(
         &mut self,
-        target: (PageId, NodeId, Option<PrototypeStateId>),
+        target: &Target,
         field: Field,
         value: &str,
         reset: bool,
         cx: &mut Context<Self>,
     ) {
-        let (page_id, _, state) = target;
+        let mut nodes = target.nodes.clone();
+        if field == Field::Name {
+            nodes.truncate(1);
+        }
+        if nodes.len() > 1
+            && let Some(page) = self.session.document().page(target.page)
+        {
+            // Layers that lack the property or are locked stay the same.
+            nodes.retain(|id| {
+                page.node(*id)
+                    .is_some_and(|node| field.available(node) && field.editable_on(node))
+            });
+        }
+        let values: Vec<_> = nodes.into_iter().map(|id| (id, value.to_owned())).collect();
+        self.commit_values(target, field, &values, reset, cx);
+    }
+    fn commit_values(
+        &mut self,
+        target: &Target,
+        field: Field,
+        values: &[(NodeId, String)],
+        reset: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (page_id, state) = (target.page, target.state);
         let result = (|| {
-            let ops = self.field_operations(target, field, value, reset)?;
+            let ops = self.values_operations((page_id, state), field, values, reset)?;
             self.session.apply(&ops).map_err(|_| ())?;
             if self.page == page_id
                 && self.edit_state() == state
@@ -510,10 +597,35 @@ impl Shell {
         self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
         self.redraw(cx);
     }
+    /// What a field shows: its value, unless the selected layers differ.
+    fn shown_value(&self, field: Field, nodes: &[Node]) -> String {
+        let mut values = nodes
+            .iter()
+            .filter(|node| field.available(node))
+            .map(|node| field.value(node));
+        let first = values.next().unwrap_or_default();
+        if field != Field::Name && values.any(|value| value != first) {
+            strings::MIXED.into()
+        } else {
+            first
+        }
+    }
+    /// The layers of a target with the values shown.
+    fn effective_nodes(&self, target: &Target) -> Vec<Node> {
+        target
+            .nodes
+            .iter()
+            .filter_map(|id| self.effective_node(*id))
+            .collect()
+    }
     pub(super) fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.selection.map(|id| (self.page, id, self.edit_state()));
+        let target = self.selection.map(|_| Target {
+            page: self.page,
+            nodes: self.selected_nodes(),
+            state: self.edit_state(),
+        });
         if target != self.field_target {
-            if let Some(previous) = self.field_target {
+            if let Some(previous) = self.field_target.take() {
                 let pending: Vec<_> = self
                     .fields
                     .iter()
@@ -523,11 +635,11 @@ impl Shell {
                     })
                     .collect();
                 for (field, value) in pending {
-                    self.commit_target(previous, field, &value, false, cx);
+                    self.commit_target(&previous, field, &value, false, cx);
                 }
             }
             self.fields.clear();
-            self.field_target = target;
+            self.field_target = target.clone();
         }
         let Some(id) = self.selection else {
             return;
@@ -535,31 +647,33 @@ impl Shell {
         let Some(node) = self.effective_node(id) else {
             return;
         };
+        let Some(target) = target else {
+            return;
+        };
+        let nodes = self.effective_nodes(&target);
         let palette = self.palette();
         for field in Field::ALL.into_iter().filter(|f| f.available(&node)) {
             if let Some((_, view)) = self.fields.iter().find(|(f, _)| *f == field) {
-                view.update(cx, |v, _| v.sync(field.value(&node), palette));
+                view.update(cx, |v, _| v.sync(self.shown_value(field, &nodes), palette));
             } else {
                 let shell = cx.weak_entity();
                 let nudge_shell = shell.clone();
+                let (target, nudged) = (target.clone(), target.clone());
+                let value = self.shown_value(field, &nodes);
                 let view = cx.new(|cx| {
-                    let view = FieldView::new(
-                        field.value(&node),
-                        palette,
-                        window,
-                        cx,
-                        move |value, _, cx| {
-                            shell
-                                .update(cx, |this, cx| {
-                                    if let Some(target) = target {
-                                        this.commit_target(target, field, &value, false, cx);
-                                    }
-                                    this.effective_node(id)
-                                        .map_or(value.clone(), |n| field.value(&n))
-                                })
-                                .unwrap_or(value)
-                        },
-                    );
+                    let view = FieldView::new(value, palette, window, cx, move |value, _, cx| {
+                        shell
+                            .update(cx, |this, cx| {
+                                this.commit_target(&target, field, &value, false, cx);
+                                let nodes = this.effective_nodes(&target);
+                                if nodes.is_empty() {
+                                    value.clone()
+                                } else {
+                                    this.shown_value(field, &nodes)
+                                }
+                            })
+                            .unwrap_or(value)
+                    });
                     let view = if field == Field::Name {
                         view.plain()
                     } else {
@@ -571,15 +685,14 @@ impl Shell {
                     view.with_nudge(move |delta, shift, _, cx| {
                         nudge_shell
                             .update(cx, |this, cx| {
-                                let target = target?;
-                                let node = this.effective_node(id)?;
-                                let (start, percent) = inspector::numeric_value(field, &node)?;
-                                let value = inspector::adjusted_value(
-                                    field, start, percent, delta, shift, false,
-                                );
-                                let text = inspector::numeric_text(field, value, percent);
-                                this.commit_target(target, field, &text, false, cx);
-                                Some(field.value(&this.effective_node(id)?))
+                                let starts = this.numeric_values(field, &nudged.nodes);
+                                if starts.is_empty() {
+                                    return None;
+                                }
+                                let values =
+                                    inspector::adjusted_texts(field, &starts, delta, shift, false);
+                                this.commit_values(&nudged, field, &values, false, cx);
+                                Some(this.shown_value(field, &this.effective_nodes(&nudged)))
                             })
                             .ok()
                             .flatten()
@@ -591,6 +704,7 @@ impl Shell {
     }
     pub(super) fn inspector(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let prototype = self.screen == Screen::Preview;
+        let many = self.many_selected();
         let node = self.selection.and_then(|id| self.effective_node(id));
         let header = div()
             .flex()
@@ -607,14 +721,19 @@ impl Shell {
             Some(node) => {
                 let name = self
                     .field_view(Field::Name)
-                    .filter(|_| !prototype && Field::Name.editable_on(node));
+                    .filter(|_| !prototype && !many && Field::Name.editable_on(node));
                 header
                     .child(
                         div()
                             .id("layer-kind")
                             .flex_none()
-                            .tooltip(tooltip(strings::kind_label(&node.kind), palette))
-                            .child(icon_image(layer_icon(node), palette.accent)),
+                            .when(!many, |this| {
+                                this.tooltip(tooltip(strings::kind_label(&node.kind), palette))
+                            })
+                            .child(icon_image(
+                                if many { Icon::Shapes } else { layer_icon(node) },
+                                palette.accent,
+                            )),
                     )
                     .child(
                         div()
@@ -624,6 +743,8 @@ impl Shell {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .map(|this| match name {
                                 Some(view) => this.child(view),
+                                None if many => this
+                                    .child(strings::layers_selected(self.selected_nodes().len())),
                                 None => this.child(node.name.clone()),
                             }),
                     )
@@ -987,6 +1108,8 @@ impl Shell {
         use inspector::Choice;
         let id = node.id;
         let all = self.screen.edits();
+        // What only makes sense for one layer.
+        let one = !self.many_selected();
         let place = [
             Field::X,
             Field::Y,
@@ -1006,7 +1129,7 @@ impl Shell {
             rows.push(self.field_toggle(node, Field::Clips, palette, cx));
         }
         let shape = matches!(node.kind, NodeKind::Rectangle { .. } | NodeKind::Ellipse);
-        let convert = (all && shape).then(|| {
+        let convert = (all && shape && one).then(|| {
             command(
                 "convert-path",
                 Icon::Pen,
@@ -1092,11 +1215,13 @@ impl Shell {
             ] {
                 rows.extend(self.choice_row(node, parent, label, group, palette, cx));
             }
-            rows.push(component_view::inspector_row(
-                strings::CONTENT.into(),
-                div().truncate().child(content.clone()).into_any_element(),
-                palette,
-            ));
+            if one {
+                rows.push(component_view::inspector_row(
+                    strings::CONTENT.into(),
+                    div().truncate().child(content.clone()).into_any_element(),
+                    palette,
+                ));
+            }
             sections.push(section(
                 strings::kind_label(&node.kind),
                 None,
@@ -1104,7 +1229,7 @@ impl Shell {
                 palette,
             ));
         }
-        if matches!(node.kind, NodeKind::Frame { .. }) && !inspector::is_copy(node) {
+        if one && matches!(node.kind, NodeKind::Frame { .. }) && !inspector::is_copy(node) {
             let on = node.layout.auto.is_some();
             let action = command(
                 "auto-layout",
@@ -1151,7 +1276,7 @@ impl Shell {
             );
             sections.push(section(
                 strings::kind_label(&node.kind),
-                Some(action),
+                one.then_some(action),
                 vec![scale],
                 palette,
             ));
@@ -1186,9 +1311,12 @@ impl Shell {
         if !resizing.is_empty() {
             sections.push(section(strings::RESIZING, None, resizing, palette));
         }
-        let mut shared = self.style_rows(node, palette, cx);
-        shared.extend(self.component_rows(node, parent, palette, cx));
-        shared.extend(self.field_pairs(node, &[Field::Variants], palette, cx));
+        let mut shared = Vec::new();
+        if one {
+            shared.extend(self.style_rows(node, palette, cx));
+            shared.extend(self.component_rows(node, parent, palette, cx));
+            shared.extend(self.field_pairs(node, &[Field::Variants], palette, cx));
+        }
         if !shared.is_empty() {
             sections.push(section(strings::STYLES_COMPONENT, None, shared, palette));
         }
@@ -1269,34 +1397,19 @@ impl Shell {
     /// Raise and lower commands for the selected layer, shown in the layers
     /// header.
     pub(super) fn layer_order_controls(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let selected = self
-            .shown_selection()
-            .and_then(|id| self.current_page()?.node(id).map(|n| (id, n.locked)));
         let mut controls = div().flex().flex_none().pr(px(metrics::SPACE_XS));
-        for (raise, icon, label) in [
-            (true, Icon::ArrowUp, strings::RAISE_LAYER),
-            (false, Icon::ArrowDown, strings::LOWER_LAYER),
+        use crate::layers::Order;
+        for (to, icon, label) in [
+            (Order::Raise, Icon::ArrowUp, strings::RAISE_LAYER),
+            (Order::Lower, Icon::ArrowDown, strings::LOWER_LAYER),
         ] {
-            let target = selected.filter(|(_, locked)| !locked).and_then(|(id, _)| {
-                let index = inspector::reorder(&self.current_page()?.nodes, id, raise)?;
-                Some((id, index))
-            });
             controls = controls.child(command(
                 label,
                 icon,
                 label,
-                target.is_some(),
+                self.can_order(to),
                 palette,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some((node, index)) = target {
-                        let _ = this.session.apply(&[Operation::ReorderNode {
-                            page: this.page,
-                            node,
-                            index,
-                        }]);
-                        this.redraw(cx);
-                    }
-                }),
+                cx.listener(move |this, _, _, cx| this.order_selection(to, cx)),
             ));
         }
         controls

@@ -12,6 +12,7 @@ mod pages_view;
 mod panels;
 mod path_view;
 mod prototype_view;
+mod selection_view;
 mod splash;
 mod text_view;
 mod thumbnails;
@@ -112,6 +113,16 @@ actions!(
         ToggleAutoLayout,
         /// Make the selected frame a main component.
         CreateComponent,
+        /// Select every layer beside the selected one, or on the page.
+        SelectAll,
+        /// Copy the selected layers.
+        DuplicateSelection,
+        /// Type a new name for the selected layer.
+        RenameLayer,
+        /// Fold the selected layer in the tree.
+        FoldLayer,
+        /// Unfold the selected layer in the tree.
+        UnfoldLayer,
         /// Cancel the current drag, or clear the selection.
         Cancel
     ]
@@ -283,7 +294,7 @@ pub struct Shell {
         crate::inspector::Field,
         gpui::Entity<crate::text_field::view::FieldView>,
     )>,
-    field_target: Option<(PageId, NodeId, Option<PrototypeStateId>)>,
+    field_target: Option<inspector_view::Target>,
     /// Installed font families, filled in the background after start.
     font_families: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
     /// Name and color fields of the Components screen's styles.
@@ -357,7 +368,15 @@ pub struct Shell {
     close_approved: bool,
     window_title: String,
     page: PageId,
+    /// The selected layer, or the main one of several.
     selection: Option<NodeId>,
+    others: selection_view::Others,
+    selection_box: Option<selection_view::SelectionBox>,
+    row_drag: Option<selection_view::RowDrag>,
+    /// Layers whose content is hidden in the tree.
+    folded: std::collections::HashSet<NodeId>,
+    /// Where the layer menu is open, in window coordinates.
+    layer_menu: Option<Point<Pixels>>,
     screen: Screen,
     /// No document is open: only the documents window is offered.
     home: bool,
@@ -586,6 +605,11 @@ impl Shell {
             window_title: String::new(),
             page,
             selection,
+            others: Default::default(),
+            selection_box: None,
+            row_drag: None,
+            folded: Default::default(),
+            layer_menu: None,
             screen,
             home,
             dialog,
@@ -743,6 +767,8 @@ impl Shell {
             self.prototype_preview = PrototypePreview::new(page);
         }
         self.selection = None;
+        self.selection_box = None;
+        self.folded.clear();
         self.drag = None;
         self.preview = None;
         self.import_preview = None;
@@ -771,7 +797,9 @@ impl Shell {
                 | SessionRequest::DescribeCapabilities
                 | SessionRequest::RenderSnapshot { .. }
         );
-        if changes_session && (self.drag.is_some() || self.prompt_pending) {
+        if changes_session
+            && (self.drag.is_some() || self.selection_box.is_some() || self.prompt_pending)
+        {
             return SessionReply::Error {
                 error: concat!(
                     "the editor is busy with a canvas drag or unsaved-changes prompt; ",
@@ -791,6 +819,7 @@ impl Shell {
                             .first()
                             .map_or(PageId(0), |page| page.id);
                         self.selection = None;
+                        self.folded.clear();
                         self.animation = crate::timeline::Timeline::default();
                         self.set_mode(Screen::Design);
                         self.import_preview = None;
@@ -962,7 +991,11 @@ impl Shell {
                     .is_some_and(|page| page.node(*id).is_some())
             })
         {
-            self.select_layer(id, cx);
+            match request.action {
+                A11yAction::Collapse => self.set_folded(id, true, cx),
+                A11yAction::Expand => self.set_folded(id, false, cx),
+                _ => self.select_layer(id, cx),
+            }
         }
     }
 
@@ -1012,6 +1045,8 @@ impl Shell {
             screen: self.screen,
             tool: self.tool,
             selection: self.selection,
+            others: self.selected_nodes().into_iter().skip(1).collect(),
+            folded: self.folded.clone(),
             page: self.current_page(),
             can_undo: self.session.can_undo(),
             can_redo: self.session.can_redo(),
@@ -1057,13 +1092,8 @@ impl Shell {
         }
         self.drag = None;
         self.preview = None;
-        let exists = self.selection.is_some_and(|id| {
-            self.current_page()
-                .is_some_and(|page| page.node(id).is_some())
-        });
-        if !exists {
-            self.selection = None;
-        }
+        self.selection_box = None;
+        self.prune_selection();
         if let Some(page) = self.current_page() {
             self.prototype_preview = PrototypePreview::new(page);
         }
@@ -1115,26 +1145,14 @@ impl Shell {
             return;
         }
         self.a11y_focus = A11yNodeId(A11Y_DELETE);
-        let Some(node) = self.selection else {
-            return;
-        };
-        let page = self.page;
-        if !self
-            .current_page()
-            .is_some_and(|p| crate::inspector::editable(&p.nodes, node))
-        {
-            return;
-        }
-        self.status = self
-            .session
-            .apply(&[Operation::DeleteNode { page, node }])
-            .err()
-            .map(|error| strings::change_failed(&error).into());
-        self.settle(cx);
+        self.delete_layers(cx);
     }
 
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.file_menu) || self.bar_drag.take().is_some() {
+        if std::mem::take(&mut self.file_menu)
+            || self.layer_menu.take().is_some()
+            || self.bar_drag.take().is_some()
+        {
             cx.notify();
             return;
         }
@@ -1147,6 +1165,10 @@ impl Shell {
         }
         if self.path_edit.is_some() || !self.pen.anchors.is_empty() {
             self.discard_paths();
+            self.redraw(cx);
+            return;
+        }
+        if self.cancel_selection_box() {
             self.redraw(cx);
             return;
         }
@@ -1614,15 +1636,6 @@ impl Shell {
     }
 
     fn pointer_operations(&self, point: (f64, f64), finished: bool) -> Option<Vec<Operation>> {
-        if let Some(Drag::Move { node, .. }) = self.drag
-            && !self.current_page().is_some_and(|p| {
-                crate::inspector::editable(&p.nodes, node)
-                    && !p.node(node).is_some_and(crate::inspector::is_copy)
-            })
-        {
-            // Locked layers and layers inside an instance stay put.
-            return None;
-        }
         drag_operations(
             self.drag?,
             point,
@@ -1631,6 +1644,14 @@ impl Shell {
             self.page,
             self.session.document().next_node_id,
         )
+        .map(|operations| match (self.drag, &operations[..]) {
+            (Some(Drag::Move { node, original, .. }), [Operation::SetBounds { bounds, .. }]) => {
+                self.move_operations(bounds.x - original.x, bounds.y - original.y, node)
+            }
+            _ => operations,
+        })
+        // Locked layers and layers inside an instance stay put.
+        .filter(|operations| !operations.is_empty())
     }
 
     fn reset_prototype_preview(&mut self) {
@@ -1857,19 +1878,7 @@ impl Shell {
             }
         }
         self.drag = match self.tool {
-            Tool::Move => {
-                let page = self.session.document().page(self.page);
-                let hit = page.and_then(|page| {
-                    let node = page.node(hit_test(page, point.0, point.1)?)?;
-                    Some((node.id, node.bounds))
-                });
-                self.selection = hit.map(|(node, _)| node);
-                hit.map(|(node, original)| Drag::Move {
-                    node,
-                    start: point,
-                    original,
-                })
-            }
+            Tool::Move => self.press_layers(point, &event.modifiers),
             Tool::Frame | Tool::Rectangle | Tool::Ellipse => Some(Drag::Create { start: point }),
             Tool::Text => {
                 self.text_press = Some(point);
@@ -1907,7 +1916,7 @@ impl Shell {
         {
             return;
         }
-        if self.drag.is_none() || !event.dragging() {
+        if self.move_selection_box(event, cx) || self.drag.is_none() || !event.dragging() {
             return;
         }
         let Some(point) = self.pointer(event.position) else {
@@ -1961,6 +1970,9 @@ impl Shell {
         if self.path_up(cx) {
             return;
         }
+        if self.end_selection_box(cx) {
+            return;
+        }
         let Some(drag) = self.drag else {
             return;
         };
@@ -1979,6 +1991,9 @@ impl Shell {
                 }
                 Err(error) => self.status = Some(strings::change_failed(&error).into()),
             }
+        } else if let Drag::Move { node, .. } = drag {
+            // A click on one of several selected layers keeps only that one.
+            self.set_selected(vec![node]);
         }
         self.redraw(cx);
     }
@@ -2008,7 +2023,7 @@ impl Shell {
     }
     fn select_layer(&mut self, id: NodeId, cx: &mut Context<Self>) {
         self.a11y_focus = A11yNodeId(A11Y_LAYER_BASE.saturating_add(id.0));
-        self.selection = Some(id);
+        self.set_selected(vec![id]);
         self.redraw(cx);
     }
     fn select_panel(&mut self, panel: NarrowPanel, cx: &mut Context<Self>) {
@@ -2737,13 +2752,11 @@ impl Shell {
             .child(self.status.clone().unwrap_or_default())
     }
     fn layers_panel(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let mut rows = Vec::new();
-        if let Some(page) = self.current_page() {
-            flatten(&page.nodes, 0, &mut rows);
-        }
+        let nodes = self.current_page().map_or(&[][..], |page| &page.nodes);
+        let rows = crate::layers::rows(nodes, &self.folded);
         let layer_items = rows
             .iter()
-            .map(|(_, node)| FocusItem::Layer(node.id))
+            .map(|row| FocusItem::Layer(row.node.id))
             .collect();
         // Only the rows in view are built: a page can have thousands of
         // layers, and every built row costs layout and paint on each frame.
@@ -2752,22 +2765,12 @@ impl Shell {
             rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 let palette = this.palette();
-                let mut rows = Vec::new();
-                if let Some(page) = this.current_page() {
-                    flatten(&page.nodes, 0, &mut rows);
-                }
+                let nodes = this.current_page().map_or(&[][..], |page| &page.nodes);
+                let rows = crate::layers::rows(nodes, &this.folded);
                 let end = range.end.min(rows.len());
                 rows[range.start.min(end)..end]
                     .iter()
-                    .map(|(depth, node)| {
-                        // List items are sized to their content; the
-                        // column makes the row span the panel width.
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .child(this.layer_row(*depth, node, &palette, cx))
-                    })
+                    .map(|row| this.layer_item(*row, &palette, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -2797,6 +2800,9 @@ impl Shell {
             )
             .child(
                 self.vertical_list(layer_items, cx)
+                    .key_context("VerticalList LayerTree")
+                    .on_action(cx.listener(Self::fold_selected))
+                    .on_action(cx.listener(Self::unfold_selected))
                     .track_focus(&self.layers_focus)
                     .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, window, cx| {
                         // The focused row may scroll out and stop being
@@ -2819,21 +2825,22 @@ impl Shell {
         node: &Node,
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let id = node.id;
-        let selected = self.shown_selection() == Some(id);
+        let selected = self.shown_selection() == Some(id) || self.selected_nodes().contains(&id);
         list_row(("layer", id.0), palette, selected)
             .group(LAYER_ROW)
             .track_focus(&self.item_handle(FocusItem::Layer(id), cx))
             .mx(px(metrics::SPACE_S))
-            .gap(px(metrics::SPACE_S))
-            .pl(px(metrics::SPACE_S + metrics::INDENT * depth as f32))
+            .gap(px(metrics::SPACE_XS))
+            .pl(px(metrics::SPACE_XS + metrics::INDENT * depth as f32))
             .when(!node.visible && !selected, |this| {
                 this.text_color(rgb(palette.text_muted))
             })
             .when(selected, |this| {
                 this.font_weight(gpui::FontWeight::SEMIBOLD)
             })
+            .child(self.fold_toggle(node, palette, cx))
             .child(
                 icon_image(
                     layer_icon(node),
@@ -2858,10 +2865,6 @@ impl Shell {
                 cx,
             ))
             .child(self.layer_toggle(node, crate::inspector::Field::Locked, selected, palette, cx))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_layer(id, cx);
-            }))
-            .into_any_element()
     }
 
     fn canvas_panel(
@@ -2891,6 +2894,7 @@ impl Shell {
             .on_mouse_move(cx.listener(Self::canvas_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::canvas_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::canvas_mouse_up))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::canvas_menu))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::pan_start))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::pan_end))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::pan_end))
@@ -2943,6 +2947,9 @@ impl Shell {
             .then(|| self.shown_selection())
             .flatten();
         let mut overlay = self.path_overlay(selection);
+        if selection == self.selection {
+            self.selection_overlay(&mut overlay);
+        }
         self.text_overlay(&mut overlay);
         let text_input = self
             .editing_text()
@@ -3206,6 +3213,7 @@ impl Render for Shell {
         });
         let header = shown.then(|| self.header(mode, window, &palette, cx));
         let menu = self.file_menu_view(&palette, cx);
+        let layer_menu = self.layer_menu_view(window, &palette, cx);
         let dialog = if shown {
             self.dialog_view(window, &palette, cx)
         } else {
@@ -3229,6 +3237,9 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::new_document))
             .on_action(cx.listener(Self::delete_selection))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::duplicate))
+            .on_action(cx.listener(Self::rename_action))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::zoom_in))
             .on_action(cx.listener(Self::zoom_out))
@@ -3266,6 +3277,7 @@ impl Render for Shell {
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
                     this.playhead_drag = None;
+                    this.row_drag = None;
                 }),
             )
             .on_mouse_up_out(
@@ -3275,6 +3287,7 @@ impl Render for Shell {
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
                     this.playhead_drag = None;
+                    this.row_drag = None;
                 }),
             )
             .on_key_down(cx.listener(Self::track_space))
@@ -3289,6 +3302,7 @@ impl Render for Shell {
             .children(header)
             .children(content)
             .children(menu)
+            .children(layer_menu)
             .children(dialog)
             .children(splash)
     }

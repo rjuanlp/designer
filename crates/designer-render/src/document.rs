@@ -19,6 +19,10 @@ use vello::{
 pub struct CanvasOverlay {
     /// Selected node.
     pub selection: Option<NodeId>,
+    /// The other nodes selected with it.
+    pub others: Vec<NodeId>,
+    /// The selection box being drawn, in page coordinates.
+    pub selection_box: Option<Rect>,
     /// Editable anchors with incoming and outgoing handles.
     pub anchors: Vec<(
         designer_core::PathPoint,
@@ -643,25 +647,49 @@ pub fn page_scene(
         scene.pop_layer();
     }
 
-    if let Some(bounds) = overlay.selection.and_then(|id| absolute_bounds(page, id)) {
-        // Drawn in target pixels so the outline keeps its width at any zoom.
-        let [r, g, b] = overlay_tokens::SELECTION;
+    // Drawn in target pixels so outlines keep their width at any zoom.
+    let screen_rect = |bounds: Rect| {
         let left = bounds.x * view.scale + view.offset_x;
         let top = bounds.y * view.scale + view.offset_y;
+        vello::kurbo::Rect::new(
+            left,
+            top,
+            left + bounds.width * view.scale,
+            top + bounds.height * view.scale,
+        )
+    };
+    let [r, g, b] = overlay_tokens::SELECTION;
+    for bounds in overlay
+        .selection
+        .iter()
+        .chain(&overlay.others)
+        .filter_map(|id| absolute_bounds(page, *id))
+    {
         scene.stroke(
             &Stroke::new(overlay_tokens::SELECTION_WIDTH),
             Affine::IDENTITY,
             peniko::Color::from_rgb8(r, g, b),
             None,
-            &vello::kurbo::Rect::new(
-                left,
-                top,
-                left + bounds.width * view.scale,
-                top + bounds.height * view.scale,
-            ),
+            &screen_rect(bounds),
         );
     }
-    let [r, g, b] = overlay_tokens::SELECTION;
+    if let Some(area) = overlay.selection_box {
+        let area = screen_rect(area);
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            peniko::Color::from_rgba8(r, g, b, 40),
+            None,
+            &area,
+        );
+        scene.stroke(
+            &Stroke::new(overlay_tokens::HANDLE_WIDTH),
+            Affine::IDENTITY,
+            peniko::Color::from_rgb8(r, g, b),
+            None,
+            &area,
+        );
+    }
     let ink = peniko::Color::from_rgb8(r, g, b);
     let page_rect = |r: &Rect| vello::kurbo::Rect::new(r.x, r.y, r.x + r.width, r.y + r.height);
     for selected in &overlay.text_selection {

@@ -144,6 +144,10 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) recent: Vec<String>,
     pub(crate) tool: Tool,
     pub(crate) selection: Option<NodeId>,
+    /// The other selected layers.
+    pub(crate) others: Vec<NodeId>,
+    /// Layers whose content is hidden in the tree.
+    pub(crate) folded: std::collections::HashSet<NodeId>,
     pub(crate) page: Option<&'a Page>,
     pub(crate) can_undo: bool,
     pub(crate) can_redo: bool,
@@ -183,6 +187,8 @@ impl A11ySnapshot<'_> {
             recent,
             tool,
             selection,
+            others,
+            folded,
             can_undo,
             can_redo,
             status,
@@ -211,6 +217,8 @@ impl A11ySnapshot<'_> {
             recent,
             tool,
             selection,
+            others,
+            folded,
             can_undo,
             can_redo,
             status,
@@ -242,6 +250,8 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         recent,
         tool,
         selection,
+        others,
+        folded,
         page,
         can_undo,
         can_redo,
@@ -344,9 +354,9 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
 
         let mut layer_children = Vec::new();
         if let Some(page) = page {
-            let mut rows = Vec::new();
-            flatten(&page.nodes, 0, &mut rows);
-            for (depth, layer) in rows {
+            for crate::layers::Row { depth, node: layer } in
+                crate::layers::rows(&page.nodes, &folded)
+            {
                 let Some(id) = A11Y_LAYER_BASE
                     .checked_add(layer.id.0)
                     .filter(|id| *id < A11Y_STATE_BASE)
@@ -356,7 +366,16 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 let mut node = A11yNode::new(A11yRole::ListItem);
                 node.set_label(layer.name.clone());
                 node.set_level(depth + 1);
-                node.set_selected(selection == Some(layer.id));
+                node.set_selected(selection == Some(layer.id) || others.contains(&layer.id));
+                if !layer.children.is_empty() {
+                    let open = !folded.contains(&layer.id);
+                    node.set_expanded(open);
+                    node.add_action(if open {
+                        A11yAction::Collapse
+                    } else {
+                        A11yAction::Expand
+                    });
+                }
                 node.add_action(A11yAction::Click);
                 node.add_action(A11yAction::Focus);
                 layer_children.push(A11yNodeId(id));
@@ -1230,6 +1249,8 @@ mod tests {
             recent: vec!["Tienda".into()],
             tool: Tool::Move,
             selection: None,
+            others: Vec::new(),
+            folded: Default::default(),
             page: None,
             can_undo: false,
             can_redo: false,
