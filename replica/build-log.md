@@ -565,3 +565,17 @@ persistence, and the button both ways. Not checked: real input, screen reader
 speech.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (297 tests).
+
+## 2026-12-22 — Preview 3 package (not published)
+
+Changelog, README with a new capture, tester notes and release notes completed;
+version `0.1.0-preview.3`. `scripts\verify.ps1 -Gpu`: exit 0 (297 tests) on the
+tree of `de39f35`. `scripts\package.ps1` built the zip from that commit
+(SHA-256 `ec525c17039bde32b972861e1cb8c8f1cd5a39eee85d6205a564903f872b006d`,
+no missing licenses). Extracted to an empty folder: every checksum matches,
+`designer.exe` opens the start window and `designer-mcp.exe` lists its tools
+and reports schema 8.
+
+The access violation on closing is a known limitation in the notes. Six plain
+closes of the packaged executable, without editing, ended normally, so they do
+not reproduce it.
