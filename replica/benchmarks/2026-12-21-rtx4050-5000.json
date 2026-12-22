@@ -1,0 +1,76 @@
+{
+  "benchmark": "designer canvas pan",
+  "version": "0.1.0",
+  "build": "release",
+  "layers": 5000,
+  "instances": 100,
+  "adapter": "NVIDIA GeForce RTX 4050 Laptop GPU",
+  "driver": "32.0.16.2147",
+  "canvas_px": [
+    928,
+    751
+  ],
+  "scale": 1.0,
+  "warmup_frames": 60,
+  "frames": 120,
+  "duration_s": 141.72,
+  "frame_interval": {
+    "samples": 120,
+    "mean_ms": 783.614,
+    "p50_ms": 752.143,
+    "p95_ms": 992.249,
+    "p99_ms": 1065.076,
+    "max_ms": 1544.459
+  },
+  "canvas_work": {
+    "samples": 120,
+    "mean_ms": 25.737,
+    "p50_ms": 24.493,
+    "p95_ms": 32.629,
+    "p99_ms": 42.625,
+    "max_ms": 55.605
+  },
+  "accessibility_tree": {
+    "samples": 120,
+    "mean_ms": 209.36,
+    "p50_ms": 201.952,
+    "p95_ms": 263.112,
+    "p99_ms": 305.933,
+    "max_ms": 310.676
+  },
+  "shell_build": {
+    "samples": 120,
+    "mean_ms": 35.642,
+    "p50_ms": 34.468,
+    "p95_ms": 43.534,
+    "p99_ms": 49.605,
+    "max_ms": 59.284
+  },
+  "late_frames": 1,
+  "late_rule": "interval above 1.5 times the median interval",
+  "intervals_over_16_7ms": 120,
+  "intervals_over_33_3ms": 120,
+  "compositor_waits": 0,
+  "transaction_plain_layer": {
+    "samples": 40,
+    "mean_ms": 7.905,
+    "p50_ms": 7.739,
+    "p95_ms": 9.32,
+    "p99_ms": 10.878,
+    "max_ms": 10.878
+  },
+  "transaction_main_layer": {
+    "samples": 40,
+    "mean_ms": 8.671,
+    "p50_ms": 8.472,
+    "p95_ms": 10.166,
+    "p99_ms": 10.99,
+    "max_ms": 10.99
+  },
+  "notes": [
+    "frame_interval is the time between canvas paints; canvas_work is interface-thread time spent building and submitting the canvas frame",
+    "accessibility_tree and shell_build are interface-thread time per shell render; GPUI layout and painting of the interface are not broken out",
+    "GPU execution time is not measured separately",
+    "transaction_* time one document transaction, including instance synchronization, layout and validation"
+  ]
+}

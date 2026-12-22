@@ -1,8 +1,9 @@
 //! Pure inspector values and transaction construction.
 use designer_core::{
-    Color, Document, FillOverride, ImageScaleMode, LineHeight, Node, NodeId, NodeKind,
-    NodeOverride, Operation, Page, PrototypeStateId, Rect, Stroke, TextAlign, TextSizing,
-    TextStyle,
+    Color, ComponentRole, Document, FillOverride, HorizontalConstraint, ImageScaleMode,
+    LayoutAlign, LayoutDirection, LayoutJustify, LineHeight, Node, NodeId, NodeKind, NodeOverride,
+    Operation, Padding, Page, PrototypeStateId, Rect, Stroke, TextAlign, TextSizing, TextStyle,
+    VerticalConstraint,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,10 +27,13 @@ pub(crate) enum Field {
     Italic,
     LineHeight,
     LetterSpacing,
+    Gap,
+    Padding,
+    Variants,
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 19] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Name,
         Self::X,
         Self::Y,
@@ -49,6 +53,9 @@ impl Field {
         Self::Italic,
         Self::LineHeight,
         Self::LetterSpacing,
+        Self::Gap,
+        Self::Padding,
+        Self::Variants,
     ];
     pub(crate) fn available(self, node: &Node) -> bool {
         match self {
@@ -66,6 +73,8 @@ impl Field {
             | Self::Italic
             | Self::LineHeight
             | Self::LetterSpacing => matches!(node.kind, NodeKind::Text { .. }),
+            Self::Gap | Self::Padding => node.layout.auto.is_some(),
+            Self::Variants => matches!(node.component, Some(ComponentRole::Main { .. })),
             _ => true,
         }
     }
@@ -88,6 +97,15 @@ impl Field {
             | Self::Italic
             | Self::LineHeight
             | Self::LetterSpacing => String::new(),
+            Self::Gap => node.layout.auto.map_or_else(String::new, |a| number(a.gap)),
+            Self::Variants => match &node.component {
+                Some(ComponentRole::Main { properties }) => variant_label(properties),
+                _ => String::new(),
+            },
+            Self::Padding => node
+                .layout
+                .auto
+                .map_or_else(String::new, |a| padding_label(a.padding)),
             Self::StrokeColor => node.stroke.map_or_else(String::new, |s| {
                 format!("{}{:02X}", s.color.hex(), s.color.a)
             }),
@@ -134,6 +152,30 @@ impl Field {
         )
     }
 
+    /// Whether the field changes structure that a layer inside an instance
+    /// takes from its main component, so it cannot be edited there.
+    pub(crate) fn follows_main(self) -> bool {
+        matches!(
+            self,
+            Self::Name
+                | Self::X
+                | Self::Y
+                | Self::Width
+                | Self::Height
+                | Self::Radius
+                | Self::Clips
+                | Self::Gap
+                | Self::Padding
+                | Self::Variants
+        )
+    }
+
+    /// Whether the field can be edited on this node: unlocked (except the
+    /// lock itself) and, inside an instance, not structural.
+    pub(crate) fn editable_on(self, node: &Node) -> bool {
+        (!node.locked || self == Self::Locked) && !(is_copy(node) && self.follows_main())
+    }
+
     /// Whether the field holds a number that can be adjusted by dragging or
     /// with the arrow keys.
     pub(crate) fn is_numeric(self) -> bool {
@@ -150,6 +192,8 @@ impl Field {
                 | Self::FontWeight
                 | Self::LineHeight
                 | Self::LetterSpacing
+                | Self::Gap
+                | Self::Padding
         )
     }
 
@@ -157,7 +201,13 @@ impl Field {
     pub(crate) fn overridable(self) -> bool {
         matches!(
             self,
-            Self::X | Self::Y | Self::Width | Self::Height | Self::Fill | Self::Opacity
+            Self::X
+                | Self::Y
+                | Self::Width
+                | Self::Height
+                | Self::Fill
+                | Self::Opacity
+                | Self::Visible
         )
     }
 }
@@ -247,6 +297,139 @@ pub(crate) fn parse_line_height(input: &str) -> Option<LineHeight> {
             .contains(&value)
             .then_some(LineHeight::Pixels(value))
     }
+}
+
+/// A color typed as `#RRGGBB` or `#RRGGBBAA`; the `#` is optional.
+pub(crate) fn parse_color(input: &str) -> Option<Color> {
+    let input = input.trim();
+    let hex = input.strip_prefix('#').unwrap_or(input);
+    if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
+        return None;
+    }
+    let v = u32::from_str_radix(hex, 16).ok()?;
+    let v = if hex.len() == 6 { (v << 8) | 255 } else { v };
+    Some(Color {
+        r: (v >> 24) as u8,
+        g: (v >> 16) as u8,
+        b: (v >> 8) as u8,
+        a: v as u8,
+    })
+}
+
+/// Variant properties as typed in the inspector: "Estado=Hover, Tamaño=L".
+pub(crate) fn variant_label(properties: &std::collections::BTreeMap<String, String>) -> String {
+    properties
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Parse "Name=Value, Name=Value"; an empty text clears the properties.
+pub(crate) fn parse_variants(input: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let mut properties = std::collections::BTreeMap::new();
+    for pair in input.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (key, value) = pair.split_once('=')?;
+        let (key, value) = (key.trim(), value.trim());
+        if key.is_empty() || value.is_empty() || properties.contains_key(key) {
+            return None;
+        }
+        properties.insert(key.to_owned(), value.to_owned());
+    }
+    designer_core::components::valid_properties(&properties).then_some(properties)
+}
+
+/// The variants of a component set: each main's id and properties.
+pub(crate) fn variants(set: &Node) -> Vec<(NodeId, std::collections::BTreeMap<String, String>)> {
+    set.children
+        .iter()
+        .filter_map(|n| match &n.component {
+            Some(ComponentRole::Main { properties }) => Some((n.id, properties.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every property of a set's variants and the values it takes, in order.
+pub(crate) fn variant_axes(set: &Node) -> Vec<(String, Vec<String>)> {
+    let mut axes: Vec<(String, Vec<String>)> = Vec::new();
+    for (_, properties) in variants(set) {
+        for (key, value) in properties {
+            match axes.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, values)) => {
+                    if !values.contains(&value) {
+                        values.push(value);
+                    }
+                }
+                None => axes.push((key, vec![value])),
+            }
+        }
+    }
+    axes
+}
+
+/// The variant to switch to when one property changes: the one with that
+/// value that keeps most of the other current values.
+pub(crate) fn pick_variant(set: &Node, current: NodeId, key: &str, value: &str) -> Option<NodeId> {
+    let all = variants(set);
+    let now = all.iter().find(|(id, _)| *id == current)?.1.clone();
+    all.into_iter()
+        .filter(|(_, p)| p.get(key).map(String::as_str) == Some(value))
+        .max_by_key(|(id, p)| {
+            let shared = p
+                .iter()
+                .filter(|(k, v)| k.as_str() != key && now.get(*k) == Some(v))
+                .count();
+            // Prefer more shared values, then document order.
+            (shared, std::cmp::Reverse(id.0))
+        })
+        .map(|(id, _)| id)
+}
+
+/// "10" when every side is equal, "10 20" for vertical and horizontal, or
+/// "top right bottom left".
+pub(crate) fn padding_label(p: Padding) -> String {
+    if p.top == p.right && p.top == p.bottom && p.top == p.left {
+        number(p.top)
+    } else if p.top == p.bottom && p.left == p.right {
+        format!("{} {}", number(p.top), number(p.left))
+    } else {
+        format!(
+            "{} {} {} {}",
+            number(p.top),
+            number(p.right),
+            number(p.bottom),
+            number(p.left)
+        )
+    }
+}
+
+/// Parse one, two or four non-negative numbers, as CSS padding.
+pub(crate) fn parse_padding(input: &str) -> Option<Padding> {
+    let values: Vec<f64> = input
+        .split(|c: char| c.is_whitespace() || c == ';')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.replace(',', ".").parse::<f64>().ok())
+        .collect::<Option<_>>()?;
+    if values.iter().any(|v| !v.is_finite() || *v < 0.0) {
+        return None;
+    }
+    Some(match values[..] {
+        [all] => Padding::all(all),
+        [vertical, horizontal] => Padding {
+            top: vertical,
+            right: horizontal,
+            bottom: vertical,
+            left: horizontal,
+        },
+        [top, right, bottom, left] => Padding {
+            top,
+            right,
+            bottom,
+            left,
+        },
+        _ => return None,
+    })
 }
 
 fn text_style(node: &Node) -> Option<&TextStyle> {
@@ -345,19 +528,7 @@ pub(crate) fn operation(
             let fill = if input.is_empty() {
                 None
             } else {
-                // The leading `#` is optional when typing.
-                let hex = input.strip_prefix('#').unwrap_or(input);
-                if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
-                    return Err(());
-                }
-                let v = u32::from_str_radix(hex, 16).map_err(|_| ())?;
-                let v = if hex.len() == 6 { (v << 8) | 255 } else { v };
-                Some(Color {
-                    r: (v >> 24) as u8,
-                    g: (v >> 16) as u8,
-                    b: (v >> 8) as u8,
-                    a: v as u8,
-                })
+                Some(parse_color(input).ok_or(())?)
             };
             if field == Field::StrokeColor {
                 Operation::SetStroke {
@@ -412,6 +583,25 @@ pub(crate) fn operation(
             }
             Operation::SetTextStyle { page, node, style }
         }
+        Field::Variants => Operation::SetVariantProperties {
+            page,
+            node,
+            properties: parse_variants(input).ok_or(())?,
+        },
+        Field::Gap | Field::Padding => {
+            let mut layout = n.layout;
+            let auto = layout.auto.as_mut().ok_or(())?;
+            if field == Field::Gap {
+                let gap = number()?;
+                if gap.abs() > designer_core::layout::MAX_SPACING {
+                    return Err(());
+                }
+                auto.gap = gap;
+            } else {
+                auto.padding = parse_padding(input).ok_or(())?;
+            }
+            Operation::SetLayout { page, node, layout }
+        }
     })
 }
 
@@ -437,6 +627,10 @@ pub(crate) fn numeric_value(field: Field, node: &Node) -> Option<(f64, bool)> {
         Field::Opacity => node.opacity * 100.0,
         Field::StrokeWidth => node.stroke?.width,
         Field::FontWeight => f64::from(text_style(node)?.weight),
+        Field::Padding => {
+            let p = node.layout.auto?.padding;
+            (p.top == p.right && p.top == p.bottom && p.top == p.left).then_some(p.top)?
+        }
         _ => field.value(node).parse().ok()?,
     };
     value.is_finite().then_some((value, false))
@@ -462,7 +656,7 @@ pub(crate) fn adjusted_value(
     };
     let value = start + delta * step;
     let (min, max) = match field {
-        Field::Width | Field::Height | Field::Radius => (0.0, f64::MAX),
+        Field::Width | Field::Height | Field::Radius | Field::Padding => (0.0, f64::MAX),
         Field::Opacity => (0.0, 100.0),
         Field::StrokeWidth => (0.1, 1000.0),
         Field::FontSize | Field::FontWeight => (1.0, 1000.0),
@@ -488,12 +682,241 @@ pub(crate) fn numeric_text(field: Field, value: f64, percent: bool) -> String {
     }
 }
 
-/// A one-click choice among a few icon buttons in the inspector.
+/// How a frame or auto layout child sizes along one axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SizeMode {
+    /// Its own width or height.
+    Fixed,
+    /// An auto layout frame follows its content.
+    Hug,
+    /// A child of an auto layout frame takes the available space.
+    Fill,
+}
+
+/// A one-click choice among a few buttons in the inspector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
     Align(TextAlign),
     Sizing(TextSizing),
     Scale(ImageScaleMode),
+    Direction(LayoutDirection),
+    CrossAlign(LayoutAlign),
+    Justify(LayoutJustify),
+    Width(SizeMode),
+    Height(SizeMode),
+    Absolute(bool),
+    Horizontal(HorizontalConstraint),
+    Vertical(VerticalConstraint),
+}
+
+/// Whether a node is a layer inside an instance, which follows its main.
+pub(crate) fn is_copy(node: &Node) -> bool {
+    matches!(node.component, Some(ComponentRole::Copy { .. }))
+}
+
+/// The node that contains `id`, if it is not top level.
+pub(crate) fn parent_of(page: &Page, id: NodeId) -> Option<&Node> {
+    fn find(nodes: &[Node], id: NodeId) -> Option<&Node> {
+        nodes.iter().find_map(|n| {
+            if n.children.iter().any(|c| c.id == id) {
+                Some(n)
+            } else {
+                find(&n.children, id)
+            }
+        })
+    }
+    find(&page.nodes, id)
+}
+
+fn in_auto_layout(parent: Option<&Node>) -> bool {
+    parent.is_some_and(|p| p.layout.auto.is_some())
+}
+
+fn in_plain_frame(parent: Option<&Node>) -> bool {
+    parent.is_some_and(|p| p.layout.auto.is_none() && matches!(p.kind, NodeKind::Frame { .. }))
+}
+
+impl Choice {
+    pub(crate) const DIRECTIONS: [Self; 2] = [
+        Self::Direction(LayoutDirection::Horizontal),
+        Self::Direction(LayoutDirection::Vertical),
+    ];
+    pub(crate) const CROSS_ALIGNS: [Self; 3] = [
+        Self::CrossAlign(LayoutAlign::Start),
+        Self::CrossAlign(LayoutAlign::Center),
+        Self::CrossAlign(LayoutAlign::End),
+    ];
+    pub(crate) const JUSTIFIES: [Self; 4] = [
+        Self::Justify(LayoutJustify::Start),
+        Self::Justify(LayoutJustify::Center),
+        Self::Justify(LayoutJustify::End),
+        Self::Justify(LayoutJustify::SpaceBetween),
+    ];
+    pub(crate) const WIDTHS: [Self; 3] = [
+        Self::Width(SizeMode::Fixed),
+        Self::Width(SizeMode::Hug),
+        Self::Width(SizeMode::Fill),
+    ];
+    pub(crate) const HEIGHTS: [Self; 3] = [
+        Self::Height(SizeMode::Fixed),
+        Self::Height(SizeMode::Hug),
+        Self::Height(SizeMode::Fill),
+    ];
+    pub(crate) const POSITIONS: [Self; 2] = [Self::Absolute(false), Self::Absolute(true)];
+    pub(crate) const HORIZONTALS: [Self; 5] = [
+        Self::Horizontal(HorizontalConstraint::Left),
+        Self::Horizontal(HorizontalConstraint::Right),
+        Self::Horizontal(HorizontalConstraint::LeftRight),
+        Self::Horizontal(HorizontalConstraint::Center),
+        Self::Horizontal(HorizontalConstraint::Scale),
+    ];
+    pub(crate) const VERTICALS: [Self; 5] = [
+        Self::Vertical(VerticalConstraint::Top),
+        Self::Vertical(VerticalConstraint::Bottom),
+        Self::Vertical(VerticalConstraint::TopBottom),
+        Self::Vertical(VerticalConstraint::Center),
+        Self::Vertical(VerticalConstraint::Scale),
+    ];
+
+    /// Every choice, in accessibility order.
+    pub(crate) fn all() -> Vec<Self> {
+        [
+            &Self::ALIGNS[..],
+            &Self::SIZINGS,
+            &Self::SCALES,
+            &Self::DIRECTIONS,
+            &Self::CROSS_ALIGNS,
+            &Self::JUSTIFIES,
+            &Self::WIDTHS,
+            &Self::HEIGHTS,
+            &Self::POSITIONS,
+            &Self::HORIZONTALS,
+            &Self::VERTICALS,
+        ]
+        .concat()
+    }
+
+    /// Whether the choice applies to the node inside `parent`.
+    pub(crate) fn available_in(self, node: &Node, parent: Option<&Node>) -> bool {
+        let auto = node.layout.auto.is_some();
+        // Layout belongs to the main component inside an instance.
+        if is_copy(node) && !matches!(self, Self::Align(_) | Self::Sizing(_) | Self::Scale(_)) {
+            return false;
+        }
+        match self {
+            Self::Width(mode) | Self::Height(mode) => match mode {
+                SizeMode::Fixed => auto || in_auto_layout(parent),
+                SizeMode::Hug => auto,
+                SizeMode::Fill => in_auto_layout(parent) && !node.layout.absolute,
+            },
+            Self::Direction(_) | Self::CrossAlign(_) | Self::Justify(_) => auto,
+            Self::Absolute(_) => in_auto_layout(parent),
+            Self::Horizontal(_) | Self::Vertical(_) => {
+                in_plain_frame(parent) || (in_auto_layout(parent) && node.layout.absolute)
+            }
+            _ => self.available(node),
+        }
+    }
+
+    /// Whether the choice applies to the node, ignoring its parent.
+    pub(crate) fn available(self, node: &Node) -> bool {
+        match self {
+            Self::Align(_) | Self::Sizing(_) => matches!(node.kind, NodeKind::Text { .. }),
+            Self::Scale(_) => matches!(node.kind, NodeKind::Image { .. }),
+            _ => false,
+        }
+    }
+
+    /// Whether the node currently has this choice.
+    pub(crate) fn active(self, node: &Node) -> bool {
+        let l = &node.layout;
+        let mode = |hug: bool, fill: bool| {
+            if hug {
+                SizeMode::Hug
+            } else if fill {
+                SizeMode::Fill
+            } else {
+                SizeMode::Fixed
+            }
+        };
+        match (self, &node.kind) {
+            (Self::Align(a), NodeKind::Text { style, .. }) => style.align == a,
+            (Self::Sizing(s), NodeKind::Text { style, .. }) => style.sizing == s,
+            (Self::Scale(s), NodeKind::Image { scale_mode, .. }) => *scale_mode == s,
+            (Self::Direction(d), _) => l.auto.is_some_and(|a| a.direction == d),
+            (Self::CrossAlign(a), _) => l.auto.is_some_and(|x| x.align == a),
+            (Self::Justify(j), _) => l.auto.is_some_and(|x| x.justify == j),
+            (Self::Width(m), _) => mode(l.auto.is_some_and(|a| a.hug_width), l.fill_width) == m,
+            (Self::Height(m), _) => mode(l.auto.is_some_and(|a| a.hug_height), l.fill_height) == m,
+            (Self::Absolute(a), _) => l.absolute == a,
+            (Self::Horizontal(h), _) => l.horizontal == h,
+            (Self::Vertical(v), _) => l.vertical == v,
+            _ => false,
+        }
+    }
+
+    /// The layout after applying a layout choice.
+    fn layout(self, node: &Node) -> designer_core::NodeLayout {
+        let mut l = node.layout;
+        match self {
+            Self::Direction(d) => {
+                if let Some(a) = &mut l.auto {
+                    a.direction = d;
+                }
+            }
+            Self::CrossAlign(x) => {
+                if let Some(a) = &mut l.auto {
+                    a.align = x;
+                }
+            }
+            Self::Justify(j) => {
+                if let Some(a) = &mut l.auto {
+                    a.justify = j;
+                }
+            }
+            Self::Width(mode) => {
+                if let Some(a) = &mut l.auto {
+                    a.hug_width = mode == SizeMode::Hug;
+                }
+                l.fill_width = mode == SizeMode::Fill;
+            }
+            Self::Height(mode) => {
+                if let Some(a) = &mut l.auto {
+                    a.hug_height = mode == SizeMode::Hug;
+                }
+                l.fill_height = mode == SizeMode::Fill;
+            }
+            Self::Absolute(a) => {
+                l.absolute = a;
+                if a {
+                    l.fill_width = false;
+                    l.fill_height = false;
+                }
+            }
+            Self::Horizontal(h) => l.horizontal = h,
+            Self::Vertical(v) => l.vertical = v,
+            Self::Align(_) | Self::Sizing(_) | Self::Scale(_) => {}
+        }
+        l
+    }
+}
+
+/// Add auto layout to a frame (with the default settings) or remove it.
+pub(crate) fn auto_layout_toggle(page: &Page, id: NodeId) -> Result<Operation, ()> {
+    let n = page.node(id).ok_or(())?;
+    if n.locked || !matches!(n.kind, NodeKind::Frame { .. }) {
+        return Err(());
+    }
+    let mut layout = n.layout;
+    layout.auto = match layout.auto {
+        Some(_) => None,
+        None => Some(designer_core::AutoLayout::default()),
+    };
+    Ok(Operation::SetLayout {
+        page: page.id,
+        node: id,
+        layout,
+    })
 }
 
 impl Choice {
@@ -513,46 +936,26 @@ impl Choice {
         Self::Scale(ImageScaleMode::Fit),
         Self::Scale(ImageScaleMode::Stretch),
     ];
-    /// Every choice, in accessibility order.
-    pub(crate) const ALL: [Self; 10] = [
-        Self::ALIGNS[0],
-        Self::ALIGNS[1],
-        Self::ALIGNS[2],
-        Self::ALIGNS[3],
-        Self::SIZINGS[0],
-        Self::SIZINGS[1],
-        Self::SIZINGS[2],
-        Self::SCALES[0],
-        Self::SCALES[1],
-        Self::SCALES[2],
-    ];
-
-    /// Whether the choice applies to the node at all.
-    pub(crate) fn available(self, node: &Node) -> bool {
-        match self {
-            Self::Align(_) | Self::Sizing(_) => matches!(node.kind, NodeKind::Text { .. }),
-            Self::Scale(_) => matches!(node.kind, NodeKind::Image { .. }),
-        }
-    }
-
-    /// Whether the node currently has this choice.
-    pub(crate) fn active(self, node: &Node) -> bool {
-        match (self, &node.kind) {
-            (Self::Align(a), NodeKind::Text { style, .. }) => style.align == a,
-            (Self::Sizing(s), NodeKind::Text { style, .. }) => style.sizing == s,
-            (Self::Scale(s), NodeKind::Image { scale_mode, .. }) => *scale_mode == s,
-            _ => false,
-        }
-    }
-
     /// The transaction that applies the choice.
     pub(crate) fn operation(self, page: &Page, id: NodeId) -> Result<Operation, ()> {
         let n = page.node(id).ok_or(())?;
-        if n.locked || !self.available(n) {
+        if n.locked || !self.available_in(n, parent_of(page, id)) {
             return Err(());
         }
         let (page, node) = (page.id, id);
         Ok(match self {
+            Self::Direction(_)
+            | Self::CrossAlign(_)
+            | Self::Justify(_)
+            | Self::Width(_)
+            | Self::Height(_)
+            | Self::Absolute(_)
+            | Self::Horizontal(_)
+            | Self::Vertical(_) => Operation::SetLayout {
+                page,
+                node,
+                layout: self.layout(n),
+            },
             Self::Scale(scale_mode) => Operation::SetImageScaleMode {
                 page,
                 node,
@@ -621,6 +1024,9 @@ pub(crate) fn effective_node(
                 FillOverride::Clear => None,
                 FillOverride::Set(c) => Some(c),
             };
+        }
+        if let Some(visible) = o.visible {
+            node.visible = visible;
         }
         if let Some(opacity) = o.opacity {
             node.opacity = opacity;
@@ -694,7 +1100,8 @@ pub(crate) fn state_operation(
     let id = match edit {
         Operation::SetBounds { node, .. }
         | Operation::SetFill { node, .. }
-        | Operation::SetOpacity { node, .. } => node,
+        | Operation::SetOpacity { node, .. }
+        | Operation::SetVisible { node, .. } => node,
         _ => return Ok(edit),
     };
     let index = target
@@ -718,6 +1125,7 @@ pub(crate) fn state_operation(
             o.fill = (!reset).then_some(fill.map_or(FillOverride::Clear, FillOverride::Set))
         }
         Operation::SetOpacity { opacity, .. } => o.opacity = (!reset).then_some(opacity),
+        Operation::SetVisible { visible, .. } => o.visible = (!reset).then_some(visible),
         _ => unreachable!(),
     }
     target.overrides.retain(|o| {
@@ -838,7 +1246,18 @@ mod tests {
             let mut doc = sample_document();
             let n = &mut doc.pages[0].nodes[0];
             n.locked = false;
-            n.kind = if field == Field::Clips {
+            if matches!(field, Field::Gap | Field::Padding) {
+                n.layout.auto = Some(designer_core::AutoLayout::default());
+            }
+            if field == Field::Variants {
+                n.component = Some(ComponentRole::Main {
+                    properties: [("Estado".to_owned(), "Normal".to_owned())].into(),
+                });
+            }
+            n.kind = if matches!(
+                field,
+                Field::Clips | Field::Gap | Field::Padding | Field::Variants
+            ) {
                 NodeKind::Frame {
                     clips_content: true,
                 }
@@ -1012,6 +1431,151 @@ mod tests {
     }
 
     #[test]
+    fn variant_properties_parse_and_pick_the_closest_variant() {
+        let props = parse_variants("Estado=Hover, Tamaño = Grande").unwrap();
+        assert_eq!(props["Tamaño"], "Grande");
+        assert_eq!(variant_label(&props), "Estado=Hover, Tamaño=Grande");
+        assert_eq!(parse_variants("").unwrap().len(), 0);
+        assert!(parse_variants("Estado").is_none());
+        assert!(parse_variants("A=1, A=2").is_none());
+        assert!(parse_variants("=x").is_none());
+        let main = |id: u64, estado: &str, tam: &str| {
+            Node {
+                component: Some(ComponentRole::Main {
+                    properties: [
+                        ("Estado".to_owned(), estado.to_owned()),
+                        ("Tamaño".to_owned(), tam.to_owned()),
+                    ]
+                    .into(),
+                }),
+                ..sample_document().pages[0].nodes[0].clone()
+            }
+            .with_id(id)
+        };
+        let mut set = sample_document().pages[0].nodes[0].clone();
+        set.component = Some(ComponentRole::Set);
+        set.children = vec![
+            main(10, "Normal", "S"),
+            main(11, "Hover", "S"),
+            main(12, "Normal", "L"),
+            main(13, "Hover", "L"),
+        ];
+        assert_eq!(
+            variant_axes(&set),
+            vec![
+                (
+                    "Estado".to_owned(),
+                    vec!["Normal".to_owned(), "Hover".to_owned()]
+                ),
+                ("Tamaño".to_owned(), vec!["S".to_owned(), "L".to_owned()]),
+            ]
+        );
+        // From Normal/L, choosing Hover keeps L.
+        assert_eq!(
+            pick_variant(&set, NodeId(12), "Estado", "Hover"),
+            Some(NodeId(13))
+        );
+        assert_eq!(
+            pick_variant(&set, NodeId(10), "Tamaño", "L"),
+            Some(NodeId(12))
+        );
+        assert_eq!(pick_variant(&set, NodeId(10), "Tamaño", "XL"), None);
+    }
+
+    trait WithId {
+        fn with_id(self, id: u64) -> Self;
+    }
+
+    impl WithId for Node {
+        fn with_id(mut self, id: u64) -> Self {
+            self.id = NodeId(id);
+            self
+        }
+    }
+
+    #[test]
+    fn padding_parses_one_two_or_four_values() {
+        assert_eq!(parse_padding("8"), Some(Padding::all(8.0)));
+        let p = parse_padding("4 12").unwrap();
+        assert_eq!((p.top, p.right, p.bottom, p.left), (4.0, 12.0, 4.0, 12.0));
+        let p = parse_padding("1 2 3 4,5").unwrap();
+        assert_eq!((p.top, p.right, p.bottom, p.left), (1.0, 2.0, 3.0, 4.5));
+        assert_eq!(parse_padding("1 2 3"), None);
+        assert_eq!(parse_padding("-1"), None);
+        assert_eq!(parse_padding(""), None);
+        for text in ["8", "4 12", "1 2 3 4"] {
+            assert_eq!(padding_label(parse_padding(text).unwrap()), text);
+        }
+    }
+
+    #[test]
+    fn layout_choices_depend_on_the_node_and_its_parent() {
+        let mut doc = sample_document();
+        let page = &mut doc.pages[0];
+        let frame = page
+            .nodes
+            .iter_mut()
+            .find(|n| matches!(n.kind, NodeKind::Frame { .. }) && !n.children.is_empty())
+            .expect("the sample has a frame with children");
+        frame.locked = false;
+        let frame_id = frame.id;
+        let child_id = frame.children[0].id;
+        frame.children[0].locked = false;
+        // Without auto layout: the frame offers to add it; its children have
+        // constraints, no fill or position.
+        let op = auto_layout_toggle(page, frame_id).unwrap();
+        let page_before = page.clone();
+        let child = page.node(child_id).unwrap();
+        let parent = parent_of(page, child_id);
+        assert_eq!(parent.map(|p| p.id), Some(frame_id));
+        assert!(Choice::Horizontal(HorizontalConstraint::Right).available_in(child, parent));
+        assert!(!Choice::Width(SizeMode::Fill).available_in(child, parent));
+        assert!(!Choice::Absolute(true).available_in(child, parent));
+        // With auto layout the roles switch.
+        let mut session = designer_engine::Session::new(doc.clone());
+        session.apply(&[op]).unwrap();
+        let page = &session.document().pages[0];
+        let frame = page.node(frame_id).unwrap();
+        assert!(Choice::Direction(LayoutDirection::Vertical).available_in(frame, None));
+        assert!(Choice::Width(SizeMode::Hug).active(frame));
+        let child = page.node(child_id).unwrap();
+        let parent = parent_of(page, child_id);
+        assert!(Choice::Width(SizeMode::Fill).available_in(child, parent));
+        assert!(!Choice::Horizontal(HorizontalConstraint::Right).available_in(child, parent));
+        let op = Choice::Direction(LayoutDirection::Vertical)
+            .operation(page, frame_id)
+            .unwrap();
+        assert!(matches!(op, Operation::SetLayout { layout, .. }
+            if layout.auto.unwrap().direction == LayoutDirection::Vertical));
+        let op = Choice::Absolute(true).operation(page, child_id).unwrap();
+        session.apply(&[op]).unwrap();
+        let page = &session.document().pages[0];
+        let child = page.node(child_id).unwrap();
+        // An absolute child is placed by constraints again and cannot fill.
+        assert!(!Choice::Width(SizeMode::Fill).available_in(child, parent_of(page, child_id)));
+        assert!(
+            Choice::Vertical(VerticalConstraint::Bottom)
+                .available_in(child, parent_of(page, child_id))
+        );
+        // Gap and padding go through the normal field path.
+        let op = operation(page, frame_id, Field::Padding, "4 8").unwrap();
+        assert!(matches!(op, Operation::SetLayout { layout, .. }
+            if layout.auto.unwrap().padding.left == 8.0));
+        assert!(operation(&page_before, frame_id, Field::Gap, "5").is_err());
+        // Removing auto layout keeps the resolved positions.
+        let off = auto_layout_toggle(page, frame_id).unwrap();
+        session.apply(&[off]).unwrap();
+        assert!(
+            session.document().pages[0]
+                .node(frame_id)
+                .unwrap()
+                .layout
+                .auto
+                .is_none()
+        );
+    }
+
+    #[test]
     fn choices_apply_only_where_they_belong() {
         let page = text_page(TextSizing::AutoWidth);
         let node = &page.nodes[0];
@@ -1029,7 +1593,7 @@ mod tests {
                 .operation(&page, id)
                 .is_err()
         );
-        assert_eq!(Choice::ALL.len(), 10);
+        assert_eq!(Choice::all().len(), 37);
         let mut locked = page.clone();
         locked.nodes[0].locked = true;
         assert!(
@@ -1123,13 +1687,20 @@ mod tests {
         let doc = sample_document();
         let p = &doc.pages[0];
         let id = p.nodes[0].id;
-        let edit = operation(p, id, Field::X, "23").unwrap();
-        let op = state_operation(p, p.prototype.initial, edit.clone(), false).unwrap();
-        let (changed, _) = doc.transact(&[op]).unwrap();
-        assert_eq!(changed.pages[0].nodes, p.nodes);
-        let reset = state_operation(&changed.pages[0], p.prototype.initial, edit, true).unwrap();
-        let (reset, _) = changed.transact(&[reset]).unwrap();
-        assert_eq!(reset.pages[0].prototype, p.prototype);
+        for (field, value) in [(Field::X, "23"), (Field::Visible, "false")] {
+            let edit = operation(p, id, field, value).unwrap();
+            let op = state_operation(p, p.prototype.initial, edit.clone(), false).unwrap();
+            let (changed, _) = doc.transact(&[op]).unwrap();
+            assert_eq!(changed.pages[0].nodes, p.nodes);
+            assert_ne!(
+                effective_node(&changed.pages[0], id, Some(p.prototype.initial)).as_ref(),
+                p.node(id)
+            );
+            let reset =
+                state_operation(&changed.pages[0], p.prototype.initial, edit, true).unwrap();
+            let (reset, _) = changed.transact(&[reset]).unwrap();
+            assert_eq!(reset.pages[0].prototype, p.prototype);
+        }
     }
     #[test]
     fn reversed_order_maps_to_paint_indexes() {

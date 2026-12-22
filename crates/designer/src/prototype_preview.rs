@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use designer_core::{
-    Easing, NodeId, Page, PrototypeStateId, PrototypeTransition, PrototypeTrigger,
+    Easing, Node, NodeId, Page, PrototypeStateId, PrototypeTransition, PrototypeTrigger,
     interpolate_prototype_pages,
 };
 
@@ -20,8 +20,11 @@ struct ActiveTransition {
 #[derive(Clone, Debug)]
 pub struct PrototypePreview {
     state: PrototypeStateId,
-    hovered_node: Option<NodeId>,
-    pressed_node: Option<NodeId>,
+    /// The hit layer and its ancestors, innermost first. Pointer events
+    /// reach every layer under the pointer, as in other design tools, so an
+    /// interaction on a card still fires over the card's photo or text.
+    hovered: Vec<NodeId>,
+    pressed: Vec<NodeId>,
     transition: Option<ActiveTransition>,
 }
 
@@ -30,8 +33,8 @@ impl PrototypePreview {
     pub fn new(page: &Page) -> Self {
         Self {
             state: page.prototype.initial,
-            hovered_node: None,
-            pressed_node: None,
+            hovered: Vec::new(),
+            pressed: Vec::new(),
             transition: None,
         }
     }
@@ -83,33 +86,40 @@ impl PrototypePreview {
         true
     }
 
-    /// Update hover state, firing leave before enter if the target changes.
+    /// Update hover state for the layer under the pointer and its
+    /// ancestors: layers the pointer left get their leave events (innermost
+    /// first) before newly entered ones get their hover events (outermost
+    /// first).
     pub fn pointer_moved(&mut self, page: &Page, node: Option<NodeId>, now: Instant) -> bool {
-        if self.hovered_node == node {
+        let path = node.map(|node| ancestry(page, node)).unwrap_or_default();
+        if self.hovered == path {
             return false;
         }
-        let previous = std::mem::replace(&mut self.hovered_node, node);
+        let previous = std::mem::replace(&mut self.hovered, path.clone());
         let mut changed = false;
-        if let Some(previous) = previous {
-            changed |= self.trigger(page, previous, PrototypeTrigger::HoverLeave, now);
+        for left in previous.iter().filter(|id| !path.contains(id)) {
+            changed |= self.trigger(page, *left, PrototypeTrigger::HoverLeave, now);
         }
-        if let Some(node) = node {
-            changed |= self.trigger(page, node, PrototypeTrigger::Hover, now);
+        for entered in path.iter().rev().filter(|id| !previous.contains(id)) {
+            changed |= self.trigger(page, *entered, PrototypeTrigger::Hover, now);
         }
         changed
     }
 
     /// Start tracking a pointer press until the matching release.
-    pub fn pointer_down(&mut self, node: Option<NodeId>) {
-        self.pressed_node = node;
+    pub fn pointer_down(&mut self, page: &Page, node: Option<NodeId>) {
+        self.pressed = node.map(|node| ancestry(page, node)).unwrap_or_default();
     }
 
-    /// Fire a click only when press and release target the same node.
+    /// Fire a click on the innermost layer that was under both the press and
+    /// the release and has a click interaction in the current state.
     pub fn pointer_up(&mut self, page: &Page, node: Option<NodeId>, now: Instant) -> bool {
-        let pressed = std::mem::take(&mut self.pressed_node);
+        let pressed = std::mem::take(&mut self.pressed);
+        let released = node.map(|node| ancestry(page, node)).unwrap_or_default();
         pressed
-            .filter(|pressed| Some(*pressed) == node)
-            .is_some_and(|pressed| self.trigger(page, pressed, PrototypeTrigger::Click, now))
+            .into_iter()
+            .filter(|id| released.contains(id))
+            .any(|id| self.trigger(page, id, PrototypeTrigger::Click, now))
     }
 
     fn trigger(
@@ -148,6 +158,24 @@ impl PrototypePreview {
         });
         true
     }
+}
+
+/// A layer followed by its ancestors, or nothing if it is not on the page.
+fn ancestry(page: &Page, node: NodeId) -> Vec<NodeId> {
+    fn find(nodes: &[Node], target: NodeId, path: &mut Vec<NodeId>) -> bool {
+        nodes.iter().any(|node| {
+            path.push(node.id);
+            if node.id == target || find(&node.children, target, path) {
+                return true;
+            }
+            path.pop();
+            false
+        })
+    }
+    let mut path = Vec::new();
+    find(&page.nodes, node, &mut path);
+    path.reverse();
+    path
 }
 
 #[cfg(test)]
@@ -224,6 +252,9 @@ mod tests {
                 opacity: 1.0,
                 visible: true,
                 locked: false,
+                styles: Default::default(),
+                component: None,
+                layout: Default::default(),
                 children: Vec::new(),
             }],
             animation: Animation::default(),
@@ -266,11 +297,44 @@ mod tests {
         let page = page();
         let now = Instant::now();
         let mut preview = PrototypePreview::new(&page);
-        preview.pointer_down(Some(NodeId(1)));
+        preview.pointer_down(&page, Some(NodeId(1)));
         assert!(!preview.pointer_up(&page, None, now));
         assert_eq!(preview.state(), INITIAL_STATE);
-        preview.pointer_down(Some(NodeId(1)));
+        preview.pointer_down(&page, Some(NodeId(1)));
         assert!(preview.pointer_up(&page, Some(NodeId(1)), now));
+        assert_eq!(preview.state(), PrototypeStateId(2));
+    }
+
+    /// The test page with the target inside a card that has two children,
+    /// so the pointer is never on the target itself.
+    fn nested_page() -> Page {
+        let mut page = page();
+        let mut card = page.nodes.remove(0);
+        let mut photo = card.clone();
+        photo.id = NodeId(2);
+        let mut label = card.clone();
+        label.id = NodeId(3);
+        label.bounds = Rect::new(0.0, 5.0, 10.0, 5.0);
+        card.children = vec![photo, label];
+        page.nodes.push(card);
+        page
+    }
+
+    #[test]
+    fn events_on_children_reach_the_layer_with_the_interaction() {
+        let page = nested_page();
+        let now = Instant::now();
+        let mut preview = PrototypePreview::new(&page);
+        assert!(preview.pointer_moved(&page, Some(NodeId(2)), now));
+        assert_eq!(preview.state(), PrototypeStateId(1));
+        // Moving between children stays inside the card: no leave.
+        assert!(!preview.pointer_moved(&page, Some(NodeId(3)), now));
+        assert_eq!(preview.state(), PrototypeStateId(1));
+        assert!(preview.pointer_moved(&page, None, now));
+        assert_eq!(preview.state(), INITIAL_STATE);
+        // Press on one child and release on the other: both are in the card.
+        preview.pointer_down(&page, Some(NodeId(2)));
+        assert!(preview.pointer_up(&page, Some(NodeId(3)), now));
         assert_eq!(preview.state(), PrototypeStateId(2));
     }
 }

@@ -60,3 +60,21 @@ inspector's numeric fields (drag right to increase, left to decrease).
 After package 5 and before the release review, a visual polish pass over the
 whole interface (depth, hierarchy, interaction states, spacing) was requested
 by the user: the current UI looks too flat.
+
+Package 4 (branch `codex/layout-components`, implemented and exercised in
+the running app with simulated input, awaiting the user's real-input check): auto layout and resize constraints (schema 7); main
+components, variant sets and instances rebuilt in every transaction with
+automatic overrides, detach, reset and variant swaps; local color and text
+styles linked from layers; the Components panel (S03) with components,
+styles, missing dependencies and overrides; Figma import of all of the
+above; MCP capabilities cover the new operations.
+
+Package 5 (**hito 6**, roadmap item 6, same branch): a hardware benchmark
+through the real canvas path (`designer --benchmark N`,
+[results](docs/benchmark.md)), `scripts/package.ps1` with license inventory
+and checksums (written, not yet run), a fork guide built on the identity
+module and a [release review](replica/release-review.md). On an RTX 4050 Laptop,
+after virtualizing the layers panel and caching the accessibility tree,
+panning keeps a 7 ms mean frame interval up to 1,000 layers and 19 ms at
+5,000 (canvas-bound). Roadmap item 6 stays partial until the review's open
+checks pass and other hardware is measured.

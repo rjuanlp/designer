@@ -13,10 +13,9 @@ pub const APP_NAME: &str = designer_engine::identity::DISPLAY_NAME;
 pub enum Screen {
     /// Local documents (S01).
     Documents,
-    /// Design workspace (S02), which also hosts the timeline (S04).
+    /// Design workspace (S02), which also hosts components and styles (S03)
+    /// and the timeline (S04).
     Design,
-    /// Components and styles (S03).
-    Components,
     /// Interactive preview (S05).
     Preview,
     /// Import and migration (S06).
@@ -27,10 +26,9 @@ pub enum Screen {
 
 impl Screen {
     /// Every section, in navigation order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Documents,
         Self::Design,
-        Self::Components,
         Self::Preview,
         Self::Import,
         Self::Preferences,
@@ -41,7 +39,6 @@ impl Screen {
         match self {
             Self::Documents => "Documentos",
             Self::Design => "Diseño",
-            Self::Components => "Componentes",
             Self::Preview => "Vista previa",
             Self::Import => "Importar",
             Self::Preferences => "Preferencias",
@@ -52,9 +49,6 @@ impl Screen {
     pub fn pending_description(self) -> &'static str {
         match self {
             Self::Documents | Self::Design | Self::Preview | Self::Preferences => "",
-            Self::Components => {
-                "Aquí vivirán los componentes, las variantes y los estilos locales del documento."
-            }
             Self::Import => {
                 "Aquí se importarán paquetes de datos estructurados y se mostrará el informe de pérdidas."
             }
@@ -142,6 +136,15 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
 }
 
 pub const PAGES: &str = "Páginas";
+pub const ADD_PAGE: &str = "Añadir página";
+pub const DELETE_PAGE: &str = "Eliminar la página actual";
+pub const PAGE_DELETED: &str = "Página eliminada. Ctrl+Z la recupera.";
+pub const RENAME_PAGE_HINT: &str = "Doble clic para cambiar el nombre";
+
+/// Name given to a new page.
+pub fn page_name(number: usize) -> String {
+    format!("Página {number}")
+}
 pub const LAYERS: &str = "Capas";
 pub const NO_LAYERS: &str = "Esta página todavía no tiene capas.";
 pub const LOCKED: &str = "Bloqueada";
@@ -283,6 +286,8 @@ pub const REDO: &str = "Rehacer";
 pub const DELETE_SELECTION: &str = "Eliminar capa seleccionada";
 pub const SAVE: &str = "Guardar";
 
+pub const CANVAS_PREPARING: &str = "Preparando el lienzo…";
+pub const SPLASH_SKIP: &str = "Haz clic o pulsa una tecla para entrar ya";
 pub const CANVAS_UNAVAILABLE: &str = "No se puede mostrar el lienzo";
 pub const EMPTY_PAGE: &str = "Página vacía";
 
@@ -367,7 +372,6 @@ pub fn dialog_failed(error: &dyn Display) -> String {
 }
 pub const OPEN_SAMPLE: &str = "Abrir el documento de ejemplo";
 
-pub const PENDING_TITLE: &str = "Sección pendiente";
 pub const APPEARANCE: &str = "Apariencia";
 pub const THEME: &str = "Tema";
 pub const THEME_DARK: &str = "Oscuro";
@@ -385,7 +389,7 @@ pub const MCP_UPDATED: &str = "El documento se actualizó desde un cliente MCP."
 
 pub fn mcp_server_failed(error: &dyn Display) -> String {
     format!(
-        "Otra ventana de Designer ya tiene la conexión MCP en vivo, o no se pudo iniciar el puente local. Detalle: {error}"
+        "Otra ventana de {APP_NAME} ya tiene la conexión MCP en vivo, o no se pudo iniciar el puente local. Detalle: {error}"
     )
 }
 pub const SHORTCUTS: &str = "Atajos";
@@ -409,7 +413,10 @@ pub const SHORTCUT_LIST: [(&str, &str); 18] = [
     ("Ctrl+Z", "Deshacer"),
     ("Ctrl+Mayús+Z o Ctrl+Y", "Rehacer"),
     ("Supr o Retroceso", "Borrar la capa seleccionada"),
-    ("Esc", "Cancelar el arrastre o quitar la selección"),
+    (
+        "Esc",
+        "Salir de los puntos, cancelar el arrastre o quitar la selección",
+    ),
     ("Tab / Mayús+Tab", "Mover el foco"),
     ("Intro o Espacio", "Activar el control enfocado"),
     ("Ctrl+T", "Mostrar u ocultar la línea de tiempo"),
@@ -472,7 +479,11 @@ pub const FONT_NOT_INSTALLED: &str = "No instalada: se usa una fuente parecida";
 /// Tooltip and accessible name of an inspector choice.
 pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
     use crate::inspector::Choice;
-    use designer_core::{ImageScaleMode, TextAlign, TextSizing};
+    use crate::inspector::SizeMode;
+    use designer_core::{
+        HorizontalConstraint, ImageScaleMode, LayoutAlign, LayoutDirection, LayoutJustify,
+        TextAlign, TextSizing, VerticalConstraint,
+    };
     match choice {
         Choice::Align(TextAlign::Left) => "Alinear a la izquierda",
         Choice::Align(TextAlign::Center) => "Centrar",
@@ -484,8 +495,137 @@ pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
         Choice::Scale(ImageScaleMode::Fill) => "Rellenar",
         Choice::Scale(ImageScaleMode::Fit) => "Ajustar",
         Choice::Scale(ImageScaleMode::Stretch) => "Estirar",
+        Choice::Direction(LayoutDirection::Horizontal) => "Fila",
+        Choice::Direction(LayoutDirection::Vertical) => "Columna",
+        Choice::CrossAlign(LayoutAlign::Start) | Choice::Justify(LayoutJustify::Start) => "Inicio",
+        Choice::CrossAlign(LayoutAlign::Center) | Choice::Justify(LayoutJustify::Center) => {
+            "Centro"
+        }
+        Choice::CrossAlign(LayoutAlign::End) | Choice::Justify(LayoutJustify::End) => "Final",
+        Choice::Justify(LayoutJustify::SpaceBetween) => "Repartir",
+        Choice::Width(SizeMode::Fixed) | Choice::Height(SizeMode::Fixed) => "Fijo",
+        Choice::Width(SizeMode::Hug) | Choice::Height(SizeMode::Hug) => "Ajustar",
+        Choice::Width(SizeMode::Fill) | Choice::Height(SizeMode::Fill) => "Rellenar",
+        Choice::Absolute(false) => "En el flujo",
+        Choice::Absolute(true) => "Absoluta",
+        Choice::Horizontal(HorizontalConstraint::Left) => "Izquierda",
+        Choice::Horizontal(HorizontalConstraint::Right) => "Derecha",
+        Choice::Horizontal(HorizontalConstraint::LeftRight)
+        | Choice::Vertical(VerticalConstraint::TopBottom) => "Ambos",
+        Choice::Horizontal(HorizontalConstraint::Center)
+        | Choice::Vertical(VerticalConstraint::Center) => "Centro",
+        Choice::Horizontal(HorizontalConstraint::Scale)
+        | Choice::Vertical(VerticalConstraint::Scale) => "Escalar",
+        Choice::Vertical(VerticalConstraint::Top) => "Arriba",
+        Choice::Vertical(VerticalConstraint::Bottom) => "Abajo",
     }
 }
+
+/// Accessible name of a choice: the group it belongs to and its value,
+/// since values such as "Centro" repeat across groups.
+pub(crate) fn choice_accessible_label(choice: crate::inspector::Choice) -> String {
+    use crate::inspector::Choice;
+    let group = match choice {
+        Choice::Align(_) | Choice::Sizing(_) | Choice::Scale(_) => {
+            return choice_label(choice).into();
+        }
+        Choice::Direction(_) => LAYOUT_DIRECTION,
+        Choice::CrossAlign(_) => LAYOUT_ALIGN,
+        Choice::Justify(_) => LAYOUT_JUSTIFY,
+        Choice::Width(_) => LAYOUT_WIDTH,
+        Choice::Height(_) => LAYOUT_HEIGHT,
+        Choice::Absolute(_) => LAYOUT_POSITION,
+        Choice::Horizontal(_) => "Restricción horizontal",
+        Choice::Vertical(_) => "Restricción vertical",
+    };
+    format!("{group}: {}", choice_label(choice))
+}
+
+pub const COMPONENT: &str = "Componente";
+pub const CREATE_COMPONENT: &str = "Crear componente (Ctrl+Alt+K)";
+pub const MAIN_COMPONENT: &str = "Principal";
+pub const COMPONENT_SET: &str = "Conjunto de variantes";
+pub const INSERT_INSTANCE: &str = "Insertar instancia";
+pub const ADD_VARIANT: &str = "Añadir variante";
+pub const GO_TO_MAIN: &str = "Ir al componente principal";
+pub const RESET_OVERRIDES: &str = "Restablecer cambios";
+pub const DETACH_INSTANCE: &str = "Separar instancia";
+pub const INSIDE_INSTANCE: &str = "Parte de una instancia";
+pub const MAIN_MISSING: &str = "Principal no encontrado";
+pub const VARIANTS: &str = "Propiedades";
+
+pub const COMPONENTS: &str = "Componentes y estilos";
+pub const SHOW_COMPONENTS: &str = "Mostrar componentes y estilos";
+pub const HIDE_COMPONENTS: &str = "Ocultar componentes y estilos";
+pub const LIBRARY_EMPTY: &str = "Este documento aún no tiene componentes ni estilos.";
+pub const LIBRARY_EMPTY_HINT: &str = "Selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K), o crea un estilo desde el relleno o el texto de una capa.";
+pub const LIBRARY_COMPONENTS: &str = "Componentes";
+pub const LIBRARY_NO_COMPONENTS: &str = "Sin componentes.";
+pub const LIBRARY_COLORS: &str = "Estilos de color";
+pub const LIBRARY_NO_COLORS: &str = "Sin estilos de color.";
+pub const LIBRARY_TEXTS: &str = "Estilos de texto";
+pub const LIBRARY_NO_TEXTS: &str = "Sin estilos de texto.";
+pub const LIBRARY_MISSING: &str = "Dependencias perdidas";
+pub const LIBRARY_MISSING_HINT: &str =
+    "Estas instancias siguen a un componente que ya no existe; conservan su último contenido.";
+pub const LIBRARY_OVERRIDES: &str = "Instancias con cambios";
+pub const GO_TO_LAYER: &str = "Mostrar en Diseño";
+pub const DELETE_STYLE: &str = "Eliminar estilo";
+pub const UPDATE_TEXT_STYLE: &str = "Tomar el estilo del texto seleccionado";
+pub const FILL_STYLE: &str = "Estilo relleno";
+pub const STROKE_STYLE: &str = "Estilo trazo";
+pub const TEXT_STYLE: &str = "Estilo texto";
+pub const CREATE_STYLE: &str = "Crear estilo con este valor";
+pub const UNLINK_STYLE: &str = "Desvincular estilo";
+
+/// A component's page and how many instances use it.
+pub fn library_place(page: &str, instances: usize) -> String {
+    match instances {
+        1 => format!("{page} · 1 instancia"),
+        n => format!("{page} · {n} instancias"),
+    }
+}
+
+/// How many layers use a style.
+pub fn style_usage(layers: usize) -> String {
+    match layers {
+        0 => "Sin uso".to_owned(),
+        1 => "1 capa".to_owned(),
+        n => format!("{n} capas"),
+    }
+}
+
+/// How many properties an instance overrides.
+pub fn override_count(count: usize) -> String {
+    match count {
+        1 => "1 cambio".to_owned(),
+        n => format!("{n} cambios"),
+    }
+}
+
+/// Default name of a new style.
+pub fn new_style_name(kind: &str, number: usize) -> String {
+    format!("{kind} {number}")
+}
+
+/// Which main component an instance follows.
+pub fn instance_of(main: &str) -> String {
+    format!("Instancia de «{main}»")
+}
+
+pub const AUTO_LAYOUT: &str = "Auto layout";
+pub const ADD_AUTO_LAYOUT: &str = "Añadir auto layout (Mayús+A)";
+pub const REMOVE_AUTO_LAYOUT: &str = "Quitar auto layout (Mayús+A)";
+pub const LAYOUT_DIRECTION: &str = "Dirección";
+pub const LAYOUT_ALIGN: &str = "Alinear";
+pub const LAYOUT_JUSTIFY: &str = "Distribuir";
+pub const LAYOUT_WIDTH: &str = "Ancho";
+pub const LAYOUT_HEIGHT: &str = "Alto";
+pub const LAYOUT_POSITION: &str = "Posición";
+pub const CONSTRAINT_H: &str = "Restr. horiz.";
+pub const CONSTRAINT_V: &str = "Restr. vert.";
+pub const GAP: &str = "Espacio";
+pub const PADDING: &str = "Margen int.";
 
 pub const FONT_CATALOG: &str = "Buscar fuentes (equipo y Google Fonts)";
 pub const FONTS_LOCAL: &str = "En este equipo";

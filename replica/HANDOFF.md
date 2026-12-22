@@ -23,8 +23,8 @@ Instrucciones posteriores del usuario, todas vigentes:
 | 1 | Editor base: identidad, operaciones nuevas, recorte de marcos, inspector editable, iconos, zoom/pan, flechas, preferencias, recuperación | **hecho** (fusionado; ver abajo) |
 | 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **implementado, pendiente de prueba real** (rama `codex/paths-and-strokes`) |
 | 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **A, B, C y D implementadas, pendiente de prueba real** (rama `codex/text-and-images`) |
-| 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | sin empezar |
-| 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | sin empezar |
+| 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | **A–D implementadas y probadas en la app** con entrada simulada; pendiente de prueba real (rama `codex/layout-components`) |
+| 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | **hecho en `codex/layout-components`**; el benchmark revela que la interfaz no escala (ver abajo) |
 
 Los encargos redactados para Codex (paquete 1 completo y la sección del
 inspector) están en el directorio temporal de la sesión y pueden perderse; su
@@ -94,12 +94,13 @@ Commits posteriores (`4c7bcfe`, `5613885` y el arreglo del temporizador):
 
 Problemas abiertos conocidos:
 
-1. `[ERROR] RefCell already borrowed` al arrancar (ya en `main`). Además, el
-   primer fotograma queda vacío hasta el primer evento de entrada;
-   probablemente es la misma causa.
+1. ~~`RefCell already borrowed` y primer fotograma vacío al arrancar~~:
+   resuelto el 2026-12-21. Eran dos causas: UIA bombeaba un `WM_PAINT`
+   anidado, y la GPU se creaba en el hilo de la interfaz (13–17 s en release).
 2. ~~Clic en la X~~: el usuario lo probó con un clic real y funciona; el
    fallo era de la entrada simulada.
-3. En el layout estrecho la etiqueta de zoom muestra "—".
+3. ~~La etiqueta de zoom muestra "—"~~: resuelto (el repintado se pedía
+   durante el dibujo, y GPUI lo ignora).
 4. ~~Entrada real~~: el usuario probó con teclado latinoamericano y ratón
    reales Ctrl+rueda, Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+1, pan con botón
    central y con Espacio+arrastre, tildes muertas y ñ en los campos. Todo
@@ -108,7 +109,7 @@ Problemas abiertos conocidos:
    resuelto devolviendo el foco al shell al ocultarla; probado (clic en
    1000 ms, Ctrl+T, Ctrl+Mayús+L cambia el tema sin otro clic).
 
-Paquete 1 terminado y fusionado en `main`. Quedan abiertos los puntos 1 y 3.
+Paquete 1 terminado y fusionado en `main`. Sin puntos abiertos.
 
 ## Paquete 2: primer corte
 
@@ -151,8 +152,9 @@ Decisiones tomadas en la revisión:
 Pendiente antes de fusionar:
 
 1. Prueba con entrada real del usuario (lista corta en el informe del chat).
-2. Ningún botón del inspector muestra tooltip (ya pasaba antes; barra, capas y
-   línea de tiempo sí). Causa sin encontrar.
+2. ~~Tooltips del inspector~~: sí funcionan. El fallo era de la entrada
+   simulada, que hace salir el puntero de la ventana; con `WM_MOUSEMOVE`
+   directos salen todos.
 3. La altura fija de la línea de tiempo (`TIMELINE_HEIGHT` 292) obliga a
    desplazar para ver el editor de curva.
 4. Los identificadores de accesibilidad de la línea de tiempo (6000–6023)
@@ -179,11 +181,7 @@ Probado en la app con entrada simulada (detalle en `build-log.md`).
 Pendiente del paquete 3:
 
 1. Prueba con entrada real del usuario (lista corta en el informe del chat).
-2. Tooltips del inspector: los botones de las filas nuevas (Alineación,
-   Cuadro, Ajuste, Tamaño original) sí los muestran; los que están dentro de
-   las filas generadas por el bucle de campos (Visible, Bloqueada, Cursiva,
-   sin relleno) no. Pista firme para encontrar la causa; buen encargo para
-   Codex.
+2. ~~Tooltips del inspector~~: sin defecto (ver paquete 2).
 3. Sección D hecha (`af439a0` y el commit siguiente): catálogo público de
    Google Fonts sin clave, descarga a `<datos>/fonts`, fuentes incrustadas
    en `fonts/<sha256>.ttf` del `.dsg`, buscador en la fila «Fuente». El
@@ -196,6 +194,77 @@ Pendiente del paquete 3:
    Guardar como.
 6. MCP: las operaciones nuevas ya están en las capacidades, pero no hay
    herramienta MCP específica para insertar imágenes desde un archivo.
+
+## Paquete 4: estado (rama `codex/layout-components`, sale de `codex/text-and-images`, sin fusionar)
+
+Commits: `f4c4e0a` y `65b0dbe` (A: auto layout y restricciones; probado en la
+app con entrada simulada), `561b89d`, `6e38f6f`, `236e6f8` (B: componentes,
+variantes e instancias), `4e4fdc1`, `c20e7f9` (C: estilos locales y pantalla
+Componentes S03), `c6803a6` (D: importación Figma de todo ello y capacidades
+MCP). Formato en `docs/layout-format.md` y `docs/components-format.md`
+(esquema 7). `verify.ps1` verde.
+
+Implementado por Claude: Codex se quedó sin cuota y después dejó de ofrecer
+`gpt-6-astra` a la cuenta (catálogo: gpt-reserve, gpt-6-luna,
+gpt-5.6-terra, gpt-5.6-luna). Decidir con el usuario si se delega en otro
+modelo; `CLAUDE.md` sigue pidiendo Astra.
+
+Pendiente del paquete 4:
+
+1. Probado en la app el 2026-12-21 (ver `build-log.md`). Los tres
+   detalles de usabilidad que salieron están arreglados y vistos en la app
+   (`e2fb68c` y el commit siguiente): las capas dentro de una instancia
+   muestran la geometría como texto y no ofrecen restricciones ni arrastre;
+   una variante nueva desplaza a la derecha, en la misma transacción, las
+   capas de su fila que el conjunto taparía; en capas un icono distingue
+   principal/conjunto (componente) de instancia (rombo hueco).
+2. Reordenar arrastrando dentro de un auto layout; ajuste de línea (wrap).
+3. Las instancias se reconstruyen en cada transacción: medir el coste con
+   muchos componentes en el benchmark del paquete 5.
+4. Prueba con entrada real del usuario (paquetes 2, 3 y 4).
+
+## Paquete 5 (hito 6): estado (misma rama, sin fusionar)
+
+- Benchmark: `designer --benchmark N [--frames N] [--report F]`
+  (`crates/designer/src/benchmark.rs`, `shell/benchmark_run.rs`, escena en
+  `designer_core::benchmark`). Resultados en `docs/benchmark.md` y
+  `replica/benchmarks/`. Primera medición: 116 ms de intervalo medio con
+  1.000 capas y 784 ms con 5.000, limitado por la interfaz. Arreglado (panel
+  de capas virtualizado con `uniform_list`, árbol de accesibilidad cacheado
+  por generación+revisión+snapshot, subir/bajar solo para la selección):
+  ahora 7 ms hasta 1.000 capas y 19 ms con 5.000, limitado por la
+  codificación del lienzo.
+- `scripts/package.ps1` escrito y revisado (sintaxis e inventario de
+  licencias); **no se ha ejecutado** (regla del usuario). Textos estándar en
+  `licenses/`. `designer.exe` release sin consola (comprobado en la
+  cabecera PE).
+- Guía de fork (`docs/forking.md`), procedimiento (`docs/releases.md`) y
+  revisión (`replica/release-review.md`: no publicable todavía).
+- MCP probado contra el release (tienda de ejemplo con fotos e interacciones;
+  ver build-log). Arreglado: la vista previa no pasaba los eventos a las capas
+  padre. El archivo de prueba quedó en el scratchpad de la sesión, fuera del
+  repo.
+- Pulido visual hecho (ver build-log). Pendiente de rendimiento: caché de la escena
+  Vello cuando solo se mueve la vista (escenas de 5.000+ capas).
+
+Regla nueva del usuario (2026-12-16): no prepararle ejecutables ni zips salvo
+que los pida; compilar para probar sí.
+
+Logo y splash (2026-12-21, a petición del usuario): `assets/logo.svg` es la
+fuente; `examples/app_icon.rs` genera `logo.ico`; `shell/splash.rs` cubre la
+ventana mientras se prepara la GPU y se salta con un clic o una tecla.
+
+Primera prueba del usuario (2026-12-21): `Esc` no salía de los puntos porque el
+lienzo conservaba siempre el foco y el contexto de tecla `TextField`; ahora
+solo mientras se escribe. Añadido a petición suya: páginas (crear, renombrar,
+borrar; `shell/pages_view.rs` y operaciones `*_page`) y paneles ajustables
+(`shell/panels.rs`, tamaños en `preferences.json`). Límite conocido: la vista
+previa solo crea interacciones desde el estado inicial; encadenar estados o
+cerrar con otra capa requiere MCP (`set_prototype`).
+
+La pantalla Componentes (S03) pasó a ser un panel plegable bajo Propiedades
+(`Shell::inspector_column`), a petición del usuario. Los componentes siguen
+siendo de cada documento: no hay biblioteca compartida entre archivos.
 
 ## Decisiones de diseño para los paquetes siguientes
 
@@ -221,7 +290,11 @@ Pendiente del paquete 3:
   etiqueta) y mover a la derecha sube el valor poco a poco, a la izquierda lo
   baja; un solo paso de deshacer por arrastre; Mayús acelera y Alt afina; un
   clic sin mover sigue entrando a editar el texto.
-- **Pulido visual final (pedido del usuario el 2026-11-18)**: "todo se ve muy
+- **Pulido visual final (pedido del usuario el 2026-11-18)**: hecho el
+  2026-12-21 (niveles de superficie `app`/`chrome`/`panel`/`raised`, sombra
+  suave en lo elevado, selección de lista con tinte `selected_soft`, títulos
+  en seminegrita, estado al final de la barra de herramientas). Pedido
+  original: "todo se ve muy
   plano". Al terminar el paquete 5 (antes de la revisión de release), una
   pasada de diseño sobre toda la interfaz: jerarquía, profundidad (capas,
   sombras suaves, separadores), estados hover/pulsado/foco, espaciado y

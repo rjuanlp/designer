@@ -268,7 +268,7 @@ pub enum NodeKind {
         /// Path geometry.
         path: PathData,
     },
-    /// A text layer. Text is stored but not rendered yet.
+    /// A text layer.
     Text {
         /// The text content.
         content: String,
@@ -276,7 +276,7 @@ pub enum NodeKind {
         #[serde(default = "legacy_text_style")]
         style: TextStyle,
     },
-    /// Encoded image; rendering is pending.
+    /// An encoded image.
     Image {
         /// Content-addressed image asset.
         asset: AssetId,
@@ -315,6 +315,15 @@ pub struct Node {
     pub visible: bool,
     /// Locked nodes will not be editable from the canvas.
     pub locked: bool,
+    /// Auto layout, constraints and auto layout child settings.
+    #[serde(default, skip_serializing_if = "crate::NodeLayout::is_default")]
+    pub layout: crate::NodeLayout,
+    /// Role in the component system, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<crate::ComponentRole>,
+    /// Local styles the layer's fill, stroke and text are linked to.
+    #[serde(default, skip_serializing_if = "crate::StyleRefs::is_empty")]
+    pub styles: crate::StyleRefs,
     /// Children, painted in order (later children on top).
     pub children: Vec<Node>,
 }
@@ -347,6 +356,9 @@ pub struct Document {
     /// them. Saving keeps only the families some text uses.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fonts: BTreeMap<AssetId, crate::FontAsset>,
+    /// Local color and text styles.
+    #[serde(default, skip_serializing_if = "crate::Styles::is_empty")]
+    pub styles: crate::Styles,
     /// Document name shown to the user.
     pub name: String,
     /// Pages in display order.
@@ -377,6 +389,11 @@ pub enum ModelError {
     InvalidAnimation(PageId, String),
     /// The prototype of a page is inconsistent.
     InvalidPrototype(PageId, String),
+    /// A component role is misplaced (a copy outside an instance, a main
+    /// inside another main, a role on a node that is not a frame).
+    InvalidComponent(NodeId),
+    /// A style is invalid, or a layer links a style that does not exist.
+    InvalidStyle,
 }
 
 impl fmt::Display for ModelError {
@@ -396,6 +413,8 @@ impl fmt::Display for ModelError {
             Self::InvalidAnimation(id, reason) => {
                 write!(f, "page {} has an invalid animation: {reason}", id.0)
             }
+            Self::InvalidStyle => write!(f, "a style is invalid or missing"),
+            Self::InvalidComponent(id) => write!(f, "node {} has an invalid component role", id.0),
             Self::InvalidPrototype(id, reason) => {
                 write!(f, "page {} has an invalid prototype: {reason}", id.0)
             }
@@ -456,12 +475,14 @@ impl Node {
             _ => true,
         };
         let opacity_valid = self.opacity.is_finite() && (0.0..=1.0).contains(&self.opacity);
+        let layout_valid = self.layout.is_valid_for(&self.kind);
         let absolute_bounds = self.bounds.translated(parent_origin.0, parent_origin.1);
         if !self.bounds.is_valid()
             || !absolute_bounds.is_valid()
             || !radius_valid
             || !kind_valid
             || !opacity_valid
+            || !layout_valid
         {
             return Err(ModelError::InvalidGeometry(self.id));
         }
@@ -494,6 +515,7 @@ impl Document {
         Self {
             assets: BTreeMap::new(),
             fonts: Default::default(),
+            styles: Default::default(),
             name: name.to_owned(),
             pages: vec![Page {
                 id: PageId(1),
@@ -532,6 +554,9 @@ impl Document {
                 return Err(ModelError::InvalidAsset(id.to_string()));
             }
         }
+        if !self.styles.is_valid() {
+            return Err(ModelError::InvalidStyle);
+        }
         if self.fonts.len() > crate::MAX_FONTS {
             return Err(ModelError::InvalidAsset("too many fonts".into()));
         }
@@ -559,6 +584,11 @@ impl Document {
             page.nodes
                 .iter()
                 .try_for_each(|node| node.validate(&mut nodes, (0.0, 0.0)))?;
+            crate::components::validate_roles(&page.nodes, false, false)
+                .map_err(ModelError::InvalidComponent)?;
+            if !crate::styles::links_valid(&page.nodes, &self.styles) {
+                return Err(ModelError::InvalidStyle);
+            }
             let on_page = |id: NodeId| nodes.contains(&id) && !before.contains(&id);
             let path_of = |id: NodeId| match &page.node(id)?.kind {
                 NodeKind::Path { path } => Some(path.clone()),
@@ -647,6 +677,9 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            styles: Default::default(),
+            component: None,
+            layout: Default::default(),
             children,
         }
     }
@@ -655,6 +688,7 @@ mod tests {
         Document {
             assets: BTreeMap::new(),
             fonts: Default::default(),
+            styles: Default::default(),
             name: "t".into(),
             pages: vec![Page {
                 id: PageId(1),
@@ -675,6 +709,7 @@ mod tests {
         let empty = Document {
             assets: BTreeMap::new(),
             fonts: Default::default(),
+            styles: Default::default(),
             name: "t".into(),
             pages: vec![],
             next_node_id: 1,

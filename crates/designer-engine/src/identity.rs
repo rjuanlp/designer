@@ -6,6 +6,8 @@ use std::path::PathBuf;
 pub const DISPLAY_NAME: &str = "Designer";
 /// Per-user storage directory name.
 pub const DATA_DIRECTORY: &str = "Designer";
+/// Environment variable that overrides the per-user storage directory.
+pub const DATA_DIR_VARIABLE: &str = "DESIGNER_DATA_DIR";
 /// Named pipe prefix, including the Windows pipe namespace.
 pub const PIPE_PREFIX: &str = r"\\.\pipe\designer-session";
 /// Recovery subdirectory name.
@@ -16,10 +18,10 @@ pub fn session_pipe() -> String {
     format!("{PIPE_PREFIX}-v1")
 }
 
-/// Per-user storage, overridden by `DESIGNER_DATA_DIR`.
+/// Per-user storage, overridden by [`DATA_DIR_VARIABLE`].
 pub fn data_dir() -> PathBuf {
     resolve_data_dir(
-        std::env::var_os("DESIGNER_DATA_DIR"),
+        std::env::var_os(DATA_DIR_VARIABLE),
         std::env::var_os("APPDATA"),
     )
 }

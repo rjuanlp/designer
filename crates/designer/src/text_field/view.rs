@@ -65,6 +65,10 @@ impl FieldView {
     pub(crate) fn text(&self) -> &str {
         self.state.text()
     }
+    /// Whether the field holds typing that was not committed.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.state.text != self.state.original
+    }
     pub(crate) fn take_pending(&mut self) -> Option<String> {
         (self.state.text != self.state.original).then(|| self.state.commit())
     }

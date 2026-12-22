@@ -127,7 +127,7 @@ The first probe submits 120 offscreen Vello frames on a hardware DX12 adapter.
 The second opens a plain GPUI window. The third composites animated Vello
 content inside a GPUI window through shared GPU textures; pass
 `-- --frames 600` to close automatically and print pacing figures for the probe
-scene, or `-- --translucent` for the alpha-blending check. None of them is the project benchmark. See
+scene, or `-- --translucent` for the alpha-blending check. None of them is the project benchmark ([benchmark](benchmark.md)). See
 [GPU interop](gpu-interop.md) for what the integrated probe does and does not
 validate.
 

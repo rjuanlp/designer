@@ -128,11 +128,32 @@ pub enum Icon {
     InsertImage,
     /// Browse font families.
     FontCatalog,
+    /// Add or remove auto layout.
+    AutoLayout,
+    /// Make a component.
+    Component,
+    /// An instance of a component, in the layers panel.
+    Instance,
+    /// Insert an instance of a component.
+    InstanceAdd,
+    /// Add a variant to a component.
+    VariantAdd,
+    /// Select an instance's main component.
+    GoToMain,
+    /// Detach an instance from its component.
+    Detach,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 66] = [
+        Self::Component,
+        Self::Instance,
+        Self::InstanceAdd,
+        Self::VariantAdd,
+        Self::GoToMain,
+        Self::Detach,
+        Self::AutoLayout,
         Self::FontCatalog,
         Self::AlignLeft,
         Self::AlignCenter,
@@ -416,6 +437,34 @@ impl Icon {
                 "icons/original-size.svg",
                 r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M4.5 6.5 6 5.5v5M10 6.5l1.5-1v5M8 7v.1M8 9.5v.1"/>"#,
             ),
+            Self::Component => (
+                "icons/component.svg",
+                r#"<path d="M8 1.8 10.4 4.2 8 6.6 5.6 4.2ZM8 9.4l2.4 2.4L8 14.2l-2.4-2.4ZM4.2 5.6l2.4 2.4-2.4 2.4L1.8 8ZM11.8 5.6 14.2 8l-2.4 2.4L9.4 8Z"/>"#,
+            ),
+            Self::Instance => (
+                "icons/instance.svg",
+                r#"<path d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/>"#,
+            ),
+            Self::InstanceAdd => (
+                "icons/instance-add.svg",
+                r#"<path d="M6.5 2 11 6.5 6.5 11 2 6.5Z"/><path d="M12.5 9.5v5M10 12h5"/>"#,
+            ),
+            Self::VariantAdd => (
+                "icons/variant-add.svg",
+                r#"<rect x="1.5" y="2.5" width="9" height="6" rx="1" stroke-dasharray="1.6 1.6"/><path d="M4 6l2-2 2 2-2 2Z"/><path d="M12.5 9.5v5M10 12h5"/>"#,
+            ),
+            Self::GoToMain => (
+                "icons/go-to-main.svg",
+                r#"<path d="M5 2 8 5 5 8 2 5Z"/><path d="M8.5 11.5h5M11 9l2.5 2.5L11 14"/>"#,
+            ),
+            Self::Detach => (
+                "icons/detach.svg",
+                r#"<path d="M6.5 2 11 6.5 6.5 11 2 6.5Z" stroke-dasharray="1.6 1.6"/><path d="M10.5 10.5l4 4M14.5 10.5l-4 4"/>"#,
+            ),
+            Self::AutoLayout => (
+                "icons/auto-layout.svg",
+                r#"<rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><rect x="4" y="6" width="3" height="4"/><rect x="9" y="6" width="3" height="4"/>"#,
+            ),
             Self::FontCatalog => (
                 "icons/font-catalog.svg",
                 r#"<path d="M1.5 12.5 4.2 4l2.7 8.5M2.4 9.8h3.6"/><circle cx="10.8" cy="9" r="2.4"/><path d="M12.6 10.8 14.5 12.7"/>"#,
@@ -445,13 +494,28 @@ impl Icon {
     }
 }
 
-/// Serves the embedded icons to GPUI.
+/// Asset path of the application logo.
+#[cfg(windows)]
+pub const LOGO_PATH: &str = "logo.svg";
+/// Asset path of the logo simplified for small sizes.
+#[cfg(windows)]
+pub const LOGO_SMALL_PATH: &str = "logo-small.svg";
+
+/// Serves the embedded icons and the logo to GPUI.
 #[cfg(windows)]
 pub struct Assets;
 
 #[cfg(windows)]
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO_PATH {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/logo.svg"))));
+        }
+        if path == LOGO_SMALL_PATH {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/logo-small.svg"
+            ))));
+        }
         Ok(Icon::from_path(path).map(|icon| Cow::Owned(icon.svg().into_bytes())))
     }
 

@@ -1,8 +1,14 @@
 //! The application shell: navigation, the design workspace and its panels.
 
+mod benchmark_run;
+mod component_view;
 mod font_view;
 mod inspector_view;
+mod library_view;
+mod pages_view;
+mod panels;
 mod path_view;
+mod splash;
 mod text_view;
 mod timeline_view;
 
@@ -95,6 +101,10 @@ actions!(
         ZoomReset,
         /// Choose image files and insert them on the page.
         InsertImage,
+        /// Add or remove auto layout on the selected frame.
+        ToggleAutoLayout,
+        /// Make the selected frame a main component.
+        CreateComponent,
         /// Cancel the current drag, or clear the selection.
         Cancel
     ]
@@ -251,6 +261,8 @@ fn with_extension(path: PathBuf) -> PathBuf {
 
 /// Root view of the application.
 pub struct Shell {
+    /// The hardware benchmark, when the command line asked for one.
+    benchmark: Option<benchmark_run::BenchmarkRun>,
     easing_target: Option<timeline_view::EasingTarget>,
     easing_fields: Vec<gpui::Entity<crate::text_field::view::FieldView>>,
     easing_draft: Option<(usize, Easing, Point<Pixels>)>,
@@ -261,12 +273,23 @@ pub struct Shell {
     field_target: Option<(PageId, NodeId, Option<PrototypeStateId>)>,
     /// Installed font families, filled in the background after start.
     font_families: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
+    /// Name and color fields of the Components screen's styles.
+    style_fields: Vec<(
+        designer_core::StyleId,
+        library_view::StyleField,
+        gpui::Entity<crate::text_field::view::FieldView>,
+    )>,
     /// Drag adjustment of a numeric inspector field in progress.
     scrub: Option<inspector_view::Scrub>,
     /// Text being typed on the canvas.
     text_edit: Option<crate::text_edit::TextEdit>,
     /// Keyboard focus while typing on the canvas.
     text_focus: FocusHandle,
+    /// The page whose name is being typed.
+    renaming_page: Option<(PageId, gpui::Entity<crate::text_field::view::FieldView>)>,
+    panel_sizes: designer_engine::preferences::PanelSizes,
+    /// The panel edge being dragged.
+    resize: Option<panels::Resize>,
     /// Where a press with the text tool started, in page coordinates.
     text_press: Option<(f64, f64)>,
     /// Layout used for the caret, selection and live measurement.
@@ -290,6 +313,9 @@ pub struct Shell {
     prompt_pending: bool,
     a11y_focus: A11yNodeId,
     a11y_cache: Option<TreeUpdate>,
+    /// What the cached tree was built from: the content generation, the
+    /// session revision, the page and the rest of the snapshot.
+    a11y_inputs: Option<(u64, u64, PageId, A11ySnapshot<'static>)>,
     /// Changes whenever the canvas content or the selection changes.
     generation: u64,
     /// Changes whenever the canvas view must be fitted again.
@@ -301,7 +327,11 @@ pub struct Shell {
     recent_documents: Vec<PathBuf>,
     recent_selection: Option<usize>,
     item_focus: RefCell<HashMap<FocusItem, FocusHandle>>,
-    layers_scroll: gpui::ScrollHandle,
+    /// Scroll position of the virtualized layer list.
+    layers_scroll: gpui::UniformListScrollHandle,
+    /// Focus of the layer list itself, which keeps its keyboard context when
+    /// the focused row scrolls out of the virtualized list.
+    layers_focus: FocusHandle,
     recovery: RecoveryStore,
     recovery_queue: VecDeque<Orphan>,
     autosave_clock: AutosaveClock,
@@ -315,11 +345,13 @@ pub struct Shell {
     screen: Screen,
     tool: Tool,
     timeline_open: bool,
+    components_open: bool,
     animation: crate::timeline::Timeline,
     prototype_preview: PrototypePreview,
     dark: bool,
     narrow_panel: NarrowPanel,
     canvas: Rc<RefCell<CanvasHost>>,
+    splash: splash::Splash,
     focus: FocusHandle,
     accessibility_sender: tokio::sync::mpsc::UnboundedSender<ActionRequest>,
 }
@@ -343,7 +375,18 @@ impl Shell {
             .problem
             .as_ref()
             .map(|error| strings::preferences_load_failed(error).into());
+        let benchmark = options.benchmark.as_ref().and_then(|options| {
+            benchmark_run::BenchmarkRun::new(options)
+                .inspect_err(|error| eprintln!("{error}"))
+                .ok()
+        });
         let mut session = match &options.open {
+            _ if benchmark.is_some() => Session::new(
+                benchmark
+                    .as_ref()
+                    .map(benchmark_run::BenchmarkRun::document)
+                    .expect("a benchmark"),
+            ),
             Some(path) => Session::open(path).unwrap_or_else(|error| {
                 status = Some(strings::open_failed(path, &error).into());
                 Session::new(Document::empty(strings::UNTITLED))
@@ -384,7 +427,7 @@ impl Shell {
                 let reply = this
                     .update(cx, |this, cx| this.handle_mcp_request(request.command, cx))
                     .unwrap_or_else(|error| SessionReply::Error {
-                        error: format!("Designer window is unavailable: {error}"),
+                        error: format!("the editor window is unavailable: {error}"),
                     });
                 let _ = request.reply.send(reply);
             }
@@ -403,7 +446,27 @@ impl Shell {
             }
         })
         .detach();
+        let gpu = cx
+            .background_executor()
+            .spawn(async { crate::canvas::prepare_gpu() });
+        cx.spawn(async move |this, cx| {
+            let gpu = gpu.await;
+            let _ = this.update(cx, |this, cx| {
+                this.canvas.borrow_mut().set_gpu(gpu);
+                this.leave_splash(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.observe_keystrokes(|this, _, _, cx| this.leave_splash(cx))
+            .detach();
         let shell = Self {
+            splash: if benchmark.is_some() {
+                splash::Splash::Gone
+            } else {
+                splash::Splash::Shown
+            },
+            benchmark,
             session,
             easing_target: None,
             easing_fields: Vec::new(),
@@ -419,8 +482,12 @@ impl Shell {
                 families
             },
             scrub: None,
+            style_fields: Vec::new(),
             text_edit: None,
             text_focus: cx.focus_handle(),
+            renaming_page: None,
+            panel_sizes: preferences.preferences.panels,
+            resize: None,
             text_press: None,
             text_ctx: RefCell::default(),
             font_picker: None,
@@ -435,6 +502,7 @@ impl Shell {
             prompt_pending: false,
             a11y_focus: A11yNodeId(0),
             a11y_cache: None,
+            a11y_inputs: None,
             generation: 0,
             view_epoch: 0,
             status,
@@ -444,7 +512,8 @@ impl Shell {
             recent_documents: preferences.preferences.recent.clone(),
             recent_selection: None,
             item_focus: RefCell::new(HashMap::new()),
-            layers_scroll: gpui::ScrollHandle::new(),
+            layers_scroll: gpui::UniformListScrollHandle::new(),
+            layers_focus: cx.focus_handle(),
             recovery,
             recovery_queue,
             autosave_clock: AutosaveClock::default(),
@@ -458,6 +527,7 @@ impl Shell {
             screen: options.screen,
             tool: Tool::Move,
             timeline_open,
+            components_open: preferences.preferences.components_open,
             animation: crate::timeline::Timeline::default(),
             prototype_preview,
             dark,
@@ -482,6 +552,11 @@ impl Shell {
         cx.defer_in(window, |this, window, cx| {
             this.offer_next_recovery(window, cx);
         });
+        if let Some(options) = &options.benchmark
+            && shell.benchmark.is_some()
+        {
+            shell.canvas.borrow_mut().start_benchmark(options.frames);
+        }
         shell
     }
 
@@ -582,7 +657,7 @@ impl Shell {
         if changes_session && (self.drag.is_some() || self.prompt_pending) {
             return SessionReply::Error {
                 error: concat!(
-                    "Designer is busy with a canvas drag or unsaved-changes prompt; ",
+                    "the editor is busy with a canvas drag or unsaved-changes prompt; ",
                     "finish it before retrying"
                 )
                 .into(),
@@ -659,6 +734,10 @@ impl Shell {
                 self.guarded(Pending::Sample, window, cx);
                 return;
             }
+            A11Y_COMPONENTS => {
+                self.toggle_components(window, cx);
+                return;
+            }
             A11Y_TIMELINE => {
                 self.toggle_timeline(&ToggleTimeline, window, cx);
                 return;
@@ -732,10 +811,11 @@ impl Shell {
         }
     }
 
-    fn accessibility_tree(&self, window: &Window) -> TreeUpdate {
+    fn accessibility_snapshot(&self, window: &Window) -> A11ySnapshot<'_> {
         let bounds = window.bounds();
-        build_accessibility_tree(A11ySnapshot {
+        A11ySnapshot {
             dark: self.dark,
+            components: self.components_open,
             timeline: self.timeline_open,
             timeline_state: Some((
                 self.animation.channel,
@@ -768,7 +848,7 @@ impl Shell {
             page: self.current_page(),
             can_undo: self.session.can_undo(),
             can_redo: self.session.can_redo(),
-            status: self.status.as_deref().map(|status| &**status),
+            status: self.status.as_ref().map(|status| status.to_string()),
             title: format!("{} — {}", self.title(), strings::APP_NAME),
             bounds: A11yRect::new(
                 f64::from(f32::from(bounds.origin.x)),
@@ -776,12 +856,38 @@ impl Shell {
                 f64::from(f32::from(bounds.origin.x + bounds.size.width)),
                 f64::from(f32::from(bounds.origin.y + bounds.size.height)),
             ),
-        })
+        }
+    }
+
+    /// Rebuild the screen-reader tree only when what it describes changed:
+    /// building it walks every layer.
+    fn update_accessibility(&mut self, window: &mut Window) {
+        let snapshot = self.accessibility_snapshot(window);
+        let inputs = (
+            self.generation,
+            self.session.revision(),
+            self.page,
+            snapshot.without_page(),
+        );
+        if self.a11y_inputs.as_ref() == Some(&inputs) {
+            return;
+        }
+        let tree = build_accessibility_tree(snapshot);
+        self.a11y_inputs = Some(inputs);
+        if self.a11y_cache.as_ref() != Some(&tree) {
+            self.a11y_cache = Some(tree.clone());
+            window.update_accessibility_tree(tree);
+        }
     }
 
     /// Drop a selection that no longer exists, as after undo.
     fn settle(&mut self, cx: &mut Context<Self>) {
         self.animation.pause();
+        if self.session.document().page(self.page).is_none()
+            && let Some(page) = self.session.document().pages.first()
+        {
+            self.page = page.id;
+        }
         self.drag = None;
         self.preview = None;
         let exists = self.selection.is_some_and(|id| {
@@ -1311,10 +1417,12 @@ impl Shell {
 
     fn pointer_operations(&self, point: (f64, f64), finished: bool) -> Option<Vec<Operation>> {
         if let Some(Drag::Move { node, .. }) = self.drag
-            && !self
-                .current_page()
-                .is_some_and(|p| crate::inspector::editable(&p.nodes, node))
+            && !self.current_page().is_some_and(|p| {
+                crate::inspector::editable(&p.nodes, node)
+                    && !p.node(node).is_some_and(crate::inspector::is_copy)
+            })
         {
+            // Locked layers and layers inside an instance stay put.
             return None;
         }
         drag_operations(
@@ -1499,15 +1607,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Keyboard shortcuts act on the canvas after a click on it.
+        // Keyboard shortcuts act on the canvas after a click on it. Without
+        // this the canvas would then take the focus for typing.
         window.focus(&self.focus);
+        window.prevent_default();
         if self.space_held {
             self.pan = Some((f32::from(event.position.x), f32::from(event.position.y)));
             return;
         }
         if self.screen == Screen::Preview {
-            self.prototype_preview
-                .pointer_down(self.preview_hit(event.position));
+            let hit = self.preview_hit(event.position);
+            if let Some(page) = self.session.document().page(self.page) {
+                self.prototype_preview.pointer_down(page, hit);
+            }
             return;
         }
         if self.animation.preview {
@@ -1724,6 +1836,8 @@ impl Shell {
             designer_engine::preferences::Theme::Light
         };
         preferences.timeline_open = self.timeline_open;
+        preferences.components_open = self.components_open;
+        preferences.panels = self.panel_sizes;
         let viewport = window.window_bounds().get_bounds().size;
         preferences.window_size = Some(designer_engine::preferences::WindowSize {
             width: f32::from(viewport.width),
@@ -1994,12 +2108,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = items.iter().position(|item| {
-            self.item_focus
-                .borrow()
-                .get(item)
-                .is_some_and(|handle| handle.contains_focused(window, cx))
-        });
+        let current = items
+            .iter()
+            .position(|item| {
+                self.item_focus
+                    .borrow()
+                    .get(item)
+                    .is_some_and(|handle| handle.contains_focused(window, cx))
+            })
+            // A layer row scrolled out of the virtualized list is not built,
+            // so it cannot hold focus: continue from the selected layer.
+            .or_else(|| {
+                let id = self.selection?;
+                items.iter().position(|item| *item == FocusItem::Layer(id))
+            });
         let next = if wrap {
             let ListMove::Delta(delta) = movement else {
                 return;
@@ -2013,7 +2135,8 @@ impl Shell {
         match item {
             FocusItem::Layer(id) => {
                 self.select_layer(id, cx);
-                self.layers_scroll.scroll_to_item(index);
+                self.layers_scroll
+                    .scroll_to_item(index, gpui::ScrollStrategy::Center);
             }
             FocusItem::Recent(_) => {}
             FocusItem::State(id) => self.select_prototype_state(id, cx),
@@ -2132,6 +2255,43 @@ fn button(
     control(id, palette, active).child(label.into())
 }
 
+/// A row of a list (a page or a layer). The selected row takes a quiet tint
+/// of the accent, which stays for the active tool and commands.
+fn list_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stateful<Div> {
+    // `control` already gives the unselected row its hover; the selected one
+    // trades the accent for the tint.
+    let (soft, text) = (palette.selected_soft, palette.text);
+    control(id, palette, selected).when(selected, |this| this.bg(rgb(soft)).text_color(rgb(text)))
+}
+
+/// A navigation tab: the active one is raised out of the bar, the others
+/// recede.
+fn tab(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    palette: &Palette,
+    active: bool,
+) -> Stateful<Div> {
+    control(id, palette, active)
+        .child(label.into())
+        .when(active, |this| {
+            this.bg(rgb(palette.raised))
+                .text_color(rgb(palette.text))
+                .shadow(vec![raised_shadow(palette, 0.5)])
+        })
+        .when(!active, |this| this.text_color(rgb(palette.text_muted)))
+}
+
+/// The shadow under a raised surface; `weight` scales its reach.
+fn raised_shadow(palette: &Palette, weight: f32) -> gpui::BoxShadow {
+    gpui::BoxShadow {
+        color: gpui::rgba(palette.shadow).into(),
+        offset: gpui::point(px(0.0), px(metrics::SHADOW_OFFSET * weight)),
+        blur_radius: px(metrics::SHADOW_BLUR * weight),
+        spread_radius: px(0.0),
+    }
+}
+
 /// Name of a control, shown while the pointer rests on it.
 struct Tooltip {
     text: SharedString,
@@ -2146,7 +2306,8 @@ impl Render for Tooltip {
             .rounded(px(metrics::RADIUS))
             .border_1()
             .border_color(rgb(self.palette.border))
-            .bg(rgb(self.palette.panel))
+            .bg(rgb(self.palette.raised))
+            .shadow(vec![raised_shadow(&self.palette, 1.0)])
             .text_color(rgb(self.palette.text))
             .text_size(px(metrics::TEXT_S))
             .child(self.text.clone())
@@ -2165,6 +2326,18 @@ fn tooltip(
             palette,
         })
         .into()
+    }
+}
+
+/// The mark before a layer's name that tells a main component (or a set)
+/// from its instances, which share its name.
+fn layer_role_icon(node: &Node) -> Option<Icon> {
+    match node.component {
+        Some(designer_core::ComponentRole::Main { .. } | designer_core::ComponentRole::Set) => {
+            Some(Icon::Component)
+        }
+        Some(designer_core::ComponentRole::Instance { .. }) => Some(Icon::Instance),
+        _ => None,
     }
 }
 
@@ -2264,6 +2437,7 @@ fn section_title(label: &'static str, palette: &Palette) -> Div {
         .pt(px(metrics::SPACE_M))
         .pb(px(metrics::SPACE_XS))
         .text_size(px(metrics::TEXT_S))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.text_muted))
         .child(label)
 }
@@ -2348,11 +2522,16 @@ impl Shell {
             .min_h(px(metrics::BAR_HEIGHT))
             .px(px(metrics::SPACE_S))
             .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.panel))
+            .bg(rgb(palette.chrome))
             .border_b_1()
             .border_color(rgb(palette.border))
+            .child(
+                div()
+                    .px(px(metrics::SPACE_XS))
+                    .child(splash::logo(metrics::LOGO)),
+            )
             .children(Screen::ALL.into_iter().enumerate().map(|(index, screen)| {
-                button(
+                tab(
                     ("screen", index),
                     screen.label(),
                     palette,
@@ -2375,7 +2554,7 @@ impl Shell {
             .min_h(px(metrics::BAR_HEIGHT))
             .px(px(metrics::SPACE_S))
             .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.panel))
+            .bg(rgb(palette.chrome))
             .border_b_1()
             .border_color(rgb(palette.border))
             .children(Tool::ALL.into_iter().enumerate().map(|(index, tool)| {
@@ -2485,7 +2664,10 @@ impl Shell {
                         .pl(px(metrics::SPACE_M))
                         .text_size(px(metrics::TEXT_S))
                         .text_color(rgb(palette.text_muted))
-                        .child(self.title()),
+                        // In the wide layout the bar has room for the last
+                        // command's message, so no separate status row is
+                        // kept; the document name is also in the title bar.
+                        .child(self.status.clone().unwrap_or_else(|| self.title().into())),
                 )
             })
     }
@@ -2498,35 +2680,14 @@ impl Shell {
             .overflow_hidden()
             .px(px(metrics::SPACE_M))
             .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.panel))
+            .bg(rgb(palette.chrome))
             .border_b_1()
             .border_color(rgb(palette.border))
             .text_size(px(metrics::TEXT_S))
+            .text_color(rgb(palette.text_muted))
             .child(self.status.clone().unwrap_or_default())
     }
-    fn layers_panel(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        // Collected eagerly: a lazy iterator would keep `cx` borrowed while
-        // the layer rows below need it.
-        let pages: Vec<Stateful<Div>> = self
-            .document()
-            .pages
-            .iter()
-            .map(|page| {
-                let id = page.id;
-                button(("page", id.0), page.name.clone(), palette, self.page == id)
-                    .mx(px(metrics::SPACE_XS))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.discard_paths();
-                        this.page = id;
-                        this.animation = crate::timeline::Timeline::default();
-                        this.selection = None;
-                        this.drag = None;
-                        this.preview = None;
-                        this.redraw(cx);
-                    }))
-            })
-            .collect();
-
+    fn layers_panel(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let mut rows = Vec::new();
         if let Some(page) = self.current_page() {
             flatten(&page.nodes, 0, &mut rows);
@@ -2535,17 +2696,41 @@ impl Shell {
             .iter()
             .map(|(_, node)| FocusItem::Layer(node.id))
             .collect();
-        let layers: Vec<AnyElement> = if rows.is_empty() {
-            vec![
-                muted(strings::NO_LAYERS, palette)
-                    .px(px(metrics::SPACE_M))
-                    .py(px(metrics::SPACE_S))
-                    .into_any_element(),
-            ]
+        // Only the rows in view are built: a page can have thousands of
+        // layers, and every built row costs layout and paint on each frame.
+        let layers = if rows.is_empty() {
+            muted(strings::NO_LAYERS, palette)
+                .px(px(metrics::SPACE_M))
+                .py(px(metrics::SPACE_S))
+                .into_any_element()
         } else {
-            rows.into_iter()
-                .map(|(depth, node)| self.layer_row(depth, node, palette, cx))
-                .collect()
+            gpui::uniform_list(
+                "layer-rows",
+                rows.len(),
+                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                    let palette = this.palette();
+                    let mut rows = Vec::new();
+                    if let Some(page) = this.current_page() {
+                        flatten(&page.nodes, 0, &mut rows);
+                    }
+                    let end = range.end.min(rows.len());
+                    rows[range.start.min(end)..end]
+                        .iter()
+                        .map(|(depth, node)| {
+                            // List items are sized to their content; the
+                            // column makes the row span the panel width.
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .child(this.layer_row(*depth, node, &palette, cx))
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(self.layers_scroll.clone())
+            .size_full()
+            .into_any_element()
         };
 
         div()
@@ -2553,25 +2738,33 @@ impl Shell {
             .flex_col()
             .size_full()
             .bg(rgb(palette.panel))
-            .child(section_title(strings::PAGES, palette))
-            .children(pages)
+            .child(self.pages_section(window, palette, cx))
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_between()
+                    .border_t_1()
+                    .border_color(rgb(palette.border))
                     .child(section_title(strings::LAYERS, palette))
                     .child(self.layer_order_controls(palette, cx)),
             )
             .child(
                 self.vertical_list(layer_items, cx)
-                    .id("layers-scroll")
-                    .track_scroll(&self.layers_scroll)
+                    .track_focus(&self.layers_focus)
+                    .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, window, cx| {
+                        // The focused row may scroll out and stop being
+                        // built; keep the arrows working from the list.
+                        if this.layers_focus.contains_focused(window, cx)
+                            && !this.layers_focus.is_focused(window)
+                        {
+                            window.focus(&this.layers_focus);
+                        }
+                    }))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .children(layers),
+                    .child(layers),
             )
     }
 
@@ -2584,7 +2777,7 @@ impl Shell {
     ) -> AnyElement {
         let id = node.id;
         let selected = self.shown_selection() == Some(id);
-        control(("layer", id.0), palette, selected)
+        list_row(("layer", id.0), palette, selected)
             .track_focus(&self.item_handle(FocusItem::Layer(id), cx))
             .mx(px(metrics::SPACE_XS))
             .gap(px(metrics::SPACE_XS))
@@ -2592,19 +2785,16 @@ impl Shell {
             .when(!node.visible && !selected, |this| {
                 this.text_color(rgb(palette.text_muted))
             })
+            .when_some(layer_role_icon(node), |this, icon| {
+                this.child(icon_image(icon, palette.text_muted).size(px(metrics::ICON_SMALL)))
+            })
             .child(
                 // `min_w_0` lets a long name shrink and end in an ellipsis
                 // instead of pushing the state labels out of the panel.
                 div().flex_1().min_w_0().truncate().child(node.name.clone()),
             )
-            .child(self.layer_toggle(
-                node,
-                crate::inspector::Field::Visible,
-                selected,
-                palette,
-                cx,
-            ))
-            .child(self.layer_toggle(node, crate::inspector::Field::Locked, selected, palette, cx))
+            .child(self.layer_toggle(node, crate::inspector::Field::Visible, palette, cx))
+            .child(self.layer_toggle(node, crate::inspector::Field::Locked, palette, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_layer(id, cx);
             }))
@@ -2616,9 +2806,13 @@ impl Shell {
             .relative()
             .size_full()
             .overflow_hidden()
-            .track_focus(&self.text_focus)
-            .key_context("TextField")
-            .on_key_down(cx.listener(Self::text_key))
+            // Only while typing: a text field turns off Esc, Supr and the
+            // letter shortcuts of the canvas.
+            .when(self.editing_text(), |this| {
+                this.track_focus(&self.text_focus)
+                    .key_context("TextField")
+                    .on_key_down(cx.listener(Self::text_key))
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::canvas_mouse_down))
             .on_mouse_move(cx.listener(Self::canvas_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::canvas_mouse_up))
@@ -2650,6 +2844,11 @@ impl Shell {
             return panel.child(centered(vec![
                 div().child(strings::CANVAS_UNAVAILABLE).into_any_element(),
                 muted(error.to_owned(), palette).into_any_element(),
+            ]));
+        }
+        if self.canvas.borrow().preparing() {
+            return panel.child(centered(vec![
+                muted(strings::CANVAS_PREPARING, palette).into_any_element(),
             ]));
         }
         let Some(page) = (if self.screen == Screen::Preview {
@@ -2713,13 +2912,14 @@ impl Shell {
                     Err(error) => {
                         log::error!("Canvas rendering failed: {error:#}");
                         // Render again so the panel shows the stored error.
-                        window.refresh();
+                        // A refresh requested while drawing is ignored.
+                        window.request_animation_frame();
                     }
                 }
                 // The tool bar shows the zoom, which a first or refitted
                 // frame has just decided.
                 if host.zoom() != zoom_before {
-                    window.refresh();
+                    window.request_animation_frame();
                 }
             },
         )
@@ -2741,7 +2941,8 @@ impl Shell {
         })
     }
 
-    fn timeline(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn timeline(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let height = self.panel_size(panels::Panel::Timeline, window);
         let label = if self.timeline_open {
             strings::HIDE_TIMELINE
         } else {
@@ -2751,9 +2952,8 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_none()
-            .when(self.timeline_open, |this| {
-                this.h(px(metrics::TIMELINE_HEIGHT))
-            })
+            .relative()
+            .when(self.timeline_open, |this| this.h(px(height)))
             .bg(rgb(palette.panel))
             .border_t_1()
             .border_color(rgb(palette.border))
@@ -2766,7 +2966,14 @@ impl Shell {
                     .gap(px(metrics::SPACE_S))
                     .min_h(px(metrics::BAR_HEIGHT))
                     .px(px(metrics::SPACE_S))
-                    .child(div().px(px(metrics::SPACE_XS)).child(strings::TIMELINE))
+                    .child(
+                        div()
+                            .px(px(metrics::SPACE_XS))
+                            .text_size(px(metrics::TEXT_S))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_muted))
+                            .child(strings::TIMELINE),
+                    )
                     .child(
                         icon_button(
                             "timeline-toggle",
@@ -2782,58 +2989,73 @@ impl Shell {
             )
             .when(self.timeline_open, |this| {
                 this.child(self.timeline_editor(palette, cx))
+                    .child(self.grip(panels::Panel::Timeline, height, palette, cx))
             })
     }
 
-    fn workspace(&self, mode: LayoutMode, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let body =
-            match mode {
-                LayoutMode::Wide => div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(metrics::LAYERS_WIDTH))
-                            .h_full()
-                            .border_r_1()
-                            .border_color(rgb(palette.border))
-                            .child(self.layers_panel(palette, cx)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.canvas_panel(palette, cx)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(metrics::INSPECTOR_WIDTH))
-                            .h_full()
-                            .border_l_1()
-                            .border_color(rgb(palette.border))
-                            .child(self.inspector(palette, cx)),
-                    ),
-                LayoutMode::Narrow => {
-                    let switcher = self
-                        .tab_list(
-                            (0..NarrowPanel::ALL.len()).map(FocusItem::Panel).collect(),
-                            cx,
-                        )
-                        .flex()
+    fn workspace(
+        &self,
+        mode: LayoutMode,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let layers_width = self.panel_size(panels::Panel::Layers, window);
+        let inspector_width = self.panel_size(panels::Panel::Inspector, window);
+        let body = match mode {
+            LayoutMode::Wide => div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
                         .flex_none()
-                        .gap(px(metrics::SPACE_XS))
-                        .px(px(metrics::SPACE_S))
-                        .py(px(metrics::SPACE_XS))
-                        .bg(rgb(palette.panel))
-                        .border_b_1()
+                        .relative()
+                        .w(px(layers_width))
+                        .h_full()
+                        .border_r_1()
                         .border_color(rgb(palette.border))
-                        .children(NarrowPanel::ALL.into_iter().enumerate().map(
-                            |(index, panel)| {
-                                button(
+                        .child(self.layers_panel(window, palette, cx))
+                        .child(self.grip(panels::Panel::Layers, layers_width, palette, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.canvas_panel(palette, cx)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .w(px(inspector_width))
+                        .h_full()
+                        .border_l_1()
+                        .border_color(rgb(palette.border))
+                        .child(self.inspector_column(window, palette, cx))
+                        .child(self.grip(panels::Panel::Inspector, inspector_width, palette, cx)),
+                ),
+            LayoutMode::Narrow => {
+                let switcher = self
+                    .tab_list(
+                        (0..NarrowPanel::ALL.len()).map(FocusItem::Panel).collect(),
+                        cx,
+                    )
+                    .flex()
+                    .flex_none()
+                    .gap(px(metrics::SPACE_XS))
+                    .px(px(metrics::SPACE_S))
+                    .py(px(metrics::SPACE_XS))
+                    .bg(rgb(palette.chrome))
+                    .border_b_1()
+                    .border_color(rgb(palette.border))
+                    .children(
+                        NarrowPanel::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, panel)| {
+                                tab(
                                     ("panel", index),
                                     panel.label(),
                                     palette,
@@ -2845,31 +3067,33 @@ impl Shell {
                                         this.select_panel(panel, cx);
                                     },
                                 ))
-                            },
-                        ));
-                    let panel = match self.narrow_panel {
-                        NarrowPanel::Layers => self.layers_panel(palette, cx),
-                        NarrowPanel::Canvas => self.canvas_panel(palette, cx),
-                        NarrowPanel::Inspector => self.inspector(palette, cx),
-                    };
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .child(switcher)
-                        .child(div().flex_1().min_h_0().child(panel))
-                }
-            };
+                            }),
+                    );
+                let panel = match self.narrow_panel {
+                    NarrowPanel::Layers => self.layers_panel(window, palette, cx),
+                    NarrowPanel::Canvas => self.canvas_panel(palette, cx),
+                    NarrowPanel::Inspector => self.inspector_column(window, palette, cx),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(switcher)
+                    .child(div().flex_1().min_h_0().child(panel))
+            }
+        };
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .child(self.tool_bar(mode, palette, cx))
-            .child(self.status_bar(palette))
+            .when(mode == LayoutMode::Narrow, |this| {
+                this.child(self.status_bar(palette))
+            })
             .child(body)
-            .child(self.timeline(palette, cx))
+            .child(self.timeline(window, palette, cx))
     }
 
     fn page_frame(&self, title: &'static str) -> Div {
@@ -2880,7 +3104,12 @@ impl Shell {
             .min_h_0()
             .gap(px(metrics::SPACE_M))
             .p(px(metrics::SPACE_L))
-            .child(div().text_size(px(metrics::TEXT_L)).child(title))
+            .child(
+                div()
+                    .text_size(px(metrics::TEXT_L))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title),
+            )
     }
 
     fn documents(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -2994,12 +3223,6 @@ impl Shell {
             )
     }
 
-    fn pending(&self, screen: Screen, palette: &Palette) -> Div {
-        self.page_frame(screen.label())
-            .child(div().child(strings::PENDING_TITLE))
-            .child(muted(screen.pending_description(), palette))
-    }
-
     fn import_screen(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let report = self
             .import_preview
@@ -3096,7 +3319,14 @@ impl Shell {
             })
     }
 
-    fn preview(&self, mode: LayoutMode, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn preview(
+        &self,
+        mode: LayoutMode,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let controls_width = self.panel_size(panels::Panel::Inspector, window);
         let Some(page) = self.session.document().page(self.page) else {
             return self.page_frame(Screen::Preview.label());
         };
@@ -3189,8 +3419,9 @@ impl Shell {
             .min_h_0()
             .gap(px(metrics::SPACE_S))
             .when(mode == LayoutMode::Wide, |this| {
-                this.w(px(metrics::INSPECTOR_WIDTH))
+                this.w_full()
                     .h_full()
+                    .pl(px(metrics::SPACE_S))
                     .overflow_y_scroll()
             })
             .when(mode == LayoutMode::Narrow, |this| {
@@ -3219,7 +3450,16 @@ impl Shell {
             .child(make_hover)
             .child(make_click)
             .child(div().child(strings::PROTOTYPE_LAYERS))
-            .child(node_rows)
+            .child(
+                // Its own scroll keeps the properties within reach on pages
+                // with many layers.
+                div()
+                    .id("prototype-layers")
+                    .flex_none()
+                    .max_h(px(metrics::PREVIEW_LAYERS_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .child(node_rows),
+            )
             .child(self.inspector(palette, cx));
         let canvas = div()
             .relative()
@@ -3236,7 +3476,15 @@ impl Shell {
                 .min_h_0()
                 .gap(px(metrics::SPACE_M))
                 .child(canvas)
-                .child(controls),
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(px(controls_width))
+                        .h_full()
+                        .child(controls)
+                        .child(self.grip(panels::Panel::Inspector, controls_width, palette, cx)),
+                ),
             LayoutMode::Narrow => div()
                 .flex()
                 .flex_col()
@@ -3252,11 +3500,17 @@ impl Shell {
     }
 
     fn preferences(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let heading = |label: &'static str| div().pt(px(metrics::SPACE_M)).child(label);
+        let heading = |label: &'static str| {
+            div()
+                .pt(px(metrics::SPACE_M))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(label)
+        };
         let themes = [(strings::THEME_DARK, true), (strings::THEME_LIGHT, false)];
         let host = self.canvas.borrow();
         let adapter = match (host.adapter(), host.error()) {
             (Some(name), _) => div().child(name.to_owned()),
+            (None, None) => muted(strings::CANVAS_PREPARING, palette),
             (None, error) => div()
                 .flex()
                 .flex_col()
@@ -3347,11 +3601,9 @@ impl Render for Shell {
                 eprintln!("Screen-reader action channel is closed");
             }
         });
-        let tree = self.accessibility_tree(window);
-        if self.a11y_cache.as_ref() != Some(&tree) {
-            self.a11y_cache = Some(tree.clone());
-            window.update_accessibility_tree(tree);
-        }
+        let accessibility_began = Instant::now();
+        self.update_accessibility(window);
+        let accessibility = accessibility_began.elapsed();
         if self.screen != Screen::Design || !self.timeline_open {
             self.animation.pause();
         }
@@ -3368,6 +3620,7 @@ impl Render for Shell {
         if self.animation.is_playing() {
             window.request_animation_frame();
         }
+        self.benchmark_tick(window, cx);
         let now = Instant::now();
         if self.screen == Screen::Preview && self.prototype_preview.has_transition() {
             self.generation += 1;
@@ -3382,19 +3635,27 @@ impl Render for Shell {
             window.set_window_title(&title);
             self.window_title = title;
         }
+        let build_began = Instant::now();
         let palette = self.palette();
         let mode = layout_mode(f32::from(window.viewport_size().width));
         self.register_document_fonts();
         self.sync_fields(window, cx);
         self.sync_easing_fields(window, cx);
+        self.sync_style_fields(window, cx);
+        self.sync_page_field(window, cx);
         let content = match self.screen {
             Screen::Documents => self.documents(&palette, cx),
-            Screen::Design => self.workspace(mode, &palette, cx),
-            Screen::Preview => self.preview(mode, &palette, cx),
+            Screen::Design => self.workspace(mode, window, &palette, cx),
+            Screen::Preview => self.preview(mode, window, &palette, cx),
             Screen::Import => self.import_screen(&palette, cx),
             Screen::Preferences => self.preferences(&palette, cx),
-            screen => self.pending(screen, &palette),
         };
+        if let Some(recorder) = self.canvas.borrow_mut().benchmark_mut() {
+            recorder.record_ui(accessibility, build_began.elapsed());
+        }
+        let splash = self.splash_view(&palette, cx);
+        // Under an opaque start screen there is nothing to draw.
+        let covered = self.splash == splash::Splash::Shown;
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
@@ -3415,18 +3676,37 @@ impl Render for Shell {
             .on_action(cx.listener(Self::zoom_fit))
             .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(|this, _: &InsertImage, _, cx| this.insert_image_dialog(cx)))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            .on_action(cx.listener(|this, _: &CreateComponent, _, cx| {
+                if let Some(id) = this.selection
+                    && this.screen == Screen::Design
+                    && !this.editing_text()
+                {
+                    this.create_component(id, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAutoLayout, _, cx| {
+                if let Some(id) = this.selection
+                    && this.screen == Screen::Design
+                    && !this.editing_text()
+                {
+                    this.toggle_auto_layout(id, cx);
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.resize_move(event, window, cx);
                 this.scrub_move(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
                 }),
             )
@@ -3438,8 +3718,10 @@ impl Render for Shell {
             .bg(rgb(palette.app))
             .text_color(rgb(palette.text))
             .text_size(px(metrics::TEXT_M))
-            .child(self.navigation(&palette, cx))
-            .child(content)
+            .when(!covered, |this| {
+                this.child(self.navigation(&palette, cx)).child(content)
+            })
+            .children(splash)
     }
 }
 
@@ -3477,6 +3759,24 @@ mod tests {
         assert_eq!(rows[0].1.id, page.nodes.last().expect("nodes").id);
         assert_eq!(rows[0].0, 0);
         assert!(rows.iter().any(|(depth, _)| *depth == 2));
+    }
+
+    #[test]
+    fn layers_mark_mains_sets_and_instances_apart() {
+        use designer_core::ComponentRole;
+        let mut node = sample_document().pages[0].nodes[0].clone();
+        assert_eq!(layer_role_icon(&node), None);
+        node.component = Some(ComponentRole::Main {
+            properties: Default::default(),
+        });
+        assert_eq!(layer_role_icon(&node), Some(Icon::Component));
+        node.component = Some(ComponentRole::Set);
+        assert_eq!(layer_role_icon(&node), Some(Icon::Component));
+        node.component = Some(ComponentRole::Instance {
+            main: NodeId(1),
+            overridden: Default::default(),
+        });
+        assert_eq!(layer_role_icon(&node), Some(Icon::Instance));
     }
 
     const PAGE: PageId = PageId(1);

@@ -302,7 +302,14 @@ fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {
         return false;
     }
     target.bounds = interpolate_rect(target.bounds, source.bounds, progress);
-    target.opacity = interpolate(target.opacity, source.opacity, progress);
+    // A layer that appears or disappears fades instead of popping at the end.
+    if target.visible != source.visible && progress > 0.0 && progress < 1.0 {
+        let shown = |node: &Node| if node.visible { node.opacity } else { 0.0 };
+        target.opacity = interpolate(shown(target), shown(source), progress);
+        target.visible = true;
+    } else {
+        target.opacity = interpolate(target.opacity, source.opacity, progress);
+    }
     if target.fill != source.fill {
         target.fill = interpolate_fill(target.fill, source.fill, progress);
     }
@@ -426,6 +433,9 @@ mod tests {
                 opacity: 1.0,
                 visible: true,
                 locked: false,
+                styles: Default::default(),
+                component: None,
+                layout: Default::default(),
                 children: Vec::new(),
             }],
             animation: Animation::default(),
@@ -464,6 +474,24 @@ mod tests {
     }
 
     #[test]
+    fn layers_that_appear_or_disappear_fade() {
+        let mut hidden = page();
+        hidden.nodes[0].visible = false;
+        let mut shown = page();
+        shown.nodes[0].opacity = 0.8;
+        let at = |from: &Page, to: &Page, progress| {
+            let page =
+                interpolate_prototype_pages(from, to, progress, Easing::Linear).expect("same tree");
+            (page.nodes[0].visible, page.nodes[0].opacity)
+        };
+        assert_eq!(at(&hidden, &shown, 0.0), (false, 1.0));
+        assert_eq!(at(&hidden, &shown, 0.5), (true, 0.4));
+        assert_eq!(at(&hidden, &shown, 1.0), (true, 0.8));
+        assert_eq!(at(&shown, &hidden, 0.5), (true, 0.4));
+        assert_eq!(at(&shown, &hidden, 1.0), (false, 1.0));
+    }
+
+    #[test]
     fn interpolation_rejects_pages_with_different_tree_shapes() {
         let from = page();
         let mut to = from.clone();
@@ -477,6 +505,9 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            styles: Default::default(),
+            component: None,
+            layout: Default::default(),
             children: Vec::new(),
         });
         assert!(interpolate_prototype_pages(&from, &to, 0.5, Easing::Linear).is_none());

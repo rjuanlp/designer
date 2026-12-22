@@ -27,7 +27,14 @@
      `src/platform/windows/directx_renderer.rs` that samples the texture with
      the existing polychrome sprite pipeline.
 
-Every changed region is marked with a `DESIGNER PATCH` comment.
+3. **Accessibility.** `Window::init_accessibility` and
+   `Window::update_accessibility_tree` connect an AccessKit adapter to the
+   Windows window (`src/window.rs`, `src/platform.rs`,
+   `src/platform/windows/{window,events}.rs`). Drawing is suspended while the
+   adapter starts, because UI Automation pumps window messages and a nested
+   `WM_PAINT` would find the app borrowed.
+
+The texture changes and later fixes are marked with a `DESIGNER PATCH` comment.
 `gpui-0.2.2-designer.patch` is the same change as a unified diff against the
 pristine crate, excluding item 1.
 

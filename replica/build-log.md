@@ -127,3 +127,305 @@ downloaded Lobster. Running app: opened the picker on "Nombre", typed
 `DESIGNER_DATA_DIR` (no cache): first try rendered the fallback because
 embedded fonts were only registered on redraw; fixed by registering them on
 every render; second try rendered Lobster from the embedded file.
+
+## 2026-11-18 — Package 4 section A: auto layout and constraints (branch `codex/layout-components`)
+
+Claude implemented (Codex out of quota until ~4:45 AM). Core: `NodeLayout`
+on every node (auto layout on frames: direction, gap, padding, align,
+justify, hug; child fill/absolute; constraints), resolved at the end of
+every transaction, constraints applied when `set_bounds` resizes a frame,
+one `set_layout` operation, `.dsg` schema 7 (`docs/layout-format.md`).
+Inspector: auto layout icon toggle and Shift+A, Dirección, Alinear,
+Distribuir, Ancho/Alto (Fijo/Ajustar/Rellenar), Posición, constraint rows,
+Espacio and Margen int. fields with drag-to-adjust. `scripts\verify.ps1`:
+exit 0, 201 tests.
+
+Running app (simulated input): on "Paleta" the auto layout button turned
+the swatches into a hugging row (300×68, gap and padding 10); "Columna"
+stacked them; dragging the "Espacio" label set gap 32 and the column
+re-laid live (height 388); Shift+A removed auto layout keeping positions;
+"Tinta" set to "Derecha" kept its right distance when Paleta's width went
+from 68 to 268 while the other swatches stayed left. Known limits:
+dragging a child inside an auto layout frame snaps back (no reordering by
+drag yet); animated sizes do not re-run layout.
+
+## 2026-12-16 — Package 4 section B: components (branch `codex/layout-components`)
+
+Core (`561b89d`, before the user's new rule): component roles (main, set,
+instance, copy), sync in every transaction, automatic overrides, protected
+instance structure, detach, reset, variants and variant swaps; six contract
+tests passed then (`crates/designer-core/tests/components.rs`), see
+`docs/components-format.md`. Inspector (this commit): "Componente" rows
+(Crear componente, Ctrl+Alt+K; Insertar instancia; Añadir variante;
+instance: Ir al principal, Restablecer cambios, Separar instancia, variant
+property buttons per axis; copies: Parte de una instancia), "Propiedades"
+field for a main's variant values, five new icons.
+
+Codex: `gpt-6-astra` is no longer offered to the ChatGPT account (catalog:
+gpt-reserve, gpt-6-luna, gpt-5.6-terra, gpt-5.6-luna); Claude kept
+implementing. The user asked not to generate executables unless asked, so
+this commit was checked only with `cargo check`/`cargo clippy --workspace
+--all-targets -D warnings` (clean); tests were not run and the app was not
+built or exercised.
+
+## 2026-12-16 — Package 4 section C: local styles and the Components screen
+
+Core (`4e4fdc1`): color and text styles, layer links (fill, stroke, text)
+applied in every transaction before components and layout, hand edits
+unlink, deleting keeps values; 3 contract tests. UI (this commit):
+inspector rows "Estilo relleno/trazo/texto" (link, unlink, create from the
+current value) and the Components screen (S03): components with page and
+instance count (show in Design, insert instance), color styles with
+editable name and color and usage, text styles with editable name, "take
+from selected text" and delete, missing dependencies (show, detach) and
+instances with overrides (show, reset). `scripts\verify.ps1`: a first run
+failed compiling tests with gpui items unresolved in unchanged files
+(transient incremental-cache failure after clippy had passed); the rerun
+exited 0. Not yet exercised in the running app (the access request to
+designer.exe expired unanswered).
+
+## 2026-12-16 — Package 4 section D: MCP coverage and Figma import
+
+Figma structured import now maps auto layout (direction, item spacing,
+padding, alignment, distribution, hug via sizing modes; children's
+layoutGrow/layoutAlign/layoutSizing FILL and absolute positioning),
+constraints, COMPONENT/COMPONENT_SET (variant properties from
+"Prop=Value" names), INSTANCE (linked to its component; layers linked by
+the `I<instance>;<layer>` id, differences recorded as overrides; a
+component missing from the file leaves a frame and a warning) and local
+fill/stroke/text styles (created from their first use and linked). MCP
+capabilities list the new operations and no longer report components,
+styles, auto layout or text rendering as unsupported. New contract test
+`crates/designer-engine/tests/figma_components.rs` also edits the imported
+main and checks the instance follows while keeping its text.
+`scripts\verify.ps1`: exit 0.
+
+## 2026-12-21 — Package 4: components and styles in the running app
+
+With the user's permission, exercised in `target\debug\designer.exe`
+(fresh `DESIGNER_DATA_DIR`, simulated input): "+" on Tarjeta's fill
+created and linked "Color 1"; Ctrl+Alt+K made Paleta a main ("Principal",
+Propiedades field, instance and variant buttons); "Insertar instancia"
+placed and selected an instance ("Instancia de «Paleta»"); the main's Tinta
+set to green reached the instance; the instance's Tinta set to red showed
+"Parte de una instancia" with reset enabled and stayed red after the main
+changed to blue; "Añadir variante" wrapped Paleta in a set
+(Variante=1/2); the instance's "Variante" row switched it to 2 ("Instancia
+de «Paleta 2»") keeping the red override by name; the Components screen
+listed both variants with instance counts, Color 1 (editable, "1 capa") and
+the instance with "1 cambio"; editing Color 1 to #FFE082 there turned
+Tarjeta yellow, and one Ctrl+Z restored it.
+
+Usability issues found: (1) a copy inside an instance still shows geometry
+fields and constraint rows whose edits are refused; (2) a new variant can
+land on top of an existing instance (the set grows to the right of the
+main); (3) in the layers panel an instance is listed above its main with the
+same name, which is easy to confuse.
+
+## 2026-12-21 — Package 4: the three usability fixes
+
+(1) Layers inside an instance (`e2fb68c`): in the running app, Trazado
+inside the Paleta instance shows Name, X, Y, Ancho and Alto as read-only
+text, no constraint rows, and "Parte de una instancia". (2) "Añadir
+variante" now also moves right, in the same transaction, the siblings in
+the set's row that the grown set would cover (`variant_clearance` in
+`shell/component_view.rs`; skipped under an auto layout parent): with an
+instance placed 40 right of Paleta, adding a variant left the instance 40
+right of the new set; one "Deshacer" reverted both, one "Rehacer" applied
+both. (3) The layers panel marks mains and sets with the component icon and
+instances with a new hollow diamond (`Icon::Instance`, 12 px). New tests:
+two for the clearance, one for the layer mark (73 in `designer`).
+`scripts\verify.ps1`: exit 0. Once during the session an undo seemed to
+apply twice (the instance disappeared too); repeating the sequence did not
+reproduce it, so it is noted as unconfirmed.
+
+## 2026-12-21 — Package 5 (hito 6): benchmark, packaging, forks, release review
+
+Benchmark through the application's real canvas path:
+`designer --benchmark N [--frames N] [--report F]` opens a generated scene
+(`designer_core::benchmark`: five-layer cards, one in ten an instance), pans
+it on every frame and writes a JSON report (frame interval, canvas work,
+shell build and accessibility distributions, late frames, adapter, driver,
+transaction cost with and without instance propagation). Release build on
+NVIDIA GeForce RTX 4050 Laptop GPU, driver 32.0.16.2147, canvas 928×751:
+100 layers 16.7 ms mean interval (p99 21.8); 1,000 layers 115.7 ms (p99
+177.0); 5,000 layers 783.6 ms (p99 1065.1, 120 frames). Canvas work p95
+2.4 / 5.9 / 32.6 ms; accessibility tree p95 0.6 / 11.4 / 263.1 ms; edits to
+the main and to an ordinary layer cost the same (p95 10.2 vs 9.3 ms at
+5,000). The interface, not Vello, limits large scenes. Reports in
+`replica/benchmarks/`, analysis in `docs/benchmark.md`. An earlier run at
+1,000 layers gave 74 ms mean (machine-state noise).
+
+`scripts/package.ps1` written; PowerShell parser reports no errors; its
+license walk, replayed with Node on `cargo metadata`, finds 503 linked
+crates, 22 without a license file (all MIT/Apache-2.0, covered by
+`licenses/`). Not run, per the user's rule. Release `designer.exe` has PE
+subsystem 2 (GUI, no console), `designer-mcp.exe` 3 (console). Fork guide,
+release procedure and `replica/release-review.md` (not releasable yet)
+written. `scripts\verify.ps1`: exit 0 (222 tests).
+
+## 2026-12-21 — Interface performance with large scenes
+
+The layers panel now builds only the rows in view (`gpui::uniform_list`,
+rows wrapped to span the panel); the accessibility tree is rebuilt only when
+its inputs change (content generation, session revision, page and the
+snapshot without the page); raise/lower availability is computed only for
+the selected layer (it walked the tree for every layer). The list keeps its
+keyboard context when the focused row scrolls out: the wheel moves focus to
+the list, and arrows continue from the selected layer.
+
+Exercised in the release app on a 1,000-layer scene with simulated input:
+rows span the panel; click selects; ↓ moves Título → Contorno → Punto;
+End scrolls to and selects the last layer; after Home and a 30-tick wheel
+scroll, ↓ selects the next layer and scrolls back to it (this failed before
+the focus fix: the arrows did nothing). Release benchmark, RTX 4050 Laptop
+(display at 144 Hz during these runs): mean interval 7.0 / 6.9 / 19.0 /
+33.8 ms at 100 / 1,000 / 5,000 / 10,000 layers (was 116 ms at 1,000 and
+784 ms at 5,000); accessibility p95 0.01 ms (was 263 ms at 5,000); canvas
+work p95 19.6 ms at 5,000 now sets the pace. `scripts\verify.ps1`: exit 0
+(222 tests).
+
+## 2026-12-21 — Visual polish: surface tiers and hierarchy
+
+Answer to "todo se ve muy plano". Behavior is unchanged; the look comes from
+new tokens in `theme.rs`. Surfaces now have tiers: `app` (recessed window and
+field wells), `chrome` (navigation and tool bars), `panel` (side panels and
+timeline) and `raised` (tooltips and the active navigation tab, with a soft
+offset shadow from the `shadow` token). The accent stays for the active tool
+and commands. Selected pages and layers take `selected_soft`, a quiet tint,
+and keep the panel's text color. Inactive navigation tabs recede to muted
+text. Section titles, the timeline header, settings headings and page titles
+are semibold. A border separates Pages from Layers. In the wide layout the
+status message moves to the end of the tool bar, so the empty status band
+under it is gone; the narrow layout keeps the fixed row. The contrast test
+now covers text and muted text on `chrome`, `raised` and `selected_soft`, and
+the focus ring on every surface.
+
+Checked in the debug app at 1440×900, dark and light: bars, tabs, tooltip
+(Marco), selected page and layer, inspector with a text layer, Preferencias.
+Restarted to confirm the canvas still fits the page at launch. One
+`hover style already set` panic, caused by setting hover twice on a row while
+writing this, was found in the app and fixed before the check.
+`scripts\verify.ps1`: exit 0 (222 tests).
+
+## 2026-12-21 — MCP checked against the release build; preview event fix
+
+A stdio MCP client (newline-delimited JSON-RPC, written for the test, not in
+the repository) drove the release `designer-mcp.exe --connect` against the
+release GUI. It built a simple shop home page on "Página vacía": 6 JPEG
+photos from Unsplash (store, sneaker, watch, headphones, instant camera,
+sunglasses) added with `add_image_asset` in the same 81-operation transaction
+(444 KB) as the 74 layers; a second transaction cleared frame fills; a stale
+`expected_revision` returned "revision conflict: expected 0, current revision
+is 1"; undo and redo worked; `save_as` wrote a 325 KB `.dsg`; a headless
+`--open` of that file was refused while the GUI held it ("document is locked
+by another session"); a copy reopened with 6 assets and 74 layers;
+`render_snapshot` returned the evaluated page. The GUI showed the
+"documento se actualizó desde un cliente MCP" status at the end of the tool
+bar and drew the page with its photos.
+
+Interactions were then added the same way: two hidden texts, then
+`set_prototype` with 22 states and 40 transitions (card hover lifts the card
+and darkens its button; click on "Añadir al carrito" shows "Añadido ✓" and
+the cart goes from 2 to 3; the 3 is kept by duplicated states; hover on the
+two call-to-action buttons). Choosing the states from the preview list drew
+them correctly, but hovering and clicking did nothing: the preview fired
+events only on the exact layer under the pointer, which was always a child
+(photo, background, text) of the card or button that had the interaction.
+`PrototypePreview` now sends pointer events to the hit layer and its
+ancestors (leave innermost first, enter outermost first; a click fires on the
+innermost layer under both press and release that has a click transition).
+New test `events_on_children_reach_the_layer_with_the_interaction` (it fails
+without the change). Rechecked in the release app with the saved file:
+hover on the watch card, click "Añadir", then hover on the headphones keeps
+"Carrito (3)".
+
+`docs/mcp.md` no longer says images, components, styles and auto layout are
+unavailable, and documents `render_snapshot`'s parameters, id allocation and
+event bubbling. `scripts\verify.ps1`: exit 0 (223 tests).
+
+## 2026-12-21 — Release checks and startup time
+
+Clean checkout: `verify.ps1 -Gpu` on a fresh clone of `6083456`, exit 0, 227
+tests, composited probe 6.94 ms mean over 300 frames (RTX 4050 Laptop).
+
+Fork: a clone renamed to "Trazo" through the four constants of `identity.rs`
+ran beside Designer. Each had its own title and pipe; a document created
+through Trazo's MCP server did not appear in Designer; with only Designer open
+Trazo's client failed to connect; Trazo wrote to `%APPDATA%\Trazo` (removed
+afterwards). A few messages still named Designer directly; they now follow the
+identity module (`4a29aca`).
+
+Startup: the "empty first frame" was a blocked interface thread. In the
+release build `Renderer::new` took about 10.5 s (Vello's three antialiasing
+modes through FXC, inside `block_on`) and the first render landed 13 to 17 s
+after launch. With area antialiasing only and the GPU prepared on a background
+thread, the interface renders at about 0.6 s and the canvas at about 4.3 s
+(two runs). `RefCell already borrowed` was separate: a backtrace showed UI
+Automation pumping a `WM_PAINT` inside the first draw; the vendored GPUI now
+suspends drawing while the adapter starts, and the message is gone. The zoom
+label stayed at "—" because its refresh was requested while drawing; it now
+asks for the next frame. Checked with window captures and no input at all.
+
+Inspector tooltips: no defect. A trace showed that computer-use's simulated
+pointer enters and leaves the window without delivering `WM_MOUSEMOVE`.
+Messages posted to the window show the tooltips of Visible, Bloqueada, Sin
+relleno, Añadir trazo and the style button.
+
+`gpui-0.2.2-designer.patch` was regenerated against the pristine crate; the
+old file lacked the accessibility changes.
+
+`scripts\verify.ps1` with these changes: exit 0.
+
+## 2026-12-21 — Logo and start screen
+
+Requested by the user. The logo is an original drawing: a D traced as a vector
+path with two square anchors and an active node. `logo.svg` serves 32 px and
+up, `logo-small.svg` the small sizes; `examples/app_icon.rs` writes
+`logo.ico` (16 to 256 px), embedded as resource 1, which GPUI uses for the
+window.
+
+The start screen covers the window until the GPU is ready, then fades in
+180 ms; it is not shown in benchmarks. Checked in the debug app with window
+captures: executable, title bar and navigation icons; start screen in dark at
+1440x900 and light at 390x844; the editor after it; a click and a key posted
+to the window skip it while the canvas is still being prepared.
+
+`scripts\verify.ps1`: exit 0 (224 tests).
+
+## 2026-12-21 — First user test: Esc, pages, panel sizes, cart window
+
+The user reported that Esc does not leave point editing. A trace of the key
+dispatch showed the context `[Shell, TextField]` after any canvas click: the
+canvas always tracked the text focus handle and carried the `TextField` key
+context, where Esc, Delete, Backspace and Shift+A are unbound. It now does so
+only while typing.
+
+Also requested: page creation and deletion (rename added with them),
+adjustable panels, and a cart window in the example shop. The shop kept its
+22 states and gained two; it lives outside the repository.
+
+Trying the by-hand recipe for a state exposed a second defect: the Visible
+checkbox in the preview edited the base layer, not the active state, unlike
+position, fill and opacity. It is now a state change with its own reset.
+
+Checked in the debug app with posted window messages and captures: Esc leaves
+the points and Delete removes the path; a page is added, renamed and deleted;
+the layers, inspector and page list edges follow the drag and the widths are
+written to the preferences; the cart opens from its button, closes with its
+button and with the backdrop, and shows its other content after adding a
+product; a click state that hides another layer, built only with the preview
+controls. Checked afterwards: the timeline edge and the double click that resets a
+size. Not exercised: Shift+A, which posted messages cannot simulate.
+
+`scripts\verify.ps1`: exit 0 (231 tests).
+
+## 2026-12-21 — Components panel
+
+At the user's request the Components screen is gone: components and styles are
+a collapsible, resizable panel under the properties, open by default; its
+state and height are preferences. Checked in the debug app with a document
+that has one component and one color style: inserting an instance, resizing
+and collapsing.
+
+`scripts\verify.ps1`: exit 0 (231 tests).

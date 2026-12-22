@@ -12,19 +12,21 @@ use designer_core::{Page, PageId};
 use designer_gpu_bridge::{SharedCanvas, SharedFrame};
 use designer_render::document::CanvasOverlay;
 use designer_render::document::{ViewTransform, content_bounds, fit_view, page_scene};
-use vello::{AaConfig, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
+use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
 
-use crate::theme::metrics;
+use crate::{benchmark::Recorder, theme::metrics};
 
 /// Old canvases are kept for this many frame requests after a resize, so
 /// frames already handed to the compositor can still be opened.
 const RETIRED_CANVAS_REQUESTS: u32 = 8;
 
-struct Gpu {
+/// The GPU device and the Vello renderer built on it.
+pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: Renderer,
     adapter: String,
+    driver: String,
 }
 
 /// Smallest zoom: 5%.
@@ -55,7 +57,8 @@ pub struct CanvasFrame {
 /// Owns the GPU device, the Vello renderer and the shared targets.
 pub struct CanvasHost {
     render_context: designer_render::RenderContext,
-    gpu: Result<Gpu, String>,
+    /// `None` until [`Self::set_gpu`] delivers the outcome of [`prepare_gpu`].
+    gpu: Option<Result<Gpu, String>>,
     canvas: Option<SharedCanvas>,
     retired: Vec<(SharedCanvas, u32)>,
     rendered: Option<FrameKey>,
@@ -64,6 +67,10 @@ pub struct CanvasHost {
     placement: Option<Placement>,
     /// Changes whenever the view is zoomed, panned or fitted by the user.
     view_revision: u64,
+    /// Frame measurements while the hardware benchmark runs.
+    benchmark: Option<Recorder>,
+    /// The view the benchmark pans around.
+    benchmark_base: Option<ViewTransform>,
 }
 
 /// Where the canvas element is in the window.
@@ -87,7 +94,7 @@ impl CanvasHost {
     pub fn new() -> Self {
         Self {
             render_context: designer_render::RenderContext::default(),
-            gpu: pollster::block_on(create_gpu()).map_err(|error| format!("{error:#}")),
+            gpu: None,
             canvas: None,
             retired: Vec::new(),
             rendered: None,
@@ -95,7 +102,23 @@ impl CanvasHost {
             view: None,
             placement: None,
             view_revision: 0,
+            benchmark: None,
+            benchmark_base: None,
         }
+    }
+
+    /// Start rendering with a prepared GPU, or keep the reason it failed.
+    pub fn set_gpu(&mut self, gpu: Result<Gpu, String>) {
+        self.gpu = Some(gpu);
+    }
+
+    /// Whether the GPU is still being prepared.
+    pub fn preparing(&self) -> bool {
+        self.gpu.is_none()
+    }
+
+    fn ready(&self) -> Option<&Gpu> {
+        self.gpu.as_ref()?.as_ref().ok()
     }
 
     /// Record where the canvas element was painted, for [`Self::page_point`].
@@ -224,12 +247,53 @@ impl CanvasHost {
 
     /// Name of the adapter used for rendering.
     pub fn adapter(&self) -> Option<&str> {
-        self.gpu.as_ref().ok().map(|gpu| gpu.adapter.as_str())
+        self.ready().map(|gpu| gpu.adapter.as_str())
+    }
+
+    /// Driver name and version of the adapter used for rendering.
+    pub fn driver(&self) -> Option<&str> {
+        self.ready().map(|gpu| gpu.driver.as_str())
+    }
+
+    /// Start measuring frames for the hardware benchmark: from now on every
+    /// frame pans the view slightly, so every frame is rendered again.
+    pub fn start_benchmark(&mut self, frames: u32) {
+        self.benchmark = Some(Recorder::new(frames));
+        self.benchmark_base = None;
+    }
+
+    /// The benchmark measurements, for recording interface work. Frames shown
+    /// while the GPU is being prepared do not count.
+    pub fn benchmark_mut(&mut self) -> Option<&mut Recorder> {
+        if self.preparing() {
+            return None;
+        }
+        self.benchmark.as_mut()
+    }
+
+    /// The benchmark measurements, while or after it runs.
+    pub fn benchmark(&self) -> Option<&Recorder> {
+        self.benchmark.as_ref()
+    }
+
+    /// Move the view for the next benchmark frame.
+    fn advance_benchmark(&mut self) {
+        let Some(recorder) = self.benchmark.as_mut().filter(|r| !r.finished()) else {
+            return;
+        };
+        let Some((epoch, page, view)) = self.view else {
+            return;
+        };
+        let base = *self.benchmark_base.get_or_insert(view);
+        let mut view = base;
+        view.offset_x += recorder.next_offset();
+        self.view = Some((epoch, page, view));
+        self.view_revision += 1;
     }
 
     /// Why the canvas cannot render, if it cannot.
     pub fn error(&self) -> Option<&str> {
-        self.gpu.as_ref().err().map(String::as_str)
+        self.gpu.as_ref()?.as_ref().err().map(String::as_str)
     }
 
     /// Get the frame for a page at a physical size, rendering it if needed.
@@ -237,6 +301,8 @@ impl CanvasHost {
     /// `generation` must change whenever the page content or the selection
     /// changes. `view_epoch` must change when the view should be fitted to
     /// the content again, as after opening a document.
+    ///
+    /// There is no frame while the GPU is being prepared.
     ///
     /// An error disables the canvas; it is then reported by [`Self::error`].
     #[allow(clippy::too_many_arguments)]
@@ -250,9 +316,20 @@ impl CanvasHost {
         width: u32,
         height: u32,
     ) -> Result<CanvasFrame> {
+        if self.preparing() {
+            return Ok(CanvasFrame {
+                frame: None,
+                retry: false,
+            });
+        }
+        let began = std::time::Instant::now();
+        self.advance_benchmark();
         let result = self.frame_inner(page, assets, overlay, generation, view_epoch, width, height);
+        if let (Some(recorder), Ok(frame)) = (self.benchmark.as_mut(), &result) {
+            recorder.record(began, began.elapsed(), frame.retry, (width, height));
+        }
         if let Err(error) = &result {
-            self.gpu = Err(format!("{error:#}"));
+            self.gpu = Some(Err(format!("{error:#}")));
             self.canvas = None;
             self.rendered = None;
         }
@@ -275,8 +352,9 @@ impl CanvasHost {
             self.overlay = Some(overlay.clone());
         }
         let gpu = match &mut self.gpu {
-            Ok(gpu) => gpu,
-            Err(message) => anyhow::bail!("{message}"),
+            Some(Ok(gpu)) => gpu,
+            Some(Err(message)) => anyhow::bail!("{message}"),
+            None => anyhow::bail!("The GPU is not ready"),
         };
         self.retired.retain_mut(|(_, requests_left)| {
             *requests_left = requests_left.saturating_sub(1);
@@ -352,6 +430,12 @@ impl CanvasHost {
     }
 }
 
+/// Create the device and compile the Vello shaders. This takes seconds on a
+/// cold start, so it must not run on the interface thread.
+pub fn prepare_gpu() -> Result<Gpu, String> {
+    pollster::block_on(create_gpu()).map_err(|error| format!("{error:#}"))
+}
+
 async fn create_gpu() -> Result<Gpu> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::DX12,
@@ -375,12 +459,20 @@ async fn create_gpu() -> Result<Gpu> {
         .request_device(&wgpu::DeviceDescriptor::default())
         .await
         .context("The GPU device could not be created")?;
-    let renderer = Renderer::new(&device, RendererOptions::default())
-        .context("The Vello renderer could not be created")?;
+    // Every antialiasing mode costs a shader compilation; frames use one.
+    let options = RendererOptions {
+        antialiasing_support: AaSupport::area_only(),
+        ..RendererOptions::default()
+    };
+    let renderer =
+        Renderer::new(&device, options).context("The Vello renderer could not be created")?;
     Ok(Gpu {
         device,
         queue,
         renderer,
+        driver: format!("{} {}", info.driver, info.driver_info)
+            .trim()
+            .to_owned(),
         adapter: info.name,
     })
 }

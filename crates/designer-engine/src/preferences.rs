@@ -41,6 +41,27 @@ pub struct WindowSize {
     pub height: f32,
 }
 
+/// Panel sizes chosen by dragging, in logical pixels. A missing size means
+/// the default one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelSizes {
+    /// Height of the page list.
+    pub pages: Option<f32>,
+    /// Width of the layers panel.
+    pub layers: Option<f32>,
+    /// Width of the inspector.
+    pub inspector: Option<f32>,
+    /// Height of the expanded timeline.
+    pub timeline: Option<f32>,
+    /// Height of the expanded components panel.
+    pub components: Option<f32>,
+}
+
+fn expanded() -> bool {
+    true
+}
+
 /// Everything Designer remembers between runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
@@ -52,9 +73,15 @@ pub struct Preferences {
     /// Whether the timeline starts expanded.
     #[serde(default)]
     pub timeline_open: bool,
+    /// Whether the components panel starts expanded.
+    #[serde(default = "expanded")]
+    pub components_open: bool,
     /// Last window size, if known.
     #[serde(default)]
     pub window_size: Option<WindowSize>,
+    /// Panel sizes.
+    #[serde(default)]
+    pub panels: PanelSizes,
     /// Recently opened or saved documents, most recent first.
     #[serde(default)]
     pub recent: Vec<PathBuf>,
@@ -66,7 +93,9 @@ impl Default for Preferences {
             version: VERSION,
             theme: Theme::Dark,
             timeline_open: false,
+            components_open: true,
             window_size: None,
+            panels: PanelSizes::default(),
             recent: Vec::new(),
         }
     }
@@ -220,6 +249,7 @@ mod tests {
         let mut preferences = Preferences {
             theme: Theme::Light,
             timeline_open: true,
+            components_open: false,
             window_size: Some(WindowSize {
                 width: 1280.0,
                 height: 800.0,

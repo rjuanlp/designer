@@ -7,24 +7,36 @@
 //! `.dsg` persistence live in `designer-engine`.
 
 mod animation;
+pub mod benchmark;
 mod command;
+pub mod components;
 pub mod fonts;
 pub mod images;
+pub mod layout;
 mod model;
 mod prototype;
 mod sample;
+pub mod styles;
 mod text;
+pub use components::{ComponentRole, Overridable};
 pub use fonts::{FontAsset, FontFormat, MAX_FONT_BYTES, MAX_FONTS};
 pub use images::{
     AssetId, ImageAsset, ImageFormat, ImageScaleMode, MAX_ASSETS, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE,
 };
+pub use layout::{
+    AutoLayout, HorizontalConstraint, LayoutAlign, LayoutDirection, LayoutJustify, NodeLayout,
+    Padding, VerticalConstraint,
+};
+pub use styles::{ColorStyle, StyleId, StyleRefs, StyleSlot, Styles, TextStyleDef};
 pub use text::*;
 
 pub use animation::{
     Animation, Easing, Keyframe, MAX_DURATION_MS, MAX_KEYS_PER_TRACK, MAX_SEQUENCE_DEPTH,
     MAX_SEQUENCES, MorphKeyframe, MorphTrack, Property, Sequence, SequenceId, Track,
 };
-pub use command::{CommandError, MAX_NAME_CHARS, MAX_OPERATIONS, MAX_TEXT_CHARS, Operation};
+pub use command::{
+    CommandError, MAX_NAME_CHARS, MAX_OPERATIONS, MAX_PAGES, MAX_TEXT_CHARS, Operation,
+};
 pub use model::{
     Color, Document, MAX_PATH_SEGMENTS, ModelError, Node, NodeId, NodeKind, Page, PageId, PathData,
     PathPoint, PathSegment, Rect, Stroke,

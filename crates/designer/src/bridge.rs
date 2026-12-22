@@ -120,13 +120,13 @@ async fn handle_client(
                     .is_err()
                 {
                     SessionReply::Error {
-                        error: "the Designer session is no longer available".into(),
+                        error: "the editor session is no longer available".into(),
                     }
                 } else {
                     reply_receiver
                         .await
                         .unwrap_or_else(|_| SessionReply::Error {
-                            error: "the Designer session closed before replying".into(),
+                            error: "the editor session closed before replying".into(),
                         })
                 }
             }

@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+- Fix Esc, Delete, Backspace and Shift+A doing nothing after a click on the
+  canvas: it kept the keyboard focus of a text field even when not typing.
+- Move components and styles from their own screen to a collapsible panel under
+  the properties; `--screen components` is gone.
+- Add, rename (double click) and delete pages, also through MCP as
+  `add_page`, `rename_page` and `delete_page`.
+- Resize the page list, the layers panel, the inspector and the timeline by
+  dragging their edges; sizes are remembered and a double click resets them.
+- Hide or show a layer in one prototype state from the preview; the checkbox
+  changed the design in every state.
+- Fade layers that a prototype state shows or hides instead of switching them
+  when the transition ends, and keep the properties in reach of a long layer
+  list in the preview.
+- Add the Designer logo as window and executable icon and in the navigation
+  bar, and a start screen while the canvas is prepared; a click or a key skips
+  it.
+- Start in about 0.6 s instead of 13 to 17 s in the release build: the GPU and
+  its shaders are prepared away from the interface thread, and only for the
+  antialiasing mode in use. The canvas follows about 4 s after launch.
+- Show the zoom level as soon as the canvas appears, and stop starting UI
+  Automation from triggering a nested paint (`RefCell already borrowed`).
+- Add strokes to every drawable layer, a pen tool with on-canvas anchor and
+  handle editing, shape conversion to paths, shape keys in the timeline and an
+  editable cubic-bezier easing curve. Write `.dsg` schema 5.
+- Add text styles with automatic sizing, a text tool that edits on the canvas,
+  and PNG/JPEG images stored as content-addressed document assets. Write
+  `.dsg` schema 6.
+- Add a font picker with installed families and the Google Fonts catalog.
+  Catalog fonts are downloaded on request, cached per user and embedded in the
+  documents that use them; see `THIRD_PARTY_NOTICES.md` for their licenses.
+- Add auto layout (rows and columns with gap, padding, alignment and hugging or
+  filling children) and resize constraints. Write `.dsg` schema 7; versions 1
+  to 6 remain readable.
+- Add components, variant sets and instances with overrides, reset and detach,
+  and linked local color and text styles, with a Components screen.
+- Import Figma auto layout, constraints, components, instances, local styles and
+  solid strokes, and offer all of the above through MCP transactions.
+- Add a hardware benchmark through the application's own canvas path:
+  `designer --benchmark N [--frames N] [--report FILE]` with a generated
+  scene (`designer_core::benchmark`), frame-interval, canvas, shell and
+  accessibility distributions, adapter and driver, and transaction cost with
+  and without instance propagation. First results in `docs/benchmark.md`.
+- Add `scripts/package.ps1`: release zip with both executables, license,
+  notices, per-crate license texts from Cargo.lock, version metadata and
+  SHA-256 checksums. The release `designer.exe` no longer opens a console.
+- Fire preview interactions on the layer under the pointer and on its
+  ancestors, so a hover or click set on a card works over its photo or text.
+- Give the interface depth: bars, panels and floating surfaces on distinct
+  tiers, a soft shadow under tooltips and the active tab, a quiet tint for
+  the selected page or layer, semibold section titles, and the status
+  message at the end of the tool bar instead of an empty band.
+- Build only the visible rows of the layers panel, rebuild the accessibility
+  tree only when its inputs change and compute raise/lower availability for
+  the selected layer only: 5,000-layer panning went from 784 ms to about
+  19 ms per frame on the reference machine.
+- Rewrite the fork guide around the identity module and the release
+  procedure around the package script; add a release review.
+- Keep new variants from covering siblings and mark mains and instances in
+  the layers panel; layers inside instances show read-only geometry.
 - Add a pure single-line editing state with UTF-16 replacement ranges,
   composition replacement, selection, deletion, commit and cancellation tests.
   Connect it to a GPUI input handler and editable inspector, with clipboard,

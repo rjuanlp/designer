@@ -853,11 +853,18 @@ impl PlatformWindow for WindowsWindow {
         action_handler: Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>,
     ) {
         let hwnd = self.0.hwnd;
+        // DESIGNER PATCH: starting UI Automation pumps window messages. A
+        // WM_PAINT handled there would draw while the app is borrowed, so
+        // drawing waits until the adapter exists.
+        let request_frame = self.0.state.borrow_mut().callbacks.request_frame.take();
         let adapter = accesskit_windows::Adapter::new(
             accesskit_windows::HWND(hwnd.0),
             unsafe { GetForegroundWindow() == hwnd },
             A11yActionHandler(action_handler),
         );
+        if request_frame.is_some() {
+            self.0.state.borrow_mut().callbacks.request_frame = request_frame;
+        }
         self.0.state.borrow_mut().a11y = Some(A11yState {
             adapter,
             activation_handler: A11yActivationHandler { tree: None },

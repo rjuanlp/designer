@@ -118,7 +118,12 @@ fn request_pipe(path: &Path, request: SessionRequest) -> Result<Value, String> {
         .read(true)
         .write(true)
         .open(path)
-        .map_err(|error| format!("cannot connect to the running Designer session: {error}"))?;
+        .map_err(|error| {
+            format!(
+                "cannot connect to the running {} session: {error}",
+                designer_engine::identity::DISPLAY_NAME
+            )
+        })?;
     serde_json::to_writer(&mut pipe, &request)
         .map_err(|error| format!("serialize session request: {error}"))?;
     pipe.write_all(b"\n")
@@ -260,9 +265,10 @@ impl DesignerMcp {
 impl ServerHandler for DesignerMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions(
-                "Designer local document server. Read the current revision before every mutation. Transactions are atomic; on a revision conflict, reread instead of retrying blindly. No shell or script execution is exposed.",
-            )
+            .with_instructions(format!(
+                "{} local document server. Read the current revision before every mutation. Transactions are atomic; on a revision conflict, reread instead of retrying blindly. No shell or script execution is exposed.",
+                designer_engine::identity::DISPLAY_NAME
+            ))
     }
 }
 

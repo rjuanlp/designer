@@ -71,7 +71,7 @@ impl Http for UreqHttp {
     fn get(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(60)))
-            .user_agent("Designer")
+            .user_agent(crate::identity::DISPLAY_NAME)
             .tls_config(
                 ureq::tls::TlsConfig::builder()
                     .provider(ureq::tls::TlsProvider::NativeTls)

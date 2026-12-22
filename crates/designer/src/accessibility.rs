@@ -13,9 +13,6 @@ pub(crate) const A11Y_TOOLBAR_GROUP: u64 = 104;
 pub(crate) const A11Y_NAV_BASE: u64 = 1_000;
 pub(crate) const A11Y_TOOL_BASE: u64 = 2_000;
 pub(crate) const A11Y_LAYER_BASE: u64 = 1 << 32;
-/// Stable note identity.
-pub(crate) const A11Y_NOTE: u64 = 105;
-
 /// Stable time identity.
 pub(crate) const A11Y_TIME: u64 = 120;
 
@@ -64,6 +61,9 @@ pub(crate) const A11Y_SAMPLE: u64 = 3013;
 /// Stable timeline identity.
 pub(crate) const A11Y_TIMELINE: u64 = 3020;
 
+/// Stable components panel identity.
+pub(crate) const A11Y_COMPONENTS: u64 = 3022;
+
 /// Stable play identity.
 pub(crate) const A11Y_PLAY: u64 = 3021;
 
@@ -101,10 +101,12 @@ pub(crate) const A11Y_RESET_BASE: u64 = 5100;
 pub(crate) const A11Y_NO_FILL: u64 = 5200;
 pub(crate) const A11Y_STROKE: u64 = 5201;
 /// Inspector choices (text alignment, text box, image scale), in
-/// [`crate::inspector::Choice::ALL`] order.
+/// [`crate::inspector::Choice::all`] order.
 pub(crate) const A11Y_CHOICE_BASE: u64 = 5210;
 /// Restore an image to its pixel size.
-pub(crate) const A11Y_ORIGINAL_SIZE: u64 = 5230;
+pub(crate) const A11Y_ORIGINAL_SIZE: u64 = 5300;
+/// Add or remove a frame's auto layout.
+pub(crate) const A11Y_AUTO_LAYOUT: u64 = 5301;
 pub(crate) const A11Y_LAYER_CONTROL_BASE: u64 = 1 << 48;
 
 /// Prototype identity range.
@@ -119,11 +121,12 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) page: Option<&'a Page>,
     pub(crate) can_undo: bool,
     pub(crate) can_redo: bool,
-    pub(crate) status: Option<&'a str>,
+    pub(crate) status: Option<String>,
     pub(crate) title: String,
     pub(crate) bounds: A11yRect,
     pub(crate) focus: A11yNodeId,
     pub(crate) dark: bool,
+    pub(crate) components: bool,
     pub(crate) timeline: bool,
     pub(crate) timeline_state: Option<(
         crate::timeline::Channel,
@@ -142,6 +145,63 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) zoom: Option<f64>,
 }
 
+impl A11ySnapshot<'_> {
+    /// The snapshot without its page, to compare renders cheaply. The caller
+    /// pairs it with a value that changes whenever the page does.
+    pub(crate) fn without_page(&self) -> A11ySnapshot<'static> {
+        let A11ySnapshot {
+            page: _,
+            screen,
+            tool,
+            selection,
+            can_undo,
+            can_redo,
+            status,
+            title,
+            bounds,
+            focus,
+            dark,
+            components,
+            timeline,
+            timeline_state,
+            playing,
+            time_ms,
+            can_play,
+            narrow,
+            panel,
+            prototype_state,
+            can_import,
+            import_summary,
+            zoom,
+        } = self.clone();
+        A11ySnapshot {
+            page: None,
+            screen,
+            tool,
+            selection,
+            can_undo,
+            can_redo,
+            status,
+            title,
+            bounds,
+            focus,
+            dark,
+            components,
+            timeline,
+            timeline_state,
+            playing,
+            time_ms,
+            can_play,
+            narrow,
+            panel,
+            prototype_state,
+            can_import,
+            import_summary,
+            zoom,
+        }
+    }
+}
+
 pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate {
     let A11ySnapshot {
         screen,
@@ -155,6 +215,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         bounds,
         focus,
         dark,
+        components,
         timeline,
         timeline_state,
         playing,
@@ -283,6 +344,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             (A11Y_SAMPLE, strings::OPEN_SAMPLE, true, None),
         ]),
         Screen::Design => {
+            controls.push((A11Y_COMPONENTS, strings::COMPONENTS, true, Some(components)));
             controls.push((A11Y_TIMELINE, strings::TIMELINE, true, Some(timeline)));
             if timeline {
                 controls.push((
@@ -483,7 +545,6 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             content_children.push(A11yNodeId(A11Y_IMPORT_SUMMARY));
         }
         Screen::Preferences => controls.push((A11Y_THEME, strings::THEME_DARK, true, Some(dark))),
-        Screen::Components => {}
     }
     for (raw, label, enabled, toggled) in controls {
         let id = A11yNodeId(raw);
@@ -505,15 +566,9 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         nodes.push((id, node));
         content_children.push(id);
     }
-    if screen == Screen::Components {
-        let mut note = A11yNode::new(A11yRole::Label);
-        note.set_value(screen.pending_description());
-        content_children.push(A11yNodeId(A11Y_NOTE));
-        nodes.push((A11yNodeId(A11Y_NOTE), note));
-    }
     if let Some(status) = status {
         let mut status_node = A11yNode::new(A11yRole::Status);
-        status_node.set_label(status);
+        status_node.set_label(status.as_str());
         status_node.set_live(accesskit::Live::Polite);
         content_children.push(A11yNodeId(A11Y_STATUS_NODE));
         nodes.push((A11yNodeId(A11Y_STATUS_NODE), status_node));
@@ -525,24 +580,31 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         flatten(&page.nodes, 0, &mut rows);
         if screen == Screen::Design {
             for (_, n) in rows {
+                // Raise and lower exist only for the selected layer; finding
+                // a layer's siblings walks the tree, so only do it there.
+                let selected = selection == Some(n.id);
                 for (index, label, enabled, toggled) in [
                     (0, strings::VISIBLE, !n.locked, Some(n.visible)),
                     (1, strings::LOCKED, true, Some(n.locked)),
                     (
                         2,
                         strings::RAISE_LAYER,
-                        !n.locked && crate::inspector::reorder(&page.nodes, n.id, true).is_some(),
+                        selected
+                            && !n.locked
+                            && crate::inspector::reorder(&page.nodes, n.id, true).is_some(),
                         None,
                     ),
                     (
                         3,
                         strings::LOWER_LAYER,
-                        !n.locked && crate::inspector::reorder(&page.nodes, n.id, false).is_some(),
+                        selected
+                            && !n.locked
+                            && crate::inspector::reorder(&page.nodes, n.id, false).is_some(),
                         None,
                     ),
                 ] {
                     // Raise and lower exist only for the selected layer.
-                    if index >= 2 && selection != Some(n.id) {
+                    if index >= 2 && !selected {
                         continue;
                     }
                     let id = A11Y_LAYER_CONTROL_BASE + n.id.0 * 4 + index;
@@ -595,7 +657,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             {
                 use crate::inspector::Field;
                 let toggle = field.is_toggle();
-                let enabled = !n.locked || field == Field::Locked;
+                let enabled = field.editable_on(n);
                 let mut control = A11yNode::new(if toggle {
                     A11yRole::CheckBox
                 } else {
@@ -654,17 +716,29 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 ));
                 content_children.push(A11yNodeId(A11Y_NO_FILL));
             }
-            for (index, choice) in Choice::ALL.into_iter().enumerate() {
-                if choice.available(n) {
+            let parent = crate::inspector::parent_of(page, n.id);
+            for (index, choice) in Choice::all().into_iter().enumerate() {
+                if choice.available_in(n, parent) {
                     let id = A11Y_CHOICE_BASE + index as u64;
                     nodes.push(accessible_button(
                         id,
-                        strings::choice_label(choice),
+                        &strings::choice_accessible_label(choice),
                         !n.locked,
                         Some(choice.active(n)),
                     ));
                     content_children.push(A11yNodeId(id));
                 }
+            }
+            if matches!(n.kind, designer_core::NodeKind::Frame { .. })
+                && !crate::inspector::is_copy(n)
+            {
+                nodes.push(accessible_button(
+                    A11Y_AUTO_LAYOUT,
+                    strings::AUTO_LAYOUT,
+                    !n.locked,
+                    Some(n.layout.auto.is_some()),
+                ));
+                content_children.push(A11yNodeId(A11Y_AUTO_LAYOUT));
             }
             if matches!(n.kind, designer_core::NodeKind::Image { .. }) {
                 nodes.push(accessible_button(
@@ -864,6 +938,7 @@ mod tests {
                     A11Y_ZOOM_RESET,
                     A11Y_ZOOM_IN,
                     A11Y_ZOOM_FIT,
+                    A11Y_COMPONENTS,
                     A11Y_TIMELINE,
                     A11Y_PLAY,
                 ],
@@ -874,7 +949,6 @@ mod tests {
             ),
             (Screen::Import, vec![A11Y_IMPORT_PICK, A11Y_IMPORT_APPLY]),
             (Screen::Preferences, vec![A11Y_THEME]),
-            (Screen::Components, vec![]),
         ];
         for (screen, ids) in expected {
             let tree = build_accessibility_tree(snapshot(screen));
@@ -894,6 +968,7 @@ mod tests {
         for (screen, id) in [
             (Screen::Design, A11Y_TOOL_BASE),
             (Screen::Design, A11Y_TIMELINE),
+            (Screen::Design, A11Y_COMPONENTS),
             (Screen::Preferences, A11Y_THEME),
         ] {
             let tree = build_accessibility_tree(snapshot(screen));
@@ -1010,7 +1085,6 @@ mod tests {
             A11Y_STATUS_NODE,
             A11Y_LAYER_LIST,
             A11Y_TOOLBAR_GROUP,
-            A11Y_NOTE,
             A11Y_TIME,
             A11Y_CANVAS,
             A11Y_PANELS,
@@ -1023,6 +1097,7 @@ mod tests {
             A11Y_OPEN,
             A11Y_SAVE_AS,
             A11Y_SAMPLE,
+            A11Y_COMPONENTS,
             A11Y_TIMELINE,
             A11Y_PLAY,
             A11Y_HOVER,
@@ -1059,11 +1134,12 @@ mod tests {
             page: None,
             can_undo: false,
             can_redo: false,
-            status: Some("ready"),
+            status: Some("ready".into()),
             title: "test".into(),
             bounds: A11yRect::new(0.0, 0.0, 800.0, 600.0),
             focus: A11yNodeId(u64::MAX),
             dark: true,
+            components: true,
             timeline: true,
             timeline_state: None,
             playing: false,
