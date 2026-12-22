@@ -202,6 +202,15 @@ enum Pending {
     Close,
 }
 
+/// What a drag preview was worked out from.
+struct DragBase {
+    page: SharedPage,
+    /// The layers that move.
+    nodes: Vec<NodeId>,
+    /// The operations that put them in other frames.
+    moves: Vec<Operation>,
+}
+
 #[derive(Clone, Copy)]
 enum ListMove {
     Delta(isize),
@@ -328,9 +337,9 @@ pub struct Shell {
     /// Room left between arranged layers, and its field.
     arrange_gap: f64,
     arrange_field: Option<gpui::Entity<crate::text_field::view::FieldView>>,
-    /// The page and the layers the drag preview was worked out from, if
-    /// they may be moved in it directly.
-    drag_base: Option<(SharedPage, Vec<NodeId>)>,
+    /// What the drag preview was worked out from, if its layers may be moved
+    /// in it directly.
+    drag_base: Option<DragBase>,
     /// The online font catalogs, loaded on first use.
     catalogs: [font_view::Catalog; 2],
     /// Catalog family being downloaded.
@@ -1982,10 +1991,11 @@ impl Shell {
         if self.move_selection_box(event, cx) || self.drag.is_none() || !event.dragging() {
             return;
         }
-        self.dragged.modifiers = event.modifiers;
         let Some(point) = self.pointer(event.position) else {
             return;
         };
+        self.drag_instance(point);
+        self.dragged.modifiers = event.modifiers;
         self.dragged_to = Some(point);
         cx.notify();
     }
@@ -2007,18 +2017,32 @@ impl Shell {
             _ => None,
         };
         let base = operations.as_ref().and_then(|operations| {
-            let nodes: Option<Vec<_>> = operations.iter().map(moved).collect();
+            let (moves, bounds): (Vec<_>, Vec<_>) = operations
+                .iter()
+                .partition(|operation| matches!(operation, Operation::MoveNode { .. }));
+            let nodes: Option<Vec<_>> = bounds.into_iter().map(moved).collect();
             let mut pages = self.session.document().pages.iter();
-            Some((pages.find(|page| page.id == self.page)?.clone(), nodes?))
+            Some(DragBase {
+                page: pages.find(|page| page.id == self.page)?.clone(),
+                nodes: nodes?,
+                moves: moves.into_iter().cloned().collect(),
+            })
         });
         let same = match (&base, &self.drag_base) {
-            (Some((page, nodes)), Some((known, before))) => page.is_same(known) && nodes == before,
+            (Some(new), Some(known)) => {
+                new.page.is_same(&known.page)
+                    && new.nodes == known.nodes
+                    && new.moves == known.moves
+            }
             _ => false,
         };
         // Moving the same layers a bit further needs no new transaction.
         let shifted = same
-            && match (&mut self.preview, &operations) {
-                (Some(preview), Some(operations)) => preview.shift(operations),
+            && match (&mut self.preview, &operations, &base) {
+                (Some(preview), Some(operations), Some(base)) => {
+                    let bounds = &operations[..base.nodes.len()];
+                    preview.shift(&crate::layers::rehomed(&base.page, bounds, &base.moves))
+                }
                 _ => false,
             };
         if !shifted {
@@ -2093,11 +2117,35 @@ impl Shell {
                 }
                 Err(error) => self.status = Some(strings::change_failed(&error).into()),
             }
+            if let Some(id) = self.selection {
+                self.reveal_layer(id);
+            }
         } else if let Drag::Move { node, .. } = drag {
             // A click on one of several selected layers keeps only that one.
             self.set_selected(vec![node]);
         }
         self.redraw(cx);
+    }
+
+    /// Take the whole instance when only a part of it is being dragged.
+    fn drag_instance(&mut self, point: (f64, f64)) {
+        let Some(Drag::Move { node, start }) = self.drag else {
+            return;
+        };
+        let zoom = self.canvas.borrow().zoom().unwrap_or(1.0);
+        if (point.0 - start.0).hypot(point.1 - start.1) * zoom < 3.0 {
+            return;
+        }
+        let whole = self
+            .session
+            .document()
+            .page(self.page)
+            .and_then(|page| crate::layers::instance_of(page, node));
+        if let Some(whole) = whole {
+            self.set_selected(vec![whole]);
+            self.drag = Some(Drag::Move { node: whole, start });
+            self.begin_drag();
+        }
     }
 
     fn select_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {

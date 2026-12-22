@@ -367,6 +367,118 @@ pub(crate) fn put(page: &Page, chosen: &HashSet<NodeId>, place: &Place) -> Vec<O
     operations
 }
 
+/// The frames under a page point, innermost first, looking through the
+/// chosen layers.
+fn frames_under<'a>(
+    nodes: &'a [Node],
+    origin: (f64, f64),
+    chosen: &HashSet<NodeId>,
+    point: (f64, f64),
+) -> Vec<&'a Node> {
+    for node in nodes.iter().rev() {
+        if !node.visible || node.locked || chosen.contains(&node.id) {
+            continue;
+        }
+        let b = node.bounds.translated(origin.0, origin.1);
+        let inside =
+            (b.x..=b.x + b.width).contains(&point.0) && (b.y..=b.y + b.height).contains(&point.1);
+        if !inside && clips(node) {
+            continue;
+        }
+        let mut found = frames_under(&node.children, (b.x, b.y), chosen, point);
+        if inside && matches!(node.kind, NodeKind::Frame { .. }) {
+            found.push(node);
+        }
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    Vec::new()
+}
+
+fn clips(node: &Node) -> bool {
+    matches!(
+        node.kind,
+        NodeKind::Frame {
+            clips_content: true,
+            ..
+        }
+    )
+}
+
+/// The innermost frame that contains a layer.
+fn home<'a>(page: &'a Page, id: NodeId) -> Option<&'a Node> {
+    ancestors(&page.nodes, id)
+        .into_iter()
+        .rev()
+        .filter_map(|id| page.node(id))
+        .find(|node| matches!(node.kind, NodeKind::Frame { .. }))
+}
+
+/// The instance a layer is a part of. Parts only move with all of it.
+pub(crate) fn instance_of(page: &Page, id: NodeId) -> Option<NodeId> {
+    page.node(id).filter(|node| inspector::is_copy(node))?;
+    ancestors(&page.nodes, id)
+        .into_iter()
+        .rev()
+        .find(|id| page.node(*id).is_some_and(|node| !inspector::is_copy(node)))
+}
+
+/// The operations that put dragged layers in the frame under the pointer, or
+/// on the page. Without them a layer would vanish when it leaves a frame
+/// that clips. A layer does not go into a smaller frame, nor into one that
+/// arranges its own layers.
+pub(crate) fn rehome(page: &Page, chosen: &HashSet<NodeId>, point: (f64, f64)) -> Vec<Operation> {
+    let under = frames_under(&page.nodes, (0.0, 0.0), chosen, point);
+    roots(&page.nodes, chosen)
+        .into_iter()
+        .filter_map(|node| {
+            let home = home(page, node.id).map(|home| home.id);
+            let above = ancestors(&page.nodes, node.id);
+            let target = under.iter().find(|frame| {
+                let fits = node.bounds.width <= frame.bounds.width
+                    && node.bounds.height <= frame.bounds.height;
+                Some(frame.id) == home
+                    || ((fits || above.contains(&frame.id))
+                        && frame.layout.auto.is_none()
+                        && can_hold(page, Some(frame.id), chosen))
+            });
+            let target = target.map(|frame| frame.id);
+            (target != home).then_some(Operation::MoveNode {
+                page: page.id,
+                node: node.id,
+                parent: target,
+                index: None,
+            })
+        })
+        .collect()
+}
+
+/// The same bounds, for layers that already are in their new frames.
+pub(crate) fn rehomed(page: &Page, bounds: &[Operation], moves: &[Operation]) -> Vec<Operation> {
+    use designer_render::document::absolute_bounds;
+    let mut bounds = bounds.to_vec();
+    for operation in &mut bounds {
+        let Operation::SetBounds { node, bounds, .. } = operation else {
+            continue;
+        };
+        let parent = moves.iter().find_map(|operation| match operation {
+            Operation::MoveNode {
+                node: id, parent, ..
+            } if id == node => Some(*parent),
+            _ => None,
+        });
+        if let Some(parent) = parent
+            && let (Some(own), Some(shown)) = (page.node(*node), absolute_bounds(page, *node))
+        {
+            let new = parent.and_then(|id| absolute_bounds(page, id));
+            let (x, y) = new.map_or((0.0, 0.0), |new| (new.x, new.y));
+            *bounds = bounds.translated(shown.x - own.bounds.x - x, shown.y - own.bounds.y - y);
+        }
+    }
+    bounds
+}
+
 /// A change of place among the sibling layers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Order {
@@ -507,6 +619,71 @@ mod tests {
                 .map(|n| n.id)
                 .collect(),
         )
+    }
+
+    #[test]
+    fn dragged_layers_go_to_the_frame_under_the_pointer() {
+        let mut document = document();
+        let bounds = |id: u64, x: f64, y: f64| Operation::SetBounds {
+            page: PAGE,
+            node: NodeId(id),
+            bounds: Rect::new(x, y, 20.0, 20.0),
+        };
+        // Within its own frame nothing changes.
+        let page = &document.pages[0];
+        assert!(rehome(page, &set(&[2]), (150.0, 150.0)).is_empty());
+        assert!(rehome(page, &set(&[5]), (900.0, 900.0)).is_empty());
+        // Out of it, on the page and in the same place.
+        let moves = rehome(page, &set(&[2]), (420.0, 250.0));
+        let steps = [vec![bounds(2, 310.0, 140.0)], moves.clone()].concat();
+        let (moved, _) = document.transact(&steps).expect("valid");
+        let node = moved.pages[0].nodes.last().expect("a node");
+        assert_eq!(node.id, NodeId(2));
+        assert_eq!(node.bounds, Rect::new(410.0, 240.0, 20.0, 20.0));
+        // What the drag shows next is what the whole transaction gives.
+        let next = [bounds(2, 320.0, 150.0)];
+        let (whole, _) = document
+            .transact(&[next.to_vec(), moves.clone()].concat())
+            .expect("valid");
+        let mut shown = moved.clone();
+        assert!(shown.shift(&rehomed(page, &next, &moves)));
+        assert_eq!(shown.pages[0].nodes, whole.pages[0].nodes);
+        // Back into the frame, unless it is too big for it.
+        let back = rehome(&moved.pages[0], &set(&[2]), (150.0, 150.0));
+        assert!(matches!(
+            back[..],
+            [Operation::MoveNode {
+                parent: Some(NodeId(1)),
+                ..
+            }]
+        ));
+        document.pages[0].nodes[1].bounds.width = 900.0;
+        assert!(rehome(&document.pages[0], &set(&[5]), (150.0, 150.0)).is_empty());
+    }
+
+    #[test]
+    fn parts_move_with_their_instance() {
+        let (document, _) = document()
+            .transact(&[
+                Operation::CreateComponent {
+                    page: PAGE,
+                    node: NodeId(1),
+                },
+                Operation::AddInstance {
+                    page: PAGE,
+                    parent: None,
+                    main: NodeId(1),
+                    x: 0.0,
+                    y: 500.0,
+                },
+            ])
+            .expect("valid");
+        let page = &document.pages[0];
+        let instance = page.nodes.last().expect("the instance");
+        let part = instance.children[0].id;
+        assert_eq!(instance_of(page, part), Some(instance.id));
+        assert_eq!(instance_of(page, instance.id), None);
+        assert_eq!(instance_of(page, NodeId(2)), None);
     }
 
     #[test]

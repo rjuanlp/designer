@@ -133,7 +133,13 @@ impl Shell {
     pub(super) fn dragged_operations(&self, point: (f64, f64)) -> Option<Vec<Operation>> {
         let (from, to) = (self.dragged.area?, self.drag_target(point)?);
         let operations = match self.drag? {
-            Drag::Move { node, .. } => self.move_operations(to.x - from.x, to.y - from.y, node),
+            Drag::Move { node, .. } => {
+                let page = self.session.document().page(self.page)?;
+                let chosen = self.edited_with(node).into_iter().collect();
+                let mut operations = self.move_operations(to.x - from.x, to.y - from.y, node);
+                operations.extend(crate::layers::rehome(page, &chosen, point));
+                operations
+            }
             _ => {
                 let page = self.session.document().page(self.page)?;
                 transform::resize(page, &self.selected_set(), from, to)
