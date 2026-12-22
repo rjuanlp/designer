@@ -10,14 +10,6 @@ pub(super) type EasingTarget = (PageId, Option<NodeId>, Channel, Option<Sequence
 
 const DURATION_STEP_MS: u32 = 500;
 
-fn row() -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(metrics::SPACE_XS))
-}
-
 fn morph_operation(
     page: PageId,
     node: NodeId,
@@ -77,6 +69,166 @@ fn larger_duration(duration: u32, maximum: u32) -> u32 {
     duration.saturating_add(DURATION_STEP_MS).min(maximum)
 }
 
+/// Width of the column with the names of the rows.
+const NAMES_WIDE: f32 = 268.0;
+const NAMES_NARROW: f32 = 120.0;
+/// Width of the curve at the right.
+const CURVE_WIDTH: f32 = 272.0;
+/// Height of a row.
+const TRACK_HEIGHT: f32 = 30.0;
+/// Side of the area that takes the clicks of a key.
+const KEY: f32 = 20.0;
+
+/// A row of the timeline: the heading of a layer, or one of its channels.
+struct TrackLine {
+    node: NodeId,
+    name: String,
+    channel: Option<Channel>,
+    /// Times of its keys.
+    keys: Vec<u32>,
+}
+
+/// The rows to show: every animated layer with its channels, topmost first,
+/// and the selected one with the channel a new key would go to.
+fn track_lines(
+    page: &Page,
+    sequence: Option<&Sequence>,
+    selected: Option<NodeId>,
+    active: Channel,
+) -> Vec<TrackLine> {
+    let (tracks, morphs) = match sequence {
+        Some(sequence) => (&sequence.tracks, &sequence.morph_tracks),
+        None => (&page.animation.tracks, &page.animation.morph_tracks),
+    };
+    let mut nodes = Vec::new();
+    flatten(&page.nodes, 0, &mut nodes);
+    let mut lines = Vec::new();
+    for (_, node) in nodes {
+        let chosen = selected == Some(node.id);
+        let mut own = Vec::new();
+        for channel in Property::ALL
+            .into_iter()
+            .map(Channel::Property)
+            .chain([Channel::Shape])
+        {
+            let keys: Option<Vec<u32>> = match channel {
+                Channel::Property(property) => tracks
+                    .iter()
+                    .find(|track| track.node == node.id && track.property == property)
+                    .map(|track| track.keys.iter().map(|key| key.time_ms).collect()),
+                Channel::Shape => morphs
+                    .iter()
+                    .find(|track| track.node == node.id)
+                    .map(|track| track.keys.iter().map(|key| key.time_ms).collect()),
+            };
+            // A path can always be given a shape key from its own row.
+            let offered = chosen
+                && (channel == active
+                    || channel == Channel::Shape && matches!(node.kind, NodeKind::Path { .. }));
+            if keys.is_some() || offered {
+                own.push(TrackLine {
+                    node: node.id,
+                    name: String::new(),
+                    channel: Some(channel),
+                    keys: keys.unwrap_or_default(),
+                });
+            }
+        }
+        if !own.is_empty() {
+            lines.push(TrackLine {
+                node: node.id,
+                name: node.name.clone(),
+                channel: None,
+                keys: Vec::new(),
+            });
+            lines.append(&mut own);
+        }
+    }
+    lines
+}
+
+/// Round times to mark on a ruler of this length, eight steps at most.
+fn ticks(duration: u32) -> Vec<u32> {
+    let step = [
+        1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 30_000, 60_000, 300_000,
+        600_000,
+    ]
+    .into_iter()
+    .find(|step| duration <= step * 8)
+    .unwrap_or(duration.div_ceil(8).max(1));
+    (0..=duration / step).map(|index| index * step).collect()
+}
+
+/// The time under a position of the ruler.
+fn ruler_time(x: f32, left: f32, width: f32, duration: u32) -> u32 {
+    (((x - left) / width.max(1.0)).clamp(0.0, 1.0) * duration as f32).round() as u32
+}
+
+/// The part of a row where time runs, with room for the keys at both ends.
+fn track_area() -> Div {
+    div()
+        .absolute()
+        .left(px(metrics::SPACE_L))
+        .right(px(metrics::SPACE_L))
+        .top_0()
+        .bottom_0()
+}
+
+/// Draw a curve with its handles. The colors are those of the curve, of the
+/// lines to the handles and of the inside of the handles.
+fn paint_curve(
+    easing: Easing,
+    origin: Point<Pixels>,
+    [accent, line, back]: [u32; 3],
+    window: &mut Window,
+) {
+    let at = |x: f64, y: f64| {
+        let (x, y) = curve::plot(x, y);
+        origin + gpui::point(px(x as f32), px(y as f32))
+    };
+    let mut stroke = |from: Point<Pixels>, rest: &[Point<Pixels>], width: f32, color: u32| {
+        let mut path = gpui::PathBuilder::stroke(px(width));
+        path.move_to(from);
+        for point in rest {
+            path.line_to(*point);
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(color));
+        }
+    };
+    let handles = curve::values(easing).map(|v| {
+        [
+            (at(0.0, 0.0), at(v[0], v[1])),
+            (at(1.0, 1.0), at(v[2], v[3])),
+        ]
+    });
+    for (end, handle) in handles.into_iter().flatten() {
+        stroke(end, &[handle], 1.0, line);
+    }
+    let mut points: Vec<_> = (1..=80)
+        .map(|index| {
+            let t = f64::from(index) / 80.0;
+            at(t, easing.progress(t))
+        })
+        .collect();
+    if easing == Easing::Constant {
+        points.insert(points.len() - 1, at(1.0, 0.0));
+    }
+    stroke(at(0.0, easing.progress(0.0)), &points, 2.0, accent);
+    for (_, handle) in handles.into_iter().flatten() {
+        let side = gpui::size(px(10.0), px(10.0));
+        let corner = handle - gpui::point(px(5.0), px(5.0));
+        window.paint_quad(gpui::quad(
+            Bounds::new(corner, side),
+            px(5.0),
+            rgb(back),
+            px(2.0),
+            rgb(accent),
+            gpui::BorderStyle::Solid,
+        ));
+    }
+}
+
 impl Shell {
     pub(super) fn timeline_accessibility(
         &mut self,
@@ -113,7 +265,7 @@ impl Shell {
                 self.animation.channel = Channel::Shape;
                 self.redraw(cx);
             }
-            6010 => self.write_key(0.0, false, cx),
+            6010 => self.write_key(cx),
             6011 => self.remove_channel_key(cx),
             6012 => self.commit_easing(self.current_easing().next(), cx),
             _ => return false,
@@ -334,44 +486,7 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut dots = Vec::new();
-        let mut dot = |x: f64, y: f64, size: f32, color: u32| {
-            dots.push(
-                div()
-                    .absolute()
-                    .left(px(x as f32 - size / 2.0))
-                    .top(px(y as f32 - size / 2.0))
-                    .size(px(size))
-                    .rounded(px(size / 2.0))
-                    .bg(rgb(color)),
-            );
-        };
-        for i in 0..=120 {
-            let t = f64::from(i) / 120.0;
-            let (x, y) = curve::plot(t, easing.progress(t));
-            dot(x, y, 2.0, palette.selected);
-        }
-        if let Some(v) = curve::values(easing) {
-            for (i, start) in [(0, (0.0, 0.0)), (2, (1.0, 1.0))] {
-                let a = curve::plot(start.0, start.1);
-                let b = curve::plot(v[i], v[i + 1]);
-                for n in 0..=40 {
-                    let t = f64::from(n) / 40.0;
-                    dot(
-                        a.0 + (b.0 - a.0) * t,
-                        a.1 + (b.1 - a.1) * t,
-                        1.0,
-                        palette.border,
-                    );
-                }
-                dot(b.0, b.1, 9.0, palette.selected);
-            }
-        } else {
-            for n in 0..=60 {
-                let (x, y) = curve::plot(1.0, f64::from(n) / 60.0);
-                dot(x, y, 2.0, palette.selected);
-            }
-        }
+        let (accent, line, back) = (palette.accent, palette.text_muted, palette.panel);
         // The canvas records the plot's window origin for pointer hit testing.
         let origin = std::rc::Rc::new(std::cell::Cell::new(gpui::point(px(0.0), px(0.0))));
         let paint_origin = origin.clone();
@@ -379,19 +494,22 @@ impl Shell {
             .id("easing-plot")
             .relative()
             .flex_none()
-            .size(px(curve::OUTER as f32))
-            .bg(rgb(palette.app))
+            .w(px(curve::OUTER.0 as f32))
+            .h(px(curve::OUTER.1 as f32))
+            .rounded(px(metrics::RADIUS))
+            .bg(rgb(palette.well))
             .child(
                 canvas(
                     move |bounds, _, _| {
                         paint_origin.set(bounds.origin);
                     },
-                    |_, _, _, _| {},
+                    move |bounds, _, window, _| {
+                        paint_curve(easing, bounds.origin, [accent, line, back], window);
+                    },
                 )
                 .absolute()
                 .size_full(),
             )
-            .children(dots)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -439,21 +557,25 @@ impl Shell {
                     }
                 }),
             );
-        div().flex().gap(px(8.0)).child(plot).child(
-            div()
-                .flex()
-                .flex_col()
-                .when(easing == Easing::Constant, |d| {
-                    d.child(muted(strings::CONSTANT_HINT, palette))
-                })
-                .when(editable && easing != Easing::Constant, |d| {
-                    d.children(self.easing_fields.iter().enumerate().map(|(i, field)| {
-                        row()
-                            .child(muted(strings::EASING_FIELDS[i], palette))
-                            .child(div().w(px(64.0)).child(field.clone()))
-                    }))
-                }),
-        )
+        let values = div().flex().gap(px(metrics::SPACE_S)).children(
+            self.easing_fields.iter().enumerate().map(|(i, field)| {
+                div()
+                    .id(("easing-field", i))
+                    .flex_1()
+                    .min_w_0()
+                    .tooltip(tooltip(strings::EASING_FIELDS[i], palette))
+                    .child(field.clone())
+            }),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(metrics::SPACE_S))
+            .child(plot)
+            .map(|this| match easing {
+                Easing::Constant => this.child(muted(strings::CONSTANT_HINT, palette)),
+                _ => this.when(editable, |this| this.child(values)),
+            })
     }
     pub(super) fn seek_animation(&mut self, time: u32, cx: &mut Context<Self>) {
         let Some(page) = self.session.document().page(self.page) else {
@@ -531,96 +653,58 @@ impl Shell {
         }
     }
 
-    fn write_key(&mut self, delta: f64, change_easing: bool, cx: &mut Context<Self>) {
+    /// The active sequence and the playhead's time within it.
+    fn playhead(&self, page: &Page) -> (Option<SequenceId>, u32) {
+        let timing = self
+            .animation
+            .active_sequence
+            .and_then(|id| Some((id, page.animation.sequence_timing(id)?)));
+        match timing {
+            Some((id, (offset, duration, _))) => (
+                Some(id),
+                self.animation.time_ms.saturating_sub(offset).min(duration),
+            ),
+            None => (None, self.animation.time_ms.min(page.animation.duration_ms)),
+        }
+    }
+
+    /// Whether a property has keys, and whether one is at the playhead.
+    pub(super) fn key_state(&self, id: NodeId, property: Property) -> (bool, bool) {
         let Some(page) = self.session.document().page(self.page) else {
-            return;
+            return (false, false);
         };
-        let Some(id) = self.selection else {
-            return;
-        };
-        let evaluated = page.at_time(self.animation.time_ms);
-        let Some(node) = evaluated.node(id) else {
-            return;
-        };
-        if node.locked {
-            return;
-        }
-        let property = self.animation.channel.property();
-        let time_ms = match self.animation.active_sequence {
-            Some(sequence) => {
-                let Some((offset, duration, _)) = page.animation.sequence_timing(sequence) else {
-                    return;
-                };
-                self.animation.time_ms.saturating_sub(offset).min(duration)
-            }
-            None => self.animation.time_ms.min(page.animation.duration_ms),
-        };
-        if self.animation.channel == Channel::Shape {
-            let track = match self.animation.active_sequence {
-                Some(sequence) => page
-                    .animation
-                    .sequence(sequence)
-                    .and_then(|s| s.morph_tracks.iter().find(|t| t.node == id)),
-                None => page.animation.morph_tracks.iter().find(|t| t.node == id),
-            };
-            let existing = track.and_then(|t| t.keys.iter().find(|k| k.time_ms == time_ms));
-            let easing = existing.map_or(self.animation.easing, |k| k.easing);
-            let easing = if change_easing { easing.next() } else { easing };
-            self.animation.easing = easing;
-            if change_easing && existing.is_none() {
-                self.redraw(cx);
-                return;
-            }
-            let NodeKind::Path { path } = &node.kind else {
-                return;
-            };
-            let path = if change_easing {
-                existing.map_or(path, |k| &k.path)
-            } else {
-                path
-            }
-            .clone();
-            let operation = morph_operation(
-                self.page,
-                id,
-                self.animation.active_sequence,
-                time_ms,
-                path,
-                easing,
-            );
-            self.animation.preview = true;
-            self.animation_command(operation, cx);
-            return;
-        }
-        let track = match self.animation.active_sequence {
-            Some(sequence) => page
-                .animation
-                .sequence(sequence)
-                .and_then(|sequence| sequence.track(id, property)),
+        let (sequence, time) = self.playhead(page);
+        let track = match sequence.and_then(|id| page.animation.sequence(id)) {
+            Some(sequence) => sequence.track(id, property),
             None => page.animation.track(id, property),
         };
-        let existing = track.and_then(|track| track.keys.iter().find(|key| key.time_ms == time_ms));
-        let mut easing = existing.map_or(self.animation.easing, |key| key.easing);
-        if change_easing {
-            easing = easing.next();
-        }
-        self.animation.easing = easing;
-        if change_easing && existing.is_none() {
-            self.redraw(cx);
-            return;
-        }
-        let value = existing
-            .filter(|_| change_easing)
-            .map_or_else(|| crate::timeline::value(node, property), |k| k.value)
-            + delta;
-        let value = match property {
-            Property::Opacity => value.clamp(0.0, 1.0),
-            Property::Width | Property::Height => value.max(0.0),
-            _ => value,
+        track.map_or((false, false), |track| {
+            (
+                !track.keys.is_empty(),
+                track.keys.iter().any(|key| key.time_ms == time),
+            )
+        })
+    }
+
+    /// The operation that keys a value at the playhead, keeping the curve of
+    /// the key it replaces.
+    pub(super) fn key_operation(
+        &self,
+        id: NodeId,
+        property: Property,
+        value: f64,
+    ) -> Option<Operation> {
+        let page = self.session.document().page(self.page)?;
+        let (sequence, time_ms) = self.playhead(page);
+        let track = match sequence.and_then(|id| page.animation.sequence(id)) {
+            Some(sequence) => sequence.track(id, property),
+            None => page.animation.track(id, property),
         };
-        self.animation.preview = true;
-        let operation = if let Some(sequence) = self.animation.active_sequence {
-            Operation::SetSequenceKeyframe {
+        let easing = track
+            .and_then(|track| track.keys.iter().find(|key| key.time_ms == time_ms))
+            .map_or(self.animation.easing, |key| key.easing);
+        Some(match sequence {
+            Some(sequence) => Operation::SetSequenceKeyframe {
                 page: self.page,
                 sequence,
                 node: id,
@@ -628,150 +712,393 @@ impl Shell {
                 time_ms,
                 value,
                 easing,
-            }
-        } else {
-            Operation::SetKeyframe {
+            },
+            None => Operation::SetKeyframe {
                 page: self.page,
                 node: id,
                 property,
                 time_ms,
                 value,
                 easing,
-            }
-        };
-        self.animation_command(operation, cx);
+            },
+        })
     }
 
-    pub(super) fn timeline_editor(
-        &self,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    /// Put a key for a property of the selected layer at the playhead, or
+    /// take away the one there.
+    pub(super) fn toggle_key(&mut self, id: NodeId, property: Property, cx: &mut Context<Self>) {
+        self.animation.channel = Channel::Property(property);
+        if self.key_state(id, property).1 {
+            self.remove_channel_key(cx);
+        } else {
+            self.write_key(cx);
+        }
+    }
+
+    /// Key the active channel's current value at the playhead.
+    fn write_key(&mut self, cx: &mut Context<Self>) {
         let Some(page) = self.session.document().page(self.page) else {
-            return div().id("timeline-editor");
+            return;
         };
-        let global_time = self.animation.time_ms.min(page.animation.duration_ms);
-        let active_sequence = self
+        let Some(id) = self.selection else {
+            return;
+        };
+        let evaluated = page.at_time(self.animation.time_ms);
+        let Some(node) = evaluated.node(id).filter(|node| !node.locked) else {
+            return;
+        };
+        let operation = match self.animation.channel {
+            Channel::Property(property) => {
+                self.key_operation(id, property, crate::timeline::value(node, property))
+            }
+            Channel::Shape => {
+                let NodeKind::Path { path } = &node.kind else {
+                    return;
+                };
+                let (sequence, time_ms) = self.playhead(page);
+                Some(morph_operation(
+                    self.page,
+                    id,
+                    sequence,
+                    time_ms,
+                    path.clone(),
+                    self.current_easing(),
+                ))
+            }
+        };
+        if let Some(operation) = operation {
+            self.animation.preview = true;
+            self.animation_command(operation, cx);
+        }
+    }
+
+    /// Follow a drag of the playhead along the ruler.
+    pub(super) fn playhead_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some((left, width)) = self.playhead_drag else {
+            return;
+        };
+        if !event.dragging() {
+            self.playhead_drag = None;
+            return;
+        }
+        self.seek_ruler(f32::from(event.position.x), left, width, cx);
+    }
+
+    /// Show the moment under a position of the ruler.
+    fn seek_ruler(&mut self, x: f32, left: f32, width: f32, cx: &mut Context<Self>) {
+        let Some(page) = self.session.document().page(self.page) else {
+            return;
+        };
+        let (offset, duration) = self
             .animation
             .active_sequence
-            .filter(|id| page.animation.sequence(*id).is_some());
-        let sequence = active_sequence.and_then(|id| page.animation.sequence(id));
-        let timing = active_sequence.and_then(|id| page.animation.sequence_timing(id));
-        let sequence_offset = timing.map_or(0, |(offset, _, _)| offset);
-        let duration = timing.map_or(page.animation.duration_ms, |(_, duration, _)| duration);
-        let parent_duration =
-            timing.map_or(page.animation.duration_ms, |(_, _, duration)| duration);
-        let time = global_time.saturating_sub(sequence_offset).min(duration);
-        let evaluated = page.at_time(global_time);
-        let node = self.selection.and_then(|id| evaluated.node(id));
-        let editable = node.is_some_and(|node| !node.locked);
-        let track = self.selection.and_then(|id| match sequence {
-            Some(sequence) => sequence.track(id, self.animation.channel.property()),
-            None => page.animation.track(id, self.animation.channel.property()),
-        });
-        let key = track.and_then(|track| track.keys.iter().find(|key| key.time_ms == time));
-        let shape = self.animation.channel == Channel::Shape;
-        let morph_track = self.selection.and_then(|id| match sequence {
-            Some(s) => s.morph_tracks.iter().find(|t| t.node == id),
-            None => page.animation.morph_tracks.iter().find(|t| t.node == id),
-        });
-        let morph_key = morph_track.and_then(|t| t.keys.iter().find(|k| k.time_ms == time));
-        let has_key = if shape {
-            morph_key.is_some()
-        } else {
-            key.is_some()
-        };
-        let easing = self.easing_draft.map(|(_, e, _)| e).unwrap_or_else(|| {
-            if shape {
-                morph_key.map_or(self.animation.easing, |k| k.easing)
-            } else {
-                key.map_or(self.animation.easing, |k| k.easing)
-            }
-        });
-        let step = if self.animation.channel.property() == Property::Opacity {
-            0.1
-        } else {
-            10.0
-        };
-        let (parent_offset, parent_duration_for_add) = timing
-            .map(|(offset, duration, _)| (offset, duration))
-            .unwrap_or((0, page.animation.duration_ms));
-        let local_parent_time = global_time
-            .saturating_sub(parent_offset)
-            .min(parent_duration_for_add);
-        let can_add_sequence = parent_duration_for_add > local_parent_time
-            && page.animation.next_sequence_id().is_some();
-        let mut sequence_rows = Vec::new();
-        append_sequence_rows(&page.animation.sequences, 0, &mut sequence_rows);
-        let sequence_items = std::iter::once(FocusItem::Sequence(None))
-            .chain(
-                sequence_rows
-                    .iter()
-                    .map(|(id, _, _)| FocusItem::Sequence(Some(*id))),
-            )
-            .collect();
-        let sequence_controls = self
-            .vertical_list(sequence_items, cx)
+            .and_then(|id| page.animation.sequence_timing(id))
+            .map_or((0, page.animation.duration_ms), |(o, d, _)| (o, d));
+        let time = offset + ruler_time(x, left, width, duration);
+        if time != self.animation.time_ms || !self.animation.preview {
+            self.seek_animation(time, cx);
+        }
+    }
+
+    /// The timeline: transport and ruler, a row per animated property, the
+    /// sequences below and the curve of the selected key at the right.
+    pub(super) fn timeline(
+        &self,
+        mode: LayoutMode,
+        height: f32,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let panel = div()
+            .relative()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .child(
-                button(
-                    ("sequence-select", 0_u64),
-                    strings::MAIN_SEQUENCE,
-                    palette,
-                    active_sequence.is_none(),
-                )
-                .track_focus(&self.item_handle(FocusItem::Sequence(None), cx))
-                .on_click(cx.listener(|this, _, _, cx| this.select_sequence(None, cx))),
-            )
-            .children(sequence_rows.into_iter().map(|(id, name, depth)| {
-                let label = format!("{}{}", "· ".repeat(depth + 1), name);
-                button(
-                    ("sequence-select", id.0),
-                    label,
-                    palette,
-                    active_sequence == Some(id),
-                )
-                .track_focus(&self.item_handle(FocusItem::Sequence(Some(id)), cx))
-                .on_click(cx.listener(move |this, _, _, cx| this.select_sequence(Some(id), cx)))
-            }))
-            .child(command(
-                "sequence-add",
-                Icon::SequenceAdd,
-                strings::ADD_SEQUENCE,
-                can_add_sequence,
-                palette,
-                cx.listener(|this, _, _, cx| this.add_sequence(cx)),
-            ))
-            .child(command(
-                "sequence-remove",
-                Icon::SequenceRemove,
-                strings::REMOVE_SEQUENCE,
-                active_sequence.is_some(),
-                palette,
-                cx.listener(|this, _, _, cx| this.remove_sequence(cx)),
-            ));
-        let transport = row()
-            .child(command(
-                "animation-play",
-                if self.animation.is_playing() {
-                    Icon::Pause
-                } else {
-                    Icon::Play
-                },
-                if self.animation.is_playing() {
-                    strings::PAUSE
-                } else {
-                    strings::PLAY
-                },
-                has_tracks(&page.animation),
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.play_animation(cx);
+            .flex_none()
+            .h(px(height))
+            .bg(rgb(palette.panel))
+            .border_t_1()
+            .border_color(rgb(palette.border));
+        let Some(page) = self.session.document().page(self.page) else {
+            return panel;
+        };
+        let wide = mode == LayoutMode::Wide;
+        let names = if wide { NAMES_WIDE } else { NAMES_NARROW };
+        let (active, time) = self.playhead(page);
+        let sequence = active.and_then(|id| page.animation.sequence(id));
+        let timing = active.and_then(|id| page.animation.sequence_timing(id));
+        let offset = timing.map_or(0, |(offset, _, _)| offset);
+        let duration = timing.map_or(page.animation.duration_ms, |(_, duration, _)| duration);
+        let lines = track_lines(page, sequence, self.selection, self.animation.channel);
+        let shown = if self.animation.preview {
+            time as f32 / duration.max(1) as f32
+        } else {
+            0.0
+        };
+        let ticks = ticks(duration);
+
+        let transport = self.transport(page, time, duration, wide, palette, cx);
+        let area = std::rc::Rc::new(std::cell::Cell::new((0.0_f32, 1.0_f32)));
+        let painted = area.clone();
+        let ruler = div()
+            .id("timeline-ruler")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    let (left, width) = area.get();
+                    this.playhead_drag = Some((left, width));
+                    this.seek_ruler(f32::from(event.position.x), left, width, cx);
                 }),
-            ))
+            )
+            .child(
+                track_area()
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                painted.set((
+                                    f32::from(bounds.origin.x),
+                                    f32::from(bounds.size.width).max(1.0),
+                                ));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .children(ticks.iter().map(|at| {
+                        div()
+                            .absolute()
+                            .left(gpui::relative(*at as f32 / duration.max(1) as f32))
+                            .ml(px(-20.0))
+                            .w(px(40.0))
+                            .top(px(14.0))
+                            .text_center()
+                            .text_size(px(11.0))
+                            .text_color(rgb(palette.text_muted))
+                            .child(at.to_string())
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(gpui::relative(shown))
+                            .ml(px(-22.0))
+                            .top(px(metrics::SPACE_S))
+                            .w(px(44.0))
+                            .h(px(24.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(metrics::RADIUS_FIELD))
+                            .bg(rgb(palette.selected))
+                            .text_color(rgb(palette.selected_text))
+                            .text_size(px(metrics::TEXT_S))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(time.to_string()),
+                    ),
+            );
+        let guides = div()
+            .absolute()
+            .left(px(names))
+            .right_0()
+            .top(px(metrics::BAR_HEIGHT))
+            .bottom_0()
+            .child(track_area().children(ticks.iter().map(|at| {
+                div()
+                    .absolute()
+                    .left(gpui::relative(*at as f32 / duration.max(1) as f32))
+                    .top_0()
+                    .h_full()
+                    .w(px(1.0))
+                    .bg(rgb(palette.border))
+                    .opacity(0.6)
+            })));
+        let playhead = div()
+            .absolute()
+            .left(px(names))
+            .right_0()
+            .top(px(metrics::SPACE_XL))
+            .bottom_0()
+            .child(
+                track_area().child(
+                    div()
+                        .absolute()
+                        .left(gpui::relative(shown))
+                        .ml(px(-1.0))
+                        .top_0()
+                        .h_full()
+                        .w(px(2.0))
+                        .bg(rgb(palette.selected)),
+                ),
+            );
+        let keys = lines
+            .iter()
+            .find(|line| {
+                Some(line.node) == self.selection && line.channel == Some(self.animation.channel)
+            })
+            .map(|line| {
+                line.keys
+                    .iter()
+                    .map(|at| FocusItem::Keyframe(offset.saturating_add(*at)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let empty = if self.selection.is_none() && !has_tracks(&page.animation) {
+            Some(strings::ANIMATION_SELECT)
+        } else if lines.is_empty() {
+            Some(strings::NO_ANIMATIONS)
+        } else {
+            None
+        };
+        let rows =
+            self.vertical_list(keys, cx)
+                .relative()
+                .children(empty.map(|text| {
+                    muted(text, palette)
+                        .px(px(metrics::SPACE_M))
+                        .py(px(metrics::SPACE_S))
+                }))
+                .children(lines.into_iter().map(|line| {
+                    self.track_row(line, names, (offset, duration, time), palette, cx)
+                }));
+        let tracks = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .flex_col()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(guides)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .h(px(metrics::BAR_HEIGHT))
+                            .border_b_1()
+                            .border_color(rgb(palette.border))
+                            .child(
+                                transport
+                                    .flex_none()
+                                    .w(px(names))
+                                    .border_r_1()
+                                    .border_color(rgb(palette.border)),
+                            )
+                            .child(ruler),
+                    )
+                    .child(
+                        div()
+                            .id("timeline-rows")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(rows)
+                            .when(!wide, |this| {
+                                this.child(
+                                    div()
+                                        .flex()
+                                        .justify_center()
+                                        .bg(rgb(palette.panel))
+                                        .child(self.curve_column(page, palette, cx)),
+                                )
+                            }),
+                    )
+                    .when(self.animation.preview, |this| this.child(playhead)),
+            )
+            .child(self.sequence_bar(page, offset, duration, palette, cx));
+        panel
+            .child(tracks)
+            .when(wide, |this| {
+                this.child(
+                    self.curve_column(page, palette, cx)
+                        .h_full()
+                        .border_l_1()
+                        .border_color(rgb(palette.border)),
+                )
+            })
+            .child(self.grip(panels::Panel::Timeline, height, palette, cx))
+    }
+
+    fn transport(
+        &self,
+        page: &Page,
+        time: u32,
+        duration: u32,
+        wide: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let playing = self.animation.is_playing();
+        let global = self.animation.time_ms;
+        let (icon, label) = if playing {
+            (Icon::Pause, strings::PAUSE)
+        } else {
+            (Icon::Play, strings::PLAY)
+        };
+        let play = if has_tracks(&page.animation) {
+            icon_button("animation-play", icon, label, palette, true)
+                .size(px(metrics::TOOL))
+                .on_click(cx.listener(|this, _, _, cx| this.play_animation(cx)))
+                .into_any_element()
+        } else {
+            command("animation-play", icon, label, false, palette, |_, _, _| {})
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .px(px(metrics::SPACE_XS))
+            .child(play)
+            .when(wide, |this| {
+                this.child(
+                    icon_button(
+                        "time-back",
+                        Icon::ChevronLeft,
+                        strings::TIME_BACK,
+                        palette,
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.seek_animation(global.saturating_sub(100), cx);
+                    })),
+                )
+                .child(
+                    icon_button(
+                        "time-forward",
+                        Icon::ChevronRight,
+                        strings::TIME_FORWARD,
+                        palette,
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.seek_animation(global.saturating_add(100), cx);
+                    })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .gap(px(metrics::SPACE_XS))
+                        .pl(px(metrics::SPACE_XS))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(time.to_string()),
+                        )
+                        .child(muted(strings::of_duration(duration), palette)),
+                )
+            })
             .child(
                 icon_button(
                     "animation-base",
@@ -786,135 +1113,265 @@ impl Shell {
                     this.redraw(cx);
                 })),
             )
-            .child(
-                icon_button(
-                    "time-back",
-                    Icon::ChevronLeft,
-                    strings::TIME_BACK,
-                    palette,
-                    false,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.seek_animation(global_time.saturating_sub(100), cx)
-                })),
-            )
-            .child(
-                icon_button(
-                    "time-forward",
-                    Icon::ChevronRight,
-                    strings::TIME_FORWARD,
-                    palette,
-                    false,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.seek_animation(global_time.saturating_add(100), cx)
-                })),
-            )
-            .child(muted(strings::animation_time(time, duration), palette));
-        let ruler = row().children((0..=4_u32).map(|index| {
-            let local_at = duration * index / 4;
-            let at = sequence_offset.saturating_add(local_at);
-            button(
-                ("time-mark", index),
-                strings::milliseconds(local_at),
-                palette,
-                self.animation.preview && time == local_at,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.seek_animation(at, cx)))
-        }));
-        let current_sequence_offset = sequence.map_or(0, |sequence| sequence.offset_ms);
-        let duration_less = smaller_duration(duration);
-        let duration_maximum = if active_sequence.is_some() {
-            parent_duration.saturating_sub(current_sequence_offset)
-        } else {
-            MAX_DURATION_MS
+    }
+
+    /// A layer's heading, or one of its properties with its keys.
+    fn track_row(
+        &self,
+        line: TrackLine,
+        names: f32,
+        (offset, duration, time): (u32, u32, u32),
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let node = line.node;
+        let selected = self.selection == Some(node);
+        let Some(channel) = line.channel else {
+            return div()
+                .id(("track-layer", node.0))
+                .flex()
+                .items_center()
+                .h(px(TRACK_HEIGHT))
+                .px(px(metrics::SPACE_M))
+                .bg(rgb(palette.row))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .child(div().min_w_0().truncate().child(line.name))
+                .on_click(cx.listener(move |this, _, _, cx| this.select_layer(node, cx)))
+                .into_any_element();
         };
-        let duration_more = larger_duration(duration, duration_maximum);
-        let duration_row = row()
-            .child(muted(strings::DURATION, palette))
+        let active = selected && self.animation.channel == channel;
+        let label = match channel {
+            Channel::Property(property) => strings::property_label(property),
+            Channel::Shape => strings::SHAPE_CHANNEL,
+        };
+        let at = |time: u32| time as f32 / duration.max(1) as f32;
+        let span = line.keys.first().zip(line.keys.last());
+        let name = SharedString::from(format!("track-{}-{label}", node.0));
+        let keys = line
+            .keys
+            .iter()
+            .map(|key| {
+                let moment = offset.saturating_add(*key);
+                let current = self.animation.preview && *key == time;
+                div()
+                    .id((name.clone(), *key as usize))
+                    .absolute()
+                    .left(gpui::relative(at(*key)))
+                    .ml(px(-KEY / 2.0))
+                    .top(px((TRACK_HEIGHT - KEY) / 2.0))
+                    .size(px(KEY))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics::SPACE_XS))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .cursor_pointer()
+                    // Only the active row's keys take part in the keyboard list.
+                    .when(active, |this| {
+                        this.track_focus(&self.item_handle(FocusItem::Keyframe(moment), cx))
+                            .focus(|style| style.border_color(rgb(palette.focus_ring)))
+                    })
+                    // A solid key under the outline hides the bar behind it.
+                    .child(
+                        icon_image(
+                            Icon::KeyFull,
+                            if current {
+                                palette.accent
+                            } else {
+                                palette.panel
+                            },
+                        )
+                        .absolute()
+                        .size(px(KEY - 6.0)),
+                    )
+                    .child(
+                        icon_image(Icon::KeyEmpty, palette.accent)
+                            .absolute()
+                            .size(px(KEY - 6.0)),
+                    )
+                    .tooltip(tooltip(strings::milliseconds(*key), palette))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selection = Some(node);
+                        this.animation.channel = channel;
+                        this.seek_animation(moment, cx);
+                    }))
+            })
+            .collect::<Vec<_>>();
+        div()
+            .flex()
+            .h(px(TRACK_HEIGHT))
+            .child(
+                div()
+                    .id(name.clone())
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .w(px(names))
+                    .pl(px(metrics::SPACE_L))
+                    .cursor_pointer()
+                    .when(active, |this| {
+                        this.bg(rgb(palette.selected_soft))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .when(!active, |this| {
+                        this.child(motion::hover(palette.hover, 0.0))
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.animation.channel = channel;
+                        this.animation.pause();
+                        this.select_layer(node, cx);
+                    })),
+            )
+            .child(
+                div().relative().flex_1().min_w_0().h_full().child(
+                    track_area()
+                        .children(span.map(|(first, last)| {
+                            div()
+                                .absolute()
+                                .left(gpui::relative(at(*first)))
+                                .w(gpui::relative(at(*last) - at(*first)))
+                                .top(px(TRACK_HEIGHT / 2.0 - 2.0))
+                                .h(px(4.0))
+                                .bg(rgb(palette.accent))
+                                .opacity(0.45)
+                        }))
+                        .children(keys),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// Sequences, their duration and the keys of the active property.
+    fn sequence_bar(
+        &self,
+        page: &Page,
+        offset: u32,
+        duration: u32,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self
+            .animation
+            .active_sequence
+            .filter(|id| page.animation.sequence(*id).is_some());
+        let mut rows = vec![];
+        append_sequence_rows(&page.animation.sequences, 0, &mut rows);
+        let choices: Vec<(Option<SequenceId>, String)> =
+            std::iter::once((None, strings::MAIN_SEQUENCE.to_owned()))
+                .chain(
+                    rows.into_iter().map(|(id, name, depth)| {
+                        (Some(id), format!("{}{name}", "· ".repeat(depth)))
+                    }),
+                )
+                .collect();
+        let items = choices
+            .iter()
+            .map(|(id, _)| FocusItem::Sequence(*id))
+            .collect();
+        let local = self.animation.time_ms.saturating_sub(offset).min(duration);
+        let can_add = duration > local && page.animation.next_sequence_id().is_some();
+        let sequences = self
+            .tab_list(items, cx)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.0))
+            .children(choices.into_iter().map(|(id, name)| {
+                let chosen = active == id;
+                control(("sequence", id.map_or(0, |id| id.0)), palette, false)
+                    .text_size(px(metrics::TEXT_S))
+                    .when(chosen, |this| {
+                        this.bg(rgb(palette.selected_soft))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .child(name)
+                    .track_focus(&self.item_handle(FocusItem::Sequence(id), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_sequence(id, cx)))
+            }))
             .child(command(
+                "sequence-add",
+                Icon::SequenceAdd,
+                strings::ADD_SEQUENCE,
+                can_add,
+                palette,
+                cx.listener(|this, _, _, cx| this.add_sequence(cx)),
+            ))
+            .child(command(
+                "sequence-remove",
+                Icon::SequenceRemove,
+                strings::REMOVE_SEQUENCE,
+                active.is_some(),
+                palette,
+                cx.listener(|this, _, _, cx| this.remove_sequence(cx)),
+            ));
+
+        let own_offset = active
+            .and_then(|id| page.animation.sequence(id))
+            .map_or(0, |sequence| sequence.offset_ms);
+        let longest = active
+            .and_then(|id| page.animation.sequence_timing(id))
+            .map_or(MAX_DURATION_MS, |(_, _, parent)| {
+                parent.saturating_sub(own_offset)
+            });
+        let resize = |id, icon, label, wanted: u32, cx: &mut Context<Self>| {
+            command(
+                id,
+                icon,
+                label,
+                wanted != duration,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    let operation = match active {
+                        Some(sequence) => Operation::SetSequenceTiming {
+                            page: this.page,
+                            sequence,
+                            offset_ms: own_offset,
+                            duration_ms: wanted,
+                        },
+                        None => Operation::SetDuration {
+                            page: this.page,
+                            duration_ms: wanted,
+                        },
+                    };
+                    this.animation_command(operation, cx);
+                }),
+            )
+        };
+        let length = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .text_size(px(metrics::TEXT_S))
+            .child(muted(strings::DURATION, palette).pr(px(metrics::SPACE_XS)))
+            .child(resize(
                 "duration-less",
                 Icon::Minus,
                 strings::DURATION_LESS,
-                duration_less < duration,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    let operation = match this.animation.active_sequence {
-                        Some(sequence) => Operation::SetSequenceTiming {
-                            page: this.page,
-                            sequence,
-                            offset_ms: current_sequence_offset,
-                            duration_ms: duration_less,
-                        },
-                        None => Operation::SetDuration {
-                            page: this.page,
-                            duration_ms: duration_less,
-                        },
-                    };
-                    this.animation_command(operation, cx);
-                }),
+                smaller_duration(duration),
+                cx,
             ))
-            .child(command(
+            .child(strings::milliseconds(duration))
+            .child(resize(
                 "duration-more",
                 Icon::Plus,
                 strings::DURATION_MORE,
-                duration_more > duration,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    let operation = match this.animation.active_sequence {
-                        Some(sequence) => Operation::SetSequenceTiming {
-                            page: this.page,
-                            sequence,
-                            offset_ms: current_sequence_offset,
-                            duration_ms: duration_more,
-                        },
-                        None => Operation::SetDuration {
-                            page: this.page,
-                            duration_ms: duration_more,
-                        },
-                    };
-                    this.animation_command(operation, cx);
-                }),
+                larger_duration(duration, longest),
+                cx,
             ));
-        let properties = row().children(Property::ALL.into_iter().enumerate().map(
-            |(index, property)| {
-                button(
-                    ("animation-property", index),
-                    strings::property_label(property),
-                    palette,
-                    self.animation.channel == Channel::Property(property),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.animation.channel = Channel::Property(property);
-                    this.animation.pause();
-                    this.redraw(cx);
-                }))
-            },
-        ));
-        let properties = properties.when(
-            node.is_some_and(|n| matches!(n.kind, NodeKind::Path { .. })),
-            |row| {
-                row.child(
-                    button("animation-shape", strings::SHAPE_CHANNEL, palette, shape).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.animation.channel = Channel::Shape;
-                            this.animation.pause();
-                            this.redraw(cx);
-                        }),
-                    ),
-                )
-            },
-        );
-        let value_label = node.map_or_else(
-            || strings::ANIMATION_SELECT.to_owned(),
-            |node| {
-                strings::animation_value(
-                    &node.name,
-                    crate::timeline::value(node, self.animation.channel.property()),
-                )
-            },
-        );
-        let editor = row()
+
+        let editable = self
+            .selection
+            .and_then(|id| page.node(id))
+            .is_some_and(|node| !node.locked);
+        let has_key = self.key_at_playhead();
+        let shape = self.animation.channel == Channel::Shape;
+        let keys = div()
+            .flex()
+            .flex_none()
             .child(command(
                 "key-write",
                 Icon::Key,
@@ -927,44 +1384,8 @@ impl Shell {
                 },
                 editable,
                 palette,
-                cx.listener(|this, _, _, cx| this.write_key(0.0, false, cx)),
+                cx.listener(|this, _, _, cx| this.write_key(cx)),
             ))
-            .child(command(
-                "key-less",
-                Icon::Minus,
-                strings::VALUE_LESS,
-                editable && !shape,
-                palette,
-                cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.write_key(
-                        -step / if event.modifiers().shift { 10.0 } else { 1.0 },
-                        false,
-                        cx,
-                    )
-                }),
-            ))
-            .child(command(
-                "key-more",
-                Icon::Plus,
-                strings::VALUE_MORE,
-                editable && !shape,
-                palette,
-                cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.write_key(
-                        step / if event.modifiers().shift { 10.0 } else { 1.0 },
-                        false,
-                        cx,
-                    )
-                }),
-            ))
-            .child(text_command(
-                "key-easing",
-                strings::easing_label(easing),
-                editable,
-                palette,
-                cx.listener(|this, _, _, cx| this.write_key(0.0, true, cx)),
-            ))
-            .child(self.curve_editor(easing, editable, palette, cx))
             .child(command(
                 "key-remove",
                 Icon::KeyOff,
@@ -973,71 +1394,93 @@ impl Shell {
                 palette,
                 cx.listener(|this, _, _, cx| this.remove_channel_key(cx)),
             ));
-        // Key buttons show their time (and value for numeric channels) as text.
-        let key_items: Vec<(u32, String)> = if shape {
-            morph_track
-                .into_iter()
-                .flat_map(|t| {
-                    t.keys
-                        .iter()
-                        .map(|k| (k.time_ms, strings::milliseconds(k.time_ms)))
-                })
-                .collect()
-        } else {
-            track
-                .into_iter()
-                .flat_map(|t| {
-                    t.keys
-                        .iter()
-                        .map(|k| (k.time_ms, strings::key_label(k.time_ms, k.value)))
-                })
-                .collect()
-        };
-        let keys = self
-            .vertical_list(
-                key_items
-                    .iter()
-                    .map(|(t, _)| FocusItem::Keyframe(sequence_offset.saturating_add(*t)))
-                    .collect(),
-                cx,
-            )
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .children(key_items.into_iter().map(|(local_at, label)| {
-                let at = sequence_offset.saturating_add(local_at);
-                button(("key-at", local_at), label, palette, time == local_at)
-                    .track_focus(&self.item_handle(FocusItem::Keyframe(at), cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.seek_animation(at, cx)))
-            }));
         div()
-            .id("timeline-editor")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(px(metrics::SPACE_S))
+            .id("sequence-bar")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(metrics::SPACE_M))
+            .h(px(36.0))
+            .px(px(metrics::SPACE_S))
+            .overflow_x_scroll()
+            .bg(rgb(palette.panel))
+            .border_t_1()
+            .border_color(rgb(palette.border))
+            .child(sequences)
+            .child(keys)
+            .child(length)
+    }
+
+    /// Whether the active channel has a key at the playhead.
+    fn key_at_playhead(&self) -> bool {
+        let (Some(page), Some(id)) = (self.session.document().page(self.page), self.selection)
+        else {
+            return false;
+        };
+        match self.animation.channel {
+            Channel::Property(property) => self.key_state(id, property).1,
+            Channel::Shape => {
+                let (sequence, time) = self.playhead(page);
+                let tracks = sequence
+                    .and_then(|id| page.animation.sequence(id))
+                    .map_or(&page.animation.morph_tracks, |s| &s.morph_tracks);
+                tracks
+                    .iter()
+                    .any(|t| t.node == id && t.keys.iter().any(|key| key.time_ms == time))
+            }
+        }
+    }
+
+    /// The curve towards the next key.
+    fn curve_column(&self, page: &Page, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let easing = self
+            .easing_draft
+            .map_or_else(|| self.current_easing(), |(_, easing, _)| easing);
+        let editable = self
+            .selection
+            .and_then(|id| page.node(id))
+            .is_some_and(|node| !node.locked);
+        div()
             .flex()
             .flex_col()
-            .gap(px(metrics::SPACE_XS))
-            .child(sequence_controls)
-            .child(transport)
-            .child(ruler)
-            .child(duration_row)
-            .child(properties)
-            .child(muted(value_label, palette).truncate())
-            .child(editor)
-            .child(keys)
-            .child(muted(
-                if shape {
-                    strings::SHAPE_HINT
-                } else if !has_tracks(&page.animation) {
-                    strings::NO_ANIMATIONS
-                } else {
-                    strings::ANIMATION_HINT
+            .flex_none()
+            .w(px(CURVE_WIDTH))
+            .px(px(metrics::SPACE_M + metrics::SPACE_XS))
+            .pt(px(metrics::SPACE_S))
+            .pb(px(metrics::SPACE_S))
+            .gap(px(metrics::SPACE_S))
+            .bg(rgb(palette.panel))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        muted(strings::CURVE, palette)
+                            .text_size(px(metrics::TEXT_S))
+                            .font_weight(gpui::FontWeight::SEMIBOLD),
+                    )
+                    .child(if editable {
+                        control("key-easing", palette, false)
+                            .bg(rgb(palette.well))
+                            .child(strings::easing_label(easing))
+                            .tooltip(tooltip(strings::CHANGE_EASING, palette))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.commit_easing(this.current_easing().next(), cx);
+                            }))
+                            .into_any_element()
+                    } else {
+                        muted(strings::easing_label(easing), palette).into_any_element()
+                    }),
+            )
+            .child(self.curve_editor(easing, editable, palette, cx))
+            .when(
+                self.animation.channel == Channel::Shape && self.key_at_playhead(),
+                |this| {
+                    this.child(muted(strings::SHAPE_HINT, palette).text_size(px(metrics::TEXT_S)))
                 },
-                palette,
-            ))
+            )
     }
 }
 
@@ -1062,6 +1505,50 @@ mod tests {
                 easing: Easing::Linear,
             }],
         }
+    }
+
+    #[test]
+    fn rows_list_animated_layers_and_the_selected_property() {
+        let mut document = sample_document();
+        document.pages[0].animation = Animation::default();
+        let page = &mut document.pages[0];
+        let (first, last) = (page.nodes[0].id, page.nodes.last().expect("nodes").id);
+        assert!(track_lines(page, None, None, Channel::Shape).is_empty());
+        page.animation.tracks.push(designer_core::Track {
+            node: first,
+            property: Property::X,
+            keys: Vec::new(),
+        });
+        let channel = Channel::Property(Property::Opacity);
+        let lines = track_lines(page, None, Some(last), channel);
+        let shown: Vec<_> = lines.iter().map(|l| (l.node, l.channel)).collect();
+        if first != last {
+            // Topmost first, as in the layer list.
+            assert_eq!(
+                shown,
+                [
+                    (last, None),
+                    (last, Some(channel)),
+                    (first, None),
+                    (first, Some(Channel::Property(Property::X))),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn the_ruler_marks_round_times_and_maps_positions_back() {
+        assert_eq!(
+            ticks(2000),
+            [0, 250, 500, 750, 1000, 1250, 1500, 1750, 2000]
+        );
+        assert_eq!(ticks(300), [0, 50, 100, 150, 200, 250, 300]);
+        assert!(ticks(MAX_DURATION_MS).len() <= 9);
+        assert!(!ticks(1).is_empty());
+        assert_eq!(ruler_time(100.0, 100.0, 400.0, 2000), 0);
+        assert_eq!(ruler_time(300.0, 100.0, 400.0, 2000), 1000);
+        assert_eq!(ruler_time(-50.0, 100.0, 400.0, 2000), 0);
+        assert_eq!(ruler_time(9000.0, 100.0, 400.0, 2000), 2000);
     }
 
     #[test]

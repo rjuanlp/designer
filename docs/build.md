@@ -50,17 +50,17 @@ Launch options set the initial state, mainly for screenshots:
 | Option | Meaning |
 | --- | --- |
 | `--size 1440x900` | Window size in logical pixels, at least 390x560. |
-| `--screen NAME` | `documents`, `design`, `preview`, `import` or `preferences`. |
+| `--screen NAME` | A mode (`design`, `animate` or `preview`) or a window over it (`documents`, `import` or `settings`). |
 | `--page N` | Zero-based page index. |
 | `--select ID` | Node id to select on that page. |
 | `--panel NAME` | `layers`, `canvas` or `inspector`; used below 760 logical pixels of width. |
-| `--timeline` | Start with the timeline expanded. |
+| `--timeline` | Start in the animate mode, as `--screen animate`. |
 | `--light` | Start with the light theme. |
 | `--open FILE.dsg` | Open a local document instead of the sample. |
 
 Keyboard: Tab and Shift+Tab move focus, Enter or Space activates the focused
 control. Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+O opens, Ctrl+Z undoes,
-Ctrl+Y or Ctrl+Shift+Z redoes, Escape cancels a drag. Ctrl+T toggles the timeline and Ctrl+Shift+L switches theme.
+Ctrl+Y or Ctrl+Shift+Z redoes, Escape cancels a drag. Ctrl+T switches between designing and animating and Ctrl+Shift+L switches theme.
 Arrow Up/Down changes the active list selection, while Home/End jump to its
 first/last item. This covers layers, recent documents, prototype states, and
 timeline sequences/keyframes after selecting one of those timeline rows.

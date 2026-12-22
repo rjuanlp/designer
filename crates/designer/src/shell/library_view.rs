@@ -57,7 +57,7 @@ fn scan(
 impl Shell {
     /// Keep one name field (and, for colors, one hex field) per style.
     pub(super) fn sync_style_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.screen != Screen::Design || !self.components_open {
+        if !self.screen.edits() || !self.components_open {
             self.style_fields.clear();
             return;
         }
@@ -209,23 +209,36 @@ impl Shell {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .justify_between()
                     .min_h(px(metrics::BAR_HEIGHT))
-                    .pl(px(metrics::SPACE_M))
-                    .pr(px(metrics::SPACE_S))
+                    .id("components-toggle")
+                    .tab_index(0)
+                    .relative()
+                    .px(px(metrics::SPACE_M))
+                    .gap(px(metrics::SPACE_S))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .cursor_pointer()
+                    .focus(|style| style.border_color(rgb(palette.focus_ring)))
+                    .child(motion::hover(palette.hover, 0.0))
+                    .child(icon_image(Icon::Component, palette.text))
                     .child(
                         div()
-                            .text_size(px(metrics::TEXT_S))
+                            .flex_1()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.text_muted))
                             .child(strings::COMPONENTS),
                     )
-                    .child(
-                        icon_button("components-toggle", Icon::Component, label, palette, open)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_components(window, cx);
-                            })),
-                    ),
+                    .child(icon_image(
+                        if open {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronUp
+                        },
+                        palette.text_muted,
+                    ))
+                    .tooltip(tooltip(label, palette))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_components(window, cx);
+                    })),
             )
             .when(open, |this| {
                 this.child(

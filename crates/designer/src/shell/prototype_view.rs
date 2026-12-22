@@ -1,0 +1,566 @@
+//! The prototype mode: the page's states, a layer's interactions and what
+//! each state changes.
+
+use super::*;
+use crate::inspector::{Field, number};
+use designer_core::Prototype;
+
+/// Change of duration per click, in milliseconds.
+const DURATION_STEP: u32 = 50;
+
+/// What tells one interaction from another: layer, state and event.
+pub(super) type InteractionKey = (NodeId, PrototypeStateId, PrototypeTrigger);
+
+fn key(transition: &PrototypeTransition) -> InteractionKey {
+    (transition.node, transition.from, transition.trigger)
+}
+
+/// Name of a state; the initial one is named by the interface.
+fn state_name(prototype: &Prototype, id: PrototypeStateId) -> String {
+    if id == INITIAL_STATE {
+        return strings::PREVIEW_INITIAL.to_owned();
+    }
+    prototype
+        .state(id)
+        .map(|state| state.name.clone())
+        .unwrap_or_default()
+}
+
+/// What a state changes in a layer, each with the field that undoes it.
+fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
+    let mut list = Vec::new();
+    if let Some(bounds) = change.bounds {
+        let base = node.bounds;
+        let moved: Vec<String> = [
+            (strings::POSITION_X, base.x, bounds.x),
+            (strings::POSITION_Y, base.y, bounds.y),
+            (strings::WIDTH, base.width, bounds.width),
+            (strings::HEIGHT, base.height, bounds.height),
+        ]
+        .into_iter()
+        .filter(|(_, from, to)| from != to)
+        .map(|(label, from, to)| format!("{label} {} → {}", number(from), number(to)))
+        .collect();
+        list.push((Field::X, moved.join(", ")));
+    }
+    if let Some(opacity) = change.opacity {
+        list.push((
+            Field::Opacity,
+            format!(
+                "{} {} → {} %",
+                strings::OPACITY,
+                number(node.opacity * 100.0),
+                number(opacity * 100.0)
+            ),
+        ));
+    }
+    if let Some(fill) = change.fill {
+        let value = match fill {
+            FillOverride::Set(color) => format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b),
+            FillOverride::Clear => strings::NO_FILL_VALUE.to_owned(),
+        };
+        list.push((Field::Fill, format!("{} {value}", strings::FILL)));
+    }
+    if let Some(visible) = change.visible {
+        let value = if visible { strings::YES } else { strings::NO };
+        list.push((Field::Visible, format!("{} {value}", strings::VISIBLE)));
+    }
+    list
+}
+
+impl Shell {
+    /// Change the prototype as one step, staying in the state shown.
+    fn edit_prototype(&mut self, change: impl FnOnce(&mut Prototype), cx: &mut Context<Self>) {
+        let state = self.prototype_preview.state();
+        let Some(page) = self.session.document().page(self.page) else {
+            return;
+        };
+        let mut prototype = page.prototype.clone();
+        change(&mut prototype);
+        self.status = self
+            .session
+            .apply(&[Operation::SetPrototype {
+                page: self.page,
+                prototype,
+            }])
+            .err()
+            .map(|error| strings::change_failed(&error).into());
+        self.reset_prototype_preview();
+        if let Some(page) = self.session.document().page(self.page) {
+            self.prototype_preview.select_state(page, state);
+        }
+        self.redraw(cx);
+    }
+
+    fn edit_interaction(
+        &mut self,
+        which: InteractionKey,
+        change: impl FnOnce(&mut PrototypeTransition),
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_prototype(
+            |prototype| {
+                if let Some(found) = prototype.transitions.iter_mut().find(|t| key(t) == which) {
+                    change(found);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn try_interaction(&mut self, which: InteractionKey, cx: &mut Context<Self>) {
+        let Some(page) = self.session.document().page(self.page) else {
+            return;
+        };
+        if let Some(found) = page.prototype.transitions.iter().find(|t| key(t) == which) {
+            self.prototype_preview.play(page, found, Instant::now());
+            self.redraw(cx);
+        }
+    }
+
+    /// The states of the page, in the place of the pages.
+    pub(super) fn states_section(
+        &self,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let height = self.panel_size(panels::Panel::Pages, window);
+        let empty = Prototype::default();
+        let prototype = self
+            .session
+            .document()
+            .page(self.page)
+            .map_or(&empty, |page| &page.prototype);
+        let current = self.prototype_preview.state();
+        let can_add = self.selection.is_some() && prototype.states.len() < MAX_PROTOTYPE_STATES;
+        let rows = prototype
+            .states
+            .iter()
+            .map(|state| {
+                let id = state.id;
+                let active = current == id;
+                list_row(("prototype-state", id.0), palette, active)
+                    .track_focus(&self.item_handle(FocusItem::State(id), cx))
+                    .mx(px(metrics::SPACE_S))
+                    .gap(px(metrics::SPACE_S))
+                    .when(active, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(metrics::SPACE_S))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(rgb(if active {
+                                palette.accent
+                            } else {
+                                palette.text_muted
+                            }))
+                            .when(active, |this| this.bg(rgb(palette.accent))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(state_name(prototype, id)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_prototype_state(id, cx);
+                    }))
+            })
+            .collect::<Vec<_>>();
+        let items = prototype
+            .states
+            .iter()
+            .map(|state| FocusItem::State(state.id))
+            .collect();
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .pr(px(metrics::SPACE_XS))
+                    .child(section_title(strings::PROTOTYPE_STATES, palette))
+                    .child(
+                        div()
+                            .flex()
+                            .child(command(
+                                "state-add",
+                                Icon::Plus,
+                                strings::CREATE_CLICK_STATE,
+                                can_add,
+                                palette,
+                                cx.listener(|this, _, _, cx| {
+                                    this.create_prototype_state(PrototypeTrigger::Click, cx);
+                                }),
+                            ))
+                            .child(command(
+                                "state-remove",
+                                Icon::Trash,
+                                strings::REMOVE_PROTOTYPE_STATE,
+                                current != INITIAL_STATE,
+                                palette,
+                                cx.listener(|this, _, _, cx| {
+                                    let state = this.prototype_preview.state();
+                                    this.remove_prototype_state(state, cx);
+                                }),
+                            )),
+                    ),
+            )
+            .child(
+                self.vertical_list(items, cx).child(
+                    div()
+                        .id("state-rows")
+                        .flex()
+                        .flex_col()
+                        .h(px(height))
+                        .overflow_y_scroll()
+                        .children(rows),
+                ),
+            )
+            .child(self.grip(panels::Panel::Pages, height, palette, cx))
+    }
+
+    /// The selected layer's interactions and what the state shown changes.
+    pub(super) fn prototype_sections(
+        &self,
+        node: Option<&Node>,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(page) = self.session.document().page(self.page) else {
+            return Vec::new();
+        };
+        let prototype = &page.prototype;
+        let mut sections = Vec::new();
+        if let Some(node) = node {
+            let own: Vec<&PrototypeTransition> = prototype
+                .transitions
+                .iter()
+                .filter(|transition| transition.node == node.id)
+                .collect();
+            let open = own
+                .iter()
+                .map(|transition| key(transition))
+                .find(|which| Some(*which) == self.interaction)
+                .or(own.first().map(|transition| key(transition)));
+            let can_add = prototype.states.len() < MAX_PROTOTYPE_STATES;
+            let add = |id, icon, label, trigger, cx: &mut Context<Self>| {
+                command(
+                    id,
+                    icon,
+                    label,
+                    can_add,
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.create_prototype_state(trigger, cx)),
+                )
+            };
+            let actions = div()
+                .flex()
+                .child(add(
+                    "prototype-create-hover",
+                    Icon::PointerHover,
+                    strings::CREATE_HOVER_STATE,
+                    PrototypeTrigger::Hover,
+                    cx,
+                ))
+                .child(add(
+                    "prototype-create-click",
+                    Icon::PointerClick,
+                    strings::CREATE_CLICK_STATE,
+                    PrototypeTrigger::Click,
+                    cx,
+                ))
+                .into_any_element();
+            let mut rows: Vec<AnyElement> = own
+                .iter()
+                .enumerate()
+                .map(|(index, transition)| {
+                    let chosen = open == Some(key(transition));
+                    self.interaction_row(index, transition, prototype, chosen, palette, cx)
+                })
+                .collect();
+            if rows.is_empty() {
+                rows.push(muted(strings::NO_INTERACTIONS, palette).into_any_element());
+            }
+            if let Some(which) = open {
+                rows.push(
+                    control("try-interaction", palette, true)
+                        .justify_center()
+                        .gap(px(metrics::SPACE_S))
+                        .h(px(36.0))
+                        .rounded(px(7.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(icon_image(Icon::Play, palette.selected_text))
+                        .child(strings::TRY_INTERACTION)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.try_interaction(which, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            sections.push(inspector_view::section(
+                strings::INTERACTIONS,
+                Some(actions),
+                rows,
+                palette,
+            ));
+        }
+        let current = self.prototype_preview.state();
+        if let Some(state) = prototype
+            .state(current)
+            .filter(|state| state.id != INITIAL_STATE)
+        {
+            let mut rows = Vec::new();
+            for change in &state.overrides {
+                let Some(node) = page.node(change.node) else {
+                    continue;
+                };
+                for (field, summary) in changes(node, change) {
+                    rows.push(self.change_row(node, field, summary, palette, cx));
+                }
+            }
+            if rows.is_empty() {
+                rows.push(muted(strings::NO_CHANGES, palette).into_any_element());
+            }
+            sections.push(inspector_view::section(
+                strings::changes_in(&state_name(prototype, current)),
+                None,
+                rows,
+                palette,
+            ));
+        }
+        sections
+    }
+
+    fn interaction_row(
+        &self,
+        index: usize,
+        transition: &PrototypeTransition,
+        prototype: &Prototype,
+        open: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let which = key(transition);
+        let duration = transition.duration_ms;
+        let icon = match transition.trigger {
+            PrototypeTrigger::Click => Icon::PointerClick,
+            PrototypeTrigger::Hover | PrototypeTrigger::HoverLeave => Icon::PointerHover,
+        };
+        let longest = designer_core::MAX_DURATION_MS;
+        let step = |id, icon, label, wanted: u32, cx: &mut Context<Self>| {
+            command(
+                id,
+                icon,
+                label,
+                wanted != duration,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.edit_interaction(which, |found| found.duration_ms = wanted, cx);
+                }),
+            )
+        };
+        let shorter = duration.saturating_sub(DURATION_STEP).max(DURATION_STEP);
+        let details = open.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(metrics::SPACE_XS))
+                .px(px(metrics::SPACE_S))
+                .pb(px(metrics::SPACE_S))
+                .child(step(
+                    ("transition-shorter", index),
+                    Icon::Minus,
+                    strings::TRANSITION_SHORTER,
+                    shorter.min(duration),
+                    cx,
+                ))
+                .child(step(
+                    ("transition-longer", index),
+                    Icon::Plus,
+                    strings::TRANSITION_LONGER,
+                    (duration + DURATION_STEP).min(longest),
+                    cx,
+                ))
+                .child(
+                    control(("transition-easing", index), palette, false)
+                        .flex_1()
+                        .min_w_0()
+                        .justify_center()
+                        .bg(rgb(palette.panel))
+                        .child(strings::easing_label(transition.easing))
+                        .tooltip(tooltip(strings::TRANSITION_EASING, palette))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.edit_interaction(
+                                which,
+                                |found| found.easing = found.easing.next(),
+                                cx,
+                            );
+                        })),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(metrics::RADIUS))
+            .when(open, |this| this.bg(rgb(palette.selected_soft)))
+            .child(
+                control(("interaction", index), palette, false)
+                    .h(px(48.0))
+                    .gap(px(metrics::SPACE_S))
+                    .child(icon_image(
+                        icon,
+                        if open {
+                            palette.accent
+                        } else {
+                            palette.text_muted
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(strings::trigger_label(transition.trigger)),
+                            )
+                            .child(
+                                muted(
+                                    strings::from_to(
+                                        &state_name(prototype, transition.from),
+                                        &state_name(prototype, transition.to),
+                                    ),
+                                    palette,
+                                )
+                                .truncate()
+                                .text_size(px(metrics::TEXT_S)),
+                            ),
+                    )
+                    .child(
+                        muted(strings::milliseconds(duration), palette)
+                            .flex_none()
+                            .text_size(px(metrics::TEXT_S)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.interaction = Some(which);
+                        cx.notify();
+                    })),
+            )
+            .children(details)
+            .into_any_element()
+    }
+
+    fn change_row(
+        &self,
+        node: &Node,
+        field: Field,
+        summary: String,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = node.id;
+        let name = SharedString::from(format!("change-{}-{}", id.0, field as u64));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .child(
+                control(name, palette, false)
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(metrics::SPACE_S))
+                    .child(div().flex_1().min_w_0().truncate().child(node.name.clone()))
+                    .child(
+                        muted(summary, palette)
+                            .max_w(px(150.0))
+                            .truncate()
+                            .text_size(px(metrics::TEXT_S)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_layer(id, cx))),
+            )
+            .child(command(
+                SharedString::from(format!("undo-change-{}-{}", id.0, field as u64)),
+                Icon::Reset,
+                strings::REMOVE_CHANGE,
+                !node.locked,
+                palette,
+                cx.listener(move |this, _, _, cx| this.remove_change(id, field, cx)),
+            ))
+            .into_any_element()
+    }
+
+    /// Give a property of the state shown its base value again.
+    fn remove_change(&mut self, id: NodeId, field: Field, cx: &mut Context<Self>) {
+        let state = self.prototype_preview.state();
+        self.edit_prototype(
+            |prototype| {
+                let Some(state) = prototype.states.iter_mut().find(|s| s.id == state) else {
+                    return;
+                };
+                if let Some(change) = state.overrides.iter_mut().find(|c| c.node == id) {
+                    match field {
+                        Field::Fill => change.fill = None,
+                        Field::Opacity => change.opacity = None,
+                        Field::Visible => change.visible = None,
+                        _ => change.bounds = None,
+                    }
+                }
+                state.overrides.retain(|change| {
+                    change.bounds.is_some()
+                        || change.fill.is_some()
+                        || change.opacity.is_some()
+                        || change.visible.is_some()
+                });
+            },
+            cx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_change_of_a_state_is_told_with_its_values() {
+        let mut node = sample_document().pages[0].nodes[0].clone();
+        node.bounds = Rect::new(948.0, 0.0, 300.0, 600.0);
+        node.opacity = 1.0;
+        let change = NodeOverride {
+            node: node.id,
+            bounds: Some(Rect::new(590.0, 0.0, 300.0, 600.0)),
+            fill: Some(FillOverride::Set(Color::rgb(255, 0, 16))),
+            opacity: Some(0.45),
+            visible: Some(false),
+        };
+        assert_eq!(
+            changes(&node, &change),
+            [
+                (Field::X, "X 948 → 590".to_owned()),
+                (Field::Opacity, "Opacidad 100 → 45 %".to_owned()),
+                (Field::Fill, "Relleno #FF0010".to_owned()),
+                (Field::Visible, "Visible No".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_initial_state_keeps_its_interface_name() {
+        let prototype = Prototype::default();
+        assert_eq!(
+            state_name(&prototype, INITIAL_STATE),
+            strings::PREVIEW_INITIAL
+        );
+    }
+}

@@ -34,6 +34,10 @@
    adapter starts, because UI Automation pumps window messages and a nested
    `WM_PAINT` would find the app borrowed.
 
+4. **Ellipsis.** `src/elements/text.rs` measures truncated text again when the
+   width it is given changes; upstream kept the first measurement, which cut
+   names in rows with other controls without their ellipsis.
+
 The texture changes and later fixes are marked with a `DESIGNER PATCH` comment.
 `gpui-0.2.2-designer.patch` is the same change as a unified diff against the
 pristine crate, excluding item 1.

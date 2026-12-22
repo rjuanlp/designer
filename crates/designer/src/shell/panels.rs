@@ -4,12 +4,12 @@ use designer_engine::preferences::PanelSizes;
 
 /// Width or height of the draggable strip over a panel edge.
 const GRIP: f32 = 7.0;
-/// Narrowest canvas left between the side panels.
-const MIN_CANVAS: f32 = 240.0;
+/// Narrowest canvas left between the side panels: the tool bar must fit.
+const MIN_CANVAS: f32 = 316.0;
 /// Height kept above the timeline for the bars and some canvas.
 const ABOVE_TIMELINE: f32 = 320.0;
-/// Height kept outside the components panel for the bars, some properties
-/// and the collapsed timeline.
+/// Height kept outside the components panel for the header and some
+/// properties.
 const ABOVE_COMPONENTS: f32 = 340.0;
 
 /// A panel with a draggable edge.
@@ -115,9 +115,9 @@ impl Shell {
     pub(super) fn panel_size(&self, panel: Panel, window: &Window) -> f32 {
         let viewport = window.viewport_size();
         let mut height = f32::from(viewport.height);
-        if panel == Panel::Components && self.timeline_open {
+        if panel == Panel::Components && self.screen == Screen::Animate {
             // The timeline spans the window below both.
-            height -= self.panel_size(Panel::Timeline, window) - metrics::BAR_HEIGHT;
+            height -= self.panel_size(Panel::Timeline, window);
         }
         shown_size(self.panel_sizes, panel, (f32::from(viewport.width), height))
     }

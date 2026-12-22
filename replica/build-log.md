@@ -429,3 +429,29 @@ that has one component and one color style: inserting an instance, resizing
 and collapsing.
 
 `scripts\verify.ps1`: exit 0 (231 tests).
+
+## 2026-12-22 — Interface redesign
+
+Built from the proposal the user approved in `replica/design/rediseno.dsg`,
+drawn with Designer itself. The five sections became three modes (design,
+animate, prototype) with a color each; Documents, Import and Settings float
+over the project; a plain start opens the last document behind Documents. The
+drawing tools are one bar that can be dragged to any edge or left anywhere.
+Four color themes, each light and dark; new logo and start screen. The
+timeline shows one row per animated property with a ruler, and prototype
+transitions got duration and curve controls. Motion follows the system's
+animation setting.
+
+A second change to vendored GPUI: truncated text is measured again when its
+width changes (see `vendor/README.md`).
+
+Checked in the debug app with posted window messages and captures at 1440 px
+and 420 px: the three modes, four of the eight
+theme combinations (plum light, sea dark, raspberry light, cream dark), adding keys and dragging
+the playhead, creating and trying a click interaction, moving the bar to the
+left edge and finding it there after a restart, the Documents, Import and
+Settings windows, a new document from a task. Not checked: Narrator/NVDA, other display scales, real
+input, and the smoothness of the animations, which captures do not show.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (258 tests; composited probe at a 6.9 ms mean
+frame interval).

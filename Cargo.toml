@@ -31,6 +31,7 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_Security",
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 pollster = "0.4"
 anyhow = "1"

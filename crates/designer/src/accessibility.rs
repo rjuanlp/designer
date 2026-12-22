@@ -1,10 +1,11 @@
 //! Pure screen-reader tree construction. Control rectangles are intentionally omitted.
-use crate::strings::{self, NarrowPanel, Screen, Tool};
+use crate::strings::{self, Dialog, NarrowPanel, Screen, Tool};
 use accesskit::{
     Action as A11yAction, Node as A11yNode, NodeId as A11yNodeId, Rect as A11yRect,
     Role as A11yRole, TreeId, TreeInfo, TreeUpdate,
 };
 use designer_core::{Node, NodeId, Page};
+use designer_engine::preferences::Accent;
 pub(crate) const A11Y_NAV_GROUP: u64 = 100;
 pub(crate) const A11Y_CONTENT_GROUP: u64 = 101;
 pub(crate) const A11Y_STATUS_NODE: u64 = 102;
@@ -85,6 +86,24 @@ pub(crate) const A11Y_IMPORT_APPLY: u64 = 3041;
 /// Stable theme identity.
 pub(crate) const A11Y_THEME: u64 = 3050;
 
+/// Saves the document.
+pub(crate) const A11Y_SAVE: u64 = 3014;
+
+/// Opens the documents window.
+pub(crate) const A11Y_DOCUMENTS: u64 = 3060;
+/// Opens the settings window.
+pub(crate) const A11Y_SETTINGS: u64 = 3061;
+/// Closes the floating window.
+pub(crate) const A11Y_CLOSE: u64 = 3062;
+/// Opens the import window.
+pub(crate) const A11Y_IMPORT: u64 = 3063;
+/// Themes, in [`Accent::ALL`] order.
+pub(crate) const A11Y_ACCENT_BASE: u64 = 3070;
+/// Tasks that start a document, in [`Screen::ALL`] order.
+pub(crate) const A11Y_TASK_BASE: u64 = 3080;
+/// Recent documents, most recent first.
+pub(crate) const A11Y_RECENT_BASE: u64 = 3200;
+
 /// Stable panel base identity.
 pub(crate) const A11Y_PANEL_BASE: u64 = 3100;
 
@@ -116,6 +135,13 @@ pub(crate) const A11Y_STATE_BASE: u64 = 1u64 << 63;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct A11ySnapshot<'a> {
     pub(crate) screen: Screen,
+    /// The window over the workspace, which hides everything behind it.
+    pub(crate) dialog: Option<Dialog>,
+    /// Whether that window can be closed: there is something behind it.
+    pub(crate) can_close: bool,
+    pub(crate) accent: Accent,
+    /// Names of the recent documents.
+    pub(crate) recent: Vec<String>,
     pub(crate) tool: Tool,
     pub(crate) selection: Option<NodeId>,
     pub(crate) page: Option<&'a Page>,
@@ -127,7 +153,6 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) focus: A11yNodeId,
     pub(crate) dark: bool,
     pub(crate) components: bool,
-    pub(crate) timeline: bool,
     pub(crate) timeline_state: Option<(
         crate::timeline::Channel,
         Option<designer_core::SequenceId>,
@@ -152,6 +177,10 @@ impl A11ySnapshot<'_> {
         let A11ySnapshot {
             page: _,
             screen,
+            dialog,
+            can_close,
+            accent,
+            recent,
             tool,
             selection,
             can_undo,
@@ -162,7 +191,6 @@ impl A11ySnapshot<'_> {
             focus,
             dark,
             components,
-            timeline,
             timeline_state,
             playing,
             time_ms,
@@ -177,6 +205,10 @@ impl A11ySnapshot<'_> {
         A11ySnapshot {
             page: None,
             screen,
+            dialog,
+            can_close,
+            accent,
+            recent,
             tool,
             selection,
             can_undo,
@@ -187,7 +219,6 @@ impl A11ySnapshot<'_> {
             focus,
             dark,
             components,
-            timeline,
             timeline_state,
             playing,
             time_ms,
@@ -205,6 +236,10 @@ impl A11ySnapshot<'_> {
 pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate {
     let A11ySnapshot {
         screen,
+        dialog,
+        can_close,
+        accent,
+        recent,
         tool,
         selection,
         page,
@@ -216,7 +251,6 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         focus,
         dark,
         components,
-        timeline,
         timeline_state,
         playing,
         time_ms,
@@ -249,9 +283,9 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
     nodes.push((A11yNodeId(A11Y_NAV_GROUP), navigation));
 
     let mut content = A11yNode::new(A11yRole::Group);
-    content.set_label(screen.label());
+    content.set_label(dialog.map_or(screen.label(), Dialog::title));
     let mut content_children = Vec::new();
-    if screen == Screen::Design {
+    if dialog.is_none() && screen.edits() {
         let toolbar_id = A11yNodeId(A11Y_TOOLBAR_GROUP);
         let mut toolbar = A11yNode::new(A11yRole::Toolbar);
         let mut toolbar_children = Vec::new();
@@ -336,14 +370,29 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         nodes.push((A11yNodeId(A11Y_LAYER_LIST), layers));
     }
     let mut controls = Vec::new();
-    match screen {
-        Screen::Documents => controls.extend([
-            (A11Y_NEW, strings::NEW_DOCUMENT, true, None),
-            (A11Y_OPEN, strings::OPEN_DOCUMENT, true, None),
-            (A11Y_SAVE_AS, strings::SAVE_AS, true, None),
-            (A11Y_SAMPLE, strings::OPEN_SAMPLE, true, None),
-        ]),
-        Screen::Design => {
+    match (dialog, screen) {
+        (Some(Dialog::Documents), _) => {
+            for (index, mode) in Screen::ALL.into_iter().enumerate() {
+                controls.push((A11Y_TASK_BASE + index as u64, mode.task(), true, None));
+            }
+            controls.extend([
+                (A11Y_NEW, strings::NEW_DOCUMENT, true, None),
+                (A11Y_OPEN, strings::OPEN_DOCUMENT, true, None),
+                (A11Y_IMPORT, strings::OPEN_IMPORT, true, None),
+                (A11Y_SAMPLE, strings::OPEN_SAMPLE, true, None),
+            ]);
+            for (index, name) in recent.into_iter().enumerate() {
+                let id = A11yNodeId(A11Y_RECENT_BASE + index as u64);
+                let mut node = A11yNode::new(A11yRole::Button);
+                node.set_label(name);
+                node.add_action(A11yAction::Click);
+                node.add_action(A11yAction::Focus);
+                nodes.push((id, node));
+                content_children.push(id);
+            }
+        }
+        (None, Screen::Design | Screen::Animate) => {
+            let timeline = screen == Screen::Animate;
             controls.push((A11Y_COMPONENTS, strings::COMPONENTS, true, Some(components)));
             controls.push((A11Y_TIMELINE, strings::TIMELINE, true, Some(timeline)));
             if timeline {
@@ -497,7 +546,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 content_children.push(A11yNodeId(A11Y_PANELS));
             }
         }
-        Screen::Preview => {
+        (None, Screen::Preview) => {
             let can_create = selection.is_some()
                 && page.is_some_and(|p| {
                     p.prototype.states.len() < designer_core::MAX_PROTOTYPE_STATES
@@ -534,7 +583,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             nodes.push((A11yNodeId(A11Y_STATES), list));
             content_children.push(A11yNodeId(A11Y_STATES));
         }
-        Screen::Import => {
+        (Some(Dialog::Import), _) => {
             controls.extend([
                 (A11Y_IMPORT_PICK, strings::IMPORT_PICK_FILE, true, None),
                 (A11Y_IMPORT_APPLY, strings::IMPORT_APPLY, can_import, None),
@@ -544,7 +593,27 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             nodes.push((A11yNodeId(A11Y_IMPORT_SUMMARY), node));
             content_children.push(A11yNodeId(A11Y_IMPORT_SUMMARY));
         }
-        Screen::Preferences => controls.push((A11Y_THEME, strings::THEME_DARK, true, Some(dark))),
+        (Some(Dialog::Settings), _) => {
+            controls.push((A11Y_THEME, strings::THEME_DARK, true, Some(dark)));
+            for (index, item) in Accent::ALL.into_iter().enumerate() {
+                controls.push((
+                    A11Y_ACCENT_BASE + index as u64,
+                    strings::accent_label(item),
+                    true,
+                    Some(item == accent),
+                ));
+            }
+        }
+    }
+    if dialog.is_some() {
+        controls.push((A11Y_CLOSE, strings::CLOSE_WINDOW, can_close, None));
+    } else {
+        controls.extend([
+            (A11Y_DOCUMENTS, strings::OPEN_DOCUMENTS, true, None),
+            (A11Y_SAVE, strings::SAVE, true, None),
+            (A11Y_SAVE_AS, strings::SAVE_AS, true, None),
+            (A11Y_SETTINGS, Dialog::Settings.title(), true, None),
+        ]);
     }
     for (raw, label, enabled, toggled) in controls {
         let id = A11yNodeId(raw);
@@ -573,12 +642,12 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         content_children.push(A11yNodeId(A11Y_STATUS_NODE));
         nodes.push((A11yNodeId(A11Y_STATUS_NODE), status_node));
     }
-    if matches!(screen, Screen::Design | Screen::Preview)
+    if dialog.is_none()
         && let Some(page) = page
     {
         let mut rows = Vec::new();
         flatten(&page.nodes, 0, &mut rows);
-        if screen == Screen::Design {
+        if screen.edits() {
             for (_, n) in rows {
                 // Raise and lower exist only for the selected layer; finding
                 // a layer's siblings walks the tree, so only do it there.
@@ -877,7 +946,7 @@ mod tests {
             state.prototype_state = designer_core::PrototypeStateId(999);
             let tree = build_accessibility_tree(state);
             let mut groups = vec![(A11Y_NAV_GROUP, A11yRole::Tab)];
-            if screen == Screen::Design {
+            if screen.edits() {
                 groups.extend([
                     (A11Y_LAYER_LIST, A11yRole::ListItem),
                     (A11Y_PANELS, A11yRole::Tab),
@@ -925,12 +994,24 @@ mod tests {
     fn controls_states_and_ranges_are_consistent() {
         let expected = [
             (
-                Screen::Documents,
-                vec![A11Y_NEW, A11Y_OPEN, A11Y_SAVE_AS, A11Y_SAMPLE],
+                window(Dialog::Documents),
+                vec![
+                    A11Y_NEW,
+                    A11Y_OPEN,
+                    A11Y_IMPORT,
+                    A11Y_SAMPLE,
+                    A11Y_TASK_BASE,
+                    A11Y_RECENT_BASE,
+                    A11Y_CLOSE,
+                ],
             ),
             (
-                Screen::Design,
+                snapshot(Screen::Animate),
                 vec![
+                    A11Y_DOCUMENTS,
+                    A11Y_SAVE,
+                    A11Y_SAVE_AS,
+                    A11Y_SETTINGS,
                     A11Y_UNDO,
                     A11Y_REDO,
                     A11Y_DELETE,
@@ -944,14 +1025,20 @@ mod tests {
                 ],
             ),
             (
-                Screen::Preview,
+                snapshot(Screen::Preview),
                 vec![A11Y_HOVER, A11Y_CLICK, A11Y_REMOVE_STATE],
             ),
-            (Screen::Import, vec![A11Y_IMPORT_PICK, A11Y_IMPORT_APPLY]),
-            (Screen::Preferences, vec![A11Y_THEME]),
+            (
+                window(Dialog::Import),
+                vec![A11Y_IMPORT_PICK, A11Y_IMPORT_APPLY],
+            ),
+            (
+                window(Dialog::Settings),
+                vec![A11Y_THEME, A11Y_ACCENT_BASE, A11Y_CLOSE],
+            ),
         ];
-        for (screen, ids) in expected {
-            let tree = build_accessibility_tree(snapshot(screen));
+        for (state, ids) in expected {
+            let tree = build_accessibility_tree(state);
             for id in ids {
                 let node = &tree
                     .nodes
@@ -965,13 +1052,13 @@ mod tests {
                 }
             }
         }
-        for (screen, id) in [
-            (Screen::Design, A11Y_TOOL_BASE),
-            (Screen::Design, A11Y_TIMELINE),
-            (Screen::Design, A11Y_COMPONENTS),
-            (Screen::Preferences, A11Y_THEME),
+        for (state, id) in [
+            (snapshot(Screen::Design), A11Y_TOOL_BASE),
+            (snapshot(Screen::Animate), A11Y_TIMELINE),
+            (snapshot(Screen::Design), A11Y_COMPONENTS),
+            (window(Dialog::Settings), A11Y_THEME),
         ] {
-            let tree = build_accessibility_tree(snapshot(screen));
+            let tree = build_accessibility_tree(state);
             assert_eq!(
                 tree.nodes
                     .iter()
@@ -1039,18 +1126,18 @@ mod tests {
 
     #[test]
     fn labels_and_disabled_controls_expose_correct_properties() {
-        for (screen, ids) in [
+        for (state, ids) in [
             (
-                Screen::Design,
+                snapshot(Screen::Animate),
                 vec![A11Y_UNDO, A11Y_REDO, A11Y_DELETE, A11Y_PLAY],
             ),
             (
-                Screen::Preview,
+                snapshot(Screen::Preview),
                 vec![A11Y_HOVER, A11Y_CLICK, A11Y_REMOVE_STATE],
             ),
-            (Screen::Import, vec![A11Y_IMPORT_APPLY]),
+            (window(Dialog::Import), vec![A11Y_IMPORT_APPLY]),
         ] {
-            let tree = build_accessibility_tree(snapshot(screen));
+            let tree = build_accessibility_tree(state);
             for id in ids {
                 let node = &tree
                     .nodes
@@ -1107,6 +1194,11 @@ mod tests {
             A11Y_IMPORT_APPLY,
             A11Y_THEME,
             A11Y_PROPERTY_EXTRA,
+            A11Y_SAVE,
+            A11Y_DOCUMENTS,
+            A11Y_SETTINGS,
+            A11Y_CLOSE,
+            A11Y_IMPORT,
         ];
         let mut ids = std::collections::HashSet::new();
         for id in fixed {
@@ -1117,6 +1209,9 @@ mod tests {
             A11Y_TOOL_BASE..A11Y_TOOL_BASE + Tool::ALL.len() as u64,
             A11Y_PANEL_BASE..A11Y_PANEL_LAST + 1,
             A11Y_PROPERTY_BASE..A11Y_PROPERTY_BASE + 11,
+            A11Y_ACCENT_BASE..A11Y_ACCENT_BASE + Accent::ALL.len() as u64,
+            A11Y_TASK_BASE..A11Y_TASK_BASE + Screen::ALL.len() as u64,
+            A11Y_RECENT_BASE..A11Y_RECENT_BASE + designer_engine::preferences::MAX_RECENT as u64,
         ] {
             for id in range {
                 assert!(ids.insert(id));
@@ -1129,6 +1224,10 @@ mod tests {
     fn snapshot(screen: Screen) -> A11ySnapshot<'static> {
         A11ySnapshot {
             screen,
+            dialog: None,
+            can_close: true,
+            accent: Accent::Plum,
+            recent: vec!["Tienda".into()],
             tool: Tool::Move,
             selection: None,
             page: None,
@@ -1140,7 +1239,6 @@ mod tests {
             focus: A11yNodeId(u64::MAX),
             dark: true,
             components: true,
-            timeline: true,
             timeline_state: None,
             playing: false,
             time_ms: 100,
@@ -1153,6 +1251,48 @@ mod tests {
             zoom: Some(1.0),
         }
     }
+    fn window(dialog: Dialog) -> A11ySnapshot<'static> {
+        A11ySnapshot {
+            dialog: Some(dialog),
+            ..snapshot(Screen::Design)
+        }
+    }
+
+    #[test]
+    fn a_window_hides_the_workspace_and_offers_its_own_controls() {
+        let doc = designer_core::sample_document();
+        for dialog in Dialog::ALL {
+            let mut state = window(dialog);
+            state.page = Some(&doc.pages[0]);
+            state.selection = Some(doc.pages[0].nodes[0].id);
+            let tree = build_accessibility_tree(state.clone());
+            let find = |id: u64| tree.nodes.iter().find(|(n, _)| n.0 == id).map(|n| &n.1);
+            assert!(find(A11Y_CANVAS).is_none() && find(A11Y_LAYER_LIST).is_none());
+            assert_eq!(
+                find(A11Y_CONTENT_GROUP).expect("content").label(),
+                Some(dialog.title())
+            );
+            assert!(!find(A11Y_CLOSE).expect("close").is_disabled());
+            state.can_close = false;
+            let tree = build_accessibility_tree(state);
+            let close = tree.nodes.iter().find(|(n, _)| n.0 == A11Y_CLOSE);
+            assert!(close.expect("close").1.is_disabled());
+        }
+        let tree = build_accessibility_tree(window(Dialog::Documents));
+        let recent = tree.nodes.iter().find(|(n, _)| n.0 == A11Y_RECENT_BASE);
+        assert_eq!(recent.expect("recent").1.label(), Some("Tienda"));
+        let tree = build_accessibility_tree(window(Dialog::Settings));
+        let chosen = tree
+            .nodes
+            .iter()
+            .filter(|(id, node)| {
+                (A11Y_ACCENT_BASE..A11Y_ACCENT_BASE + Accent::ALL.len() as u64).contains(&id.0)
+                    && node.toggled() == Some(accesskit::Toggled::True)
+            })
+            .count();
+        assert_eq!(chosen, 1);
+    }
+
     #[test]
     fn all_screens_have_unique_closed_trees_and_selected_navigation() {
         for (index, screen) in Screen::ALL.into_iter().enumerate() {

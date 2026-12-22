@@ -142,11 +142,29 @@ pub enum Icon {
     GoToMain,
     /// Detach an instance from its component.
     Detach,
+    /// Settings.
+    Settings,
+    /// Close a floating window.
+    Close,
+    /// Something opens below.
+    ChevronDown,
+    /// Something opens above.
+    ChevronUp,
+    /// A keyframe at the playhead.
+    KeyFull,
+    /// A keyframe.
+    KeyEmpty,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 66] = [
+    pub const ALL: [Self; 72] = [
+        Self::Settings,
+        Self::Close,
+        Self::ChevronDown,
+        Self::ChevronUp,
+        Self::KeyFull,
+        Self::KeyEmpty,
         Self::Component,
         Self::Instance,
         Self::InstanceAdd,
@@ -315,6 +333,21 @@ impl Icon {
             Self::ChevronRight => (
                 "icons/chevron-right.svg",
                 r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#,
+            ),
+            Self::Settings => (
+                "icons/settings.svg",
+                r#"<path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="2"/><circle cx="6" cy="11" r="2"/>"#,
+            ),
+            Self::Close => ("icons/close.svg", r#"<path d="M4 4 12 12M12 4 4 12"/>"#),
+            Self::ChevronDown => ("icons/chevron-down.svg", r#"<path d="M4 6 8 10 12 6"/>"#),
+            Self::ChevronUp => ("icons/chevron-up.svg", r#"<path d="M4 10 8 6 12 10"/>"#),
+            Self::KeyFull => (
+                "icons/key-full.svg",
+                r#"<path d="M8 1.500 14.500 8 8 14.500 1.500 8Z" fill="black"/>"#,
+            ),
+            Self::KeyEmpty => (
+                "icons/key-empty.svg",
+                r#"<path d="M8 1.500 14.500 8 8 14.500 1.500 8Z"/>"#,
             ),
             Self::Key => (
                 "icons/key.svg",
@@ -494,27 +527,15 @@ impl Icon {
     }
 }
 
-/// Asset path of the application logo.
-#[cfg(windows)]
-pub const LOGO_PATH: &str = "logo.svg";
-/// Asset path of the logo simplified for small sizes.
-#[cfg(windows)]
-pub const LOGO_SMALL_PATH: &str = "logo-small.svg";
-
-/// Serves the embedded icons and the logo to GPUI.
+/// Serves the embedded icons and the themed drawings to GPUI.
 #[cfg(windows)]
 pub struct Assets;
 
 #[cfg(windows)]
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if path == LOGO_PATH {
-            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/logo.svg"))));
-        }
-        if path == LOGO_SMALL_PATH {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../assets/logo-small.svg"
-            ))));
+        if let Some(drawing) = crate::brand::from_path(path) {
+            return Ok(Some(Cow::Owned(drawing.into_bytes())));
         }
         Ok(Icon::from_path(path).map(|icon| Cow::Owned(icon.svg().into_bytes())))
     }

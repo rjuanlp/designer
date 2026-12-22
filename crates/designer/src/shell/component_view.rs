@@ -378,12 +378,12 @@ pub(super) fn inspector_row(
         .flex()
         .items_center()
         .gap(px(metrics::SPACE_S))
-        .px(px(metrics::SPACE_M))
-        .py(px(metrics::SPACE_XS))
+        .min_h(px(metrics::ROW_HEIGHT))
         .child(
             div()
                 .flex_none()
                 .w(px(metrics::LABEL_WIDTH))
+                .text_size(px(metrics::TEXT_S))
                 .text_color(rgb(palette.text_muted))
                 .child(label),
         )

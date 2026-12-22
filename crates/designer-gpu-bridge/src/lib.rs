@@ -15,6 +15,10 @@
 
 #[cfg(windows)]
 mod shared_canvas;
+#[cfg(windows)]
+mod system;
 
 #[cfg(windows)]
 pub use shared_canvas::{BridgeError, FencePoint, SharedCanvas, SharedFrame, TARGET_FORMAT};
+#[cfg(windows)]
+pub use system::animations_enabled;

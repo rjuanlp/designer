@@ -122,6 +122,12 @@ impl PrototypePreview {
             .any(|id| self.trigger(page, id, PrototypeTrigger::Click, now))
     }
 
+    /// Show an interaction from the state it starts in.
+    pub fn play(&mut self, page: &Page, transition: &PrototypeTransition, now: Instant) -> bool {
+        self.select_state(page, transition.from)
+            && self.start_transition(page, transition.clone(), now)
+    }
+
     fn trigger(
         &mut self,
         page: &Page,

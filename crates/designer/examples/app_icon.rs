@@ -1,4 +1,4 @@
-//! Regenerates `assets/logo.ico` from the logo drawings:
+//! Regenerates `assets/logo.ico` from the logo:
 //! `cargo run -p designer --example app_icon`.
 
 use std::path::Path;
@@ -8,30 +8,21 @@ use resvg::{
     usvg::{Options, Tree},
 };
 
-/// Sizes Windows picks from. The simplified drawing serves the small ones.
+/// Sizes Windows picks from.
 const SIZES: [u32; 7] = [16, 20, 24, 32, 48, 64, 256];
-const LARGEST_SIMPLIFIED: u32 = 24;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let load = |name: &str| -> Result<Tree, Box<dyn std::error::Error>> {
-        Ok(Tree::from_data(
-            &std::fs::read(assets.join(name))?,
-            &Options::default(),
-        )?)
-    };
-    let (logo, simplified) = (load("logo.svg")?, load("logo-small.svg")?);
+    let logo = Tree::from_data(
+        &std::fs::read(assets.join("logo.svg"))?,
+        &Options::default(),
+    )?;
     let mut images = Vec::new();
     for size in SIZES {
-        let drawing = if size <= LARGEST_SIMPLIFIED {
-            &simplified
-        } else {
-            &logo
-        };
-        let scale = size as f32 / drawing.size().width();
+        let scale = size as f32 / logo.size().width();
         let mut pixels = Pixmap::new(size, size).ok_or("invalid icon size")?;
         resvg::render(
-            drawing,
+            &logo,
             Transform::from_scale(scale, scale),
             &mut pixels.as_mut(),
         );

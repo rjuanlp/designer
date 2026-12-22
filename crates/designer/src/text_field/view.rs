@@ -16,6 +16,10 @@ pub(crate) struct FieldView {
     scroll: Pixels,
     commit: Box<Commit>,
     nudge: Option<Box<Nudge>>,
+    /// Room kept at the left for a label drawn over the field.
+    inset: f32,
+    /// Whether it looks like plain text until it has the focus.
+    plain: bool,
 }
 
 impl FieldView {
@@ -45,6 +49,8 @@ impl FieldView {
             scroll: px(0.),
             commit: Box::new(commit),
             nudge: None,
+            inset: metrics::SPACE_S,
+            plain: false,
         }
     }
     /// Let Up and Down adjust the value by one step (ten with Shift).
@@ -53,6 +59,17 @@ impl FieldView {
         nudge: impl Fn(f64, bool, &mut Window, &mut App) -> Option<String> + 'static,
     ) -> Self {
         self.nudge = Some(Box::new(nudge));
+        self
+    }
+    /// Keep room at the left for a label.
+    pub(crate) fn with_inset(mut self, inset: f32) -> Self {
+        self.inset = inset;
+        self
+    }
+    /// Look like plain text, as a title that can be edited.
+    pub(crate) fn plain(mut self) -> Self {
+        self.plain = true;
+        self.inset = metrics::SPACE_XS;
         self
     }
     fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -102,12 +119,15 @@ impl Render for FieldView {
             .track_focus(&self.focus)
             .key_context("TextField")
             .border_1()
-            .border_color(rgb(if focused {
-                palette.focus_ring
+            .rounded(px(metrics::RADIUS_FIELD))
+            .border_color(if focused {
+                rgb(palette.focus_ring)
             } else {
-                palette.border
-            }))
-            .bg(rgb(palette.app))
+                transparent_black().into()
+            })
+            .when(!self.plain || focused, |this| this.bg(rgb(palette.well)))
+            .pl(px(self.inset))
+            .pr(px(metrics::SPACE_XS))
             .h(px(metrics::ROW_HEIGHT))
             .w_full()
             .overflow_hidden()
@@ -216,7 +236,7 @@ impl Render for FieldView {
                                     point(bounds.left() + x, bounds.top()),
                                     size(end - x, bounds.size.height),
                                 ),
-                                rgb(palette.selected),
+                                rgb(palette.selected_soft),
                             ));
                             let x = line.x_for_index(caret) - scroll;
                             window.paint_quad(fill(

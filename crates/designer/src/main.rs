@@ -10,14 +10,18 @@
 //! validation remains pending. Per-control bounds are not supplied.
 //!
 //! Launch options, mainly for capturing interface states:
-//! `--size 1440x900`, `--screen documents|design|preview|import|preferences`,
+//! `--size 1440x900`, `--screen design|animate|preview|documents|import|settings`,
 //! `--page N` (zero-based), `--select NODE_ID`, `--panel layers|canvas|inspector`,
-//! `--timeline`, `--light`, `--open FILE.dsg`.
+//! `--timeline` (the same as `--screen animate`), `--light`, `--open FILE.dsg`.
+//! Without `--screen`, `--timeline`, `--open` or `--benchmark` the last document
+//! opens with the documents window over it.
 //!
 //! Hardware benchmark: `--benchmark LAYERS [--frames N] [--report FILE.json]`
 //! opens a generated scene, pans it for N measured frames, writes the report
 //! and quits. See `benchmark.rs`.
 
+#[cfg(windows)]
+mod brand;
 mod easing_editor;
 mod icons;
 mod inspector;
@@ -44,9 +48,11 @@ mod canvas;
 #[cfg(windows)]
 mod image_insert;
 #[cfg(windows)]
+mod motion;
+#[cfg(windows)]
 mod shell;
 
-use strings::{NarrowPanel, Screen};
+use strings::{Dialog, NarrowPanel, Screen};
 use theme::metrics;
 
 /// Frames measured when `--frames` is not given.
@@ -72,16 +78,16 @@ pub struct LaunchOptions {
     pub size: (f32, f32),
     /// Whether `--size` explicitly supplied the initial size.
     pub size_explicit: bool,
-    /// Section shown first.
-    pub screen: Screen,
+    /// Mode shown first. Without one it is the last used.
+    pub screen: Option<Screen>,
+    /// Window shown over the workspace.
+    pub dialog: Option<Dialog>,
     /// Zero-based index of the page shown first.
     pub page: usize,
     /// Node selected at start, if it exists on that page.
     pub select: Option<u64>,
     /// Panel shown first in the narrow layout.
     pub panel: NarrowPanel,
-    /// Start with the timeline expanded.
-    pub timeline: bool,
     /// Start with the light theme.
     pub light: bool,
     /// Document file opened at start instead of the sample document.
@@ -95,15 +101,26 @@ impl Default for LaunchOptions {
         Self {
             size: (metrics::WINDOW_WIDTH, metrics::WINDOW_HEIGHT),
             size_explicit: false,
-            screen: Screen::Design,
+            screen: None,
+            dialog: None,
             page: 0,
             select: None,
             panel: NarrowPanel::Canvas,
-            timeline: false,
             light: false,
             open: None,
             benchmark: None,
         }
+    }
+}
+
+impl LaunchOptions {
+    /// Whether nothing in particular was asked for, so the application starts
+    /// with the last document and the documents window.
+    pub fn plain(&self) -> bool {
+        self.screen.is_none()
+            && self.dialog.is_none()
+            && self.open.is_none()
+            && self.benchmark.is_none()
     }
 }
 
@@ -119,7 +136,7 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
                 .ok_or_else(|| format!("{name} needs a value"))
         };
         match argument.as_str() {
-            "--timeline" => options.timeline = true,
+            "--timeline" => options.screen = Some(Screen::Animate),
             "--light" => options.light = true,
             "--open" => options.open = Some(value("--open")?.into()),
             "--benchmark" => {
@@ -173,14 +190,15 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
             }
             "--screen" => {
                 let text = value("--screen")?;
-                options.screen = match text.as_str() {
-                    "documents" => Screen::Documents,
-                    "design" => Screen::Design,
-                    "preview" => Screen::Preview,
-                    "import" => Screen::Import,
-                    "preferences" => Screen::Preferences,
+                match text.as_str() {
+                    "design" => options.screen = Some(Screen::Design),
+                    "animate" => options.screen = Some(Screen::Animate),
+                    "preview" => options.screen = Some(Screen::Preview),
+                    "documents" => options.dialog = Some(Dialog::Documents),
+                    "import" => options.dialog = Some(Dialog::Import),
+                    "settings" => options.dialog = Some(Dialog::Settings),
                     _ => return Err(format!("unknown screen {text}")),
-                };
+                }
             }
             "--panel" => {
                 let text = value("--panel")?;
@@ -385,8 +403,12 @@ mod tests {
     }
 
     #[test]
-    fn defaults_open_the_design_workspace() {
+    fn only_a_plain_start_offers_the_documents() {
         assert_eq!(parse(&[]), Ok(LaunchOptions::default()));
+        assert!(LaunchOptions::default().plain());
+        for arguments in [["--screen", "design"], ["--open", "a.dsg"]] {
+            assert!(!parse(&arguments).expect("valid options").plain());
+        }
     }
 
     #[test]
@@ -395,7 +417,7 @@ mod tests {
             "--size",
             "390x844",
             "--screen",
-            "preferences",
+            "settings",
             "--page",
             "1",
             "--select",
@@ -410,11 +432,12 @@ mod tests {
         .expect("valid options");
         assert_eq!(options.size, (390.0, 844.0));
         assert!(options.size_explicit);
-        assert_eq!(options.screen, Screen::Preferences);
+        assert_eq!(options.screen, Some(Screen::Animate));
+        assert_eq!(options.dialog, Some(Dialog::Settings));
         assert_eq!(options.page, 1);
         assert_eq!(options.select, Some(7));
         assert_eq!(options.panel, NarrowPanel::Inspector);
-        assert!(options.timeline && options.light);
+        assert!(options.light);
         assert_eq!(options.open, Some("a b.dsg".into()));
     }
 

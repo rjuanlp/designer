@@ -10,11 +10,32 @@
 | 6 | Benchmark, packaging, fork onboarding and release review | Partial: see the [release review](replica/release-review.md). |
 
 Next, in no fixed order and without promised dates: resize handles on the
-canvas, drag reordering in auto layout, duration and curve controls for
-transitions, interactions from any state, tests on other GPUs, and a frozen
+canvas, drag reordering in auto layout, interactions from any state, tests on other GPUs, and a frozen
 `.dsg` format. No cloud, developer mode, code generation, animation export or
 binary .fig compatibility is planned. [Features](replica/features.csv) has the
 status in detail.
+
+## Long-term goals
+
+Wanted by the project owner; not scheduled and nothing of it is built.
+
+- **Our own interface layer in place of GPUI.** GPUI is the only piece to
+  replace: it is the one that has held the project back. It cannot composite a
+  GPU texture on Windows, had no accessibility and cut text wrongly, so we
+  carry a patched copy ([changes](vendor/README.md)). The document model, the
+  engine, MCP and the Vello canvas stay.
+  - What has to be covered: window and input (including IME), layout, text,
+    painting and accessibility. Drawing the interface with Vello, as the canvas
+    already is, would leave one graphics device and remove the texture bridge.
+  - How: the panels should first depend on narrow contracts of ours instead of
+    GPUI types, so that the change can be made in steps. The owner described it
+    as a microservice-like architecture; the proposal is modules (crates) of
+    one process, since sending every frame between processes adds latency.
+  - Today only the `designer` crate (the interface) and `designer-gpu-bridge`
+    would change; `designer` uses GPUI types throughout.
+  - Condition: hardware accelerated and no loss of performance, measured
+    against [the benchmark](docs/benchmark.md) before and after each step.
+- **Faster start**, for example by keeping compiled GPU shaders on disk.
 
 ## History
 

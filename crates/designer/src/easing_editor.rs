@@ -1,19 +1,20 @@
 //! Pure geometry and validation for the easing editor.
 use designer_core::Easing;
 
-/// Side of the square that maps x from 0 to 1 and y from -0.5 to 1.5, in
-/// logical pixels.
-pub(crate) const SIZE: f64 = 120.0;
-/// Inner margin so handles drawn on the square's edges stay grabbable.
+/// Width of the area that maps x from 0 to 1, in logical pixels.
+pub(crate) const WIDTH: f64 = 220.0;
+/// Height of the area that maps y from -0.5 to 1.5.
+pub(crate) const HEIGHT: f64 = 140.0;
+/// Inner margin so handles drawn on the area's edges stay grabbable.
 pub(crate) const PAD: f64 = 10.0;
-/// Side of the whole plot element, margin included.
-pub(crate) const OUTER: f64 = SIZE + 2.0 * PAD;
+/// Size of the whole plot element, margin included.
+pub(crate) const OUTER: (f64, f64) = (WIDTH + 2.0 * PAD, HEIGHT + 2.0 * PAD);
 
 /// Plot-element coordinates of a curve point.
 pub(crate) fn plot(x: f64, y: f64) -> (f64, f64) {
     (
-        PAD + x.clamp(0.0, 1.0) * SIZE,
-        PAD + (1.5 - y.clamp(-0.5, 1.5)) * SIZE / 2.0,
+        PAD + x.clamp(0.0, 1.0) * WIDTH,
+        PAD + (1.5 - y.clamp(-0.5, 1.5)) * HEIGHT / 2.0,
     )
 }
 
@@ -22,8 +23,8 @@ pub(crate) fn plot(x: f64, y: f64) -> (f64, f64) {
 pub(crate) fn unplot(x: f64, y: f64) -> (f64, f64) {
     let round = |v: f64| (v * 100.0).round() / 100.0;
     (
-        round(((x - PAD) / SIZE).clamp(0.0, 1.0)),
-        round((1.5 - (y - PAD) * 2.0 / SIZE).clamp(-2.0, 3.0)),
+        round(((x - PAD) / WIDTH).clamp(0.0, 1.0)),
+        round((1.5 - (y - PAD) * 2.0 / HEIGHT).clamp(-2.0, 3.0)),
     )
 }
 
@@ -73,14 +74,17 @@ mod tests {
             let (px, py) = plot(x, y);
             assert_eq!(unplot(px, py), (x, y));
         }
-        assert_eq!(plot(0.5, 3.0), (PAD + 60.0, PAD));
+        assert_eq!(plot(0.5, 3.0), (PAD + WIDTH / 2.0, PAD));
         assert_eq!(unplot(-100.0, 1000.0), (0.0, -2.0));
-        assert_eq!(unplot(PAD + 91.0, PAD), (0.76, 1.5));
-        // Linear's handles sit on the square's corners and are still hit
+        assert_eq!(unplot(PAD + WIDTH * 0.76, PAD), (0.76, 1.5));
+        // Linear's handles sit on the area's sides and are still hit
         // from inside the plot element's margin.
-        assert_eq!(hit(Easing::Linear, 2.0, PAD + 90.0), Some(0));
-        assert_eq!(hit(Easing::Linear, OUTER - 2.0, PAD + 30.0), Some(2));
-        assert_eq!(hit(Easing::Constant, PAD, PAD + 90.0), None);
+        assert_eq!(hit(Easing::Linear, 2.0, PAD + HEIGHT * 0.75), Some(0));
+        assert_eq!(
+            hit(Easing::Linear, OUTER.0 - 2.0, PAD + HEIGHT * 0.25),
+            Some(2)
+        );
+        assert_eq!(hit(Easing::Constant, PAD, PAD + HEIGHT * 0.75), None);
     }
     #[test]
     fn presets_convert_and_fields_validate() {

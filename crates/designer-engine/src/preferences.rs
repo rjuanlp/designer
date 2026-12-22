@@ -32,6 +32,76 @@ pub enum Theme {
     Light,
 }
 
+/// Color family of the interface. Each one is a palette of the logo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    /// Plum, pink and amber; the default.
+    #[default]
+    Plum,
+    /// Teal and coral.
+    Sea,
+    /// Raspberry.
+    Raspberry,
+    /// Cream with pink.
+    Cream,
+}
+
+impl Accent {
+    /// Every family, in the order they are offered.
+    pub const ALL: [Self; 4] = [Self::Plum, Self::Sea, Self::Raspberry, Self::Cream];
+
+    /// Stable name, the same one the preferences file uses.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Plum => "plum",
+            Self::Sea => "sea",
+            Self::Raspberry => "raspberry",
+            Self::Cream => "cream",
+        }
+    }
+}
+
+/// The canvas edge the tool bar rests on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dock {
+    /// Under the page, the default.
+    #[default]
+    Bottom,
+    /// Over the page.
+    Top,
+    /// At the left, upright.
+    Left,
+    /// At the right, upright.
+    Right,
+    /// Anywhere over the canvas.
+    Free,
+}
+
+/// Where the floating tool bar is: the position of its center as fractions
+/// of the canvas, so it keeps its place when the window changes size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolbarPlace {
+    /// The edge it rests on. The coordinate across that edge is ignored.
+    pub dock: Dock,
+    /// Horizontal fraction, from 0 to 1.
+    pub x: f32,
+    /// Vertical fraction, from 0 to 1.
+    pub y: f32,
+}
+
+impl Default for ToolbarPlace {
+    fn default() -> Self {
+        Self {
+            dock: Dock::Bottom,
+            x: 0.5,
+            y: 0.5,
+        }
+    }
+}
+
 /// Size of the window when it is not maximized, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowSize {
@@ -58,10 +128,6 @@ pub struct PanelSizes {
     pub components: Option<f32>,
 }
 
-fn expanded() -> bool {
-    true
-}
-
 /// Everything Designer remembers between runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
@@ -70,11 +136,17 @@ pub struct Preferences {
     /// Interface theme.
     #[serde(default)]
     pub theme: Theme,
+    /// Color family.
+    #[serde(default)]
+    pub accent: Accent,
+    /// Position of the floating tool bar.
+    #[serde(default)]
+    pub toolbar: ToolbarPlace,
     /// Whether the timeline starts expanded.
     #[serde(default)]
     pub timeline_open: bool,
     /// Whether the components panel starts expanded.
-    #[serde(default = "expanded")]
+    #[serde(default)]
     pub components_open: bool,
     /// Last window size, if known.
     #[serde(default)]
@@ -92,8 +164,10 @@ impl Default for Preferences {
         Self {
             version: VERSION,
             theme: Theme::Dark,
+            accent: Accent::Plum,
+            toolbar: ToolbarPlace::default(),
             timeline_open: false,
-            components_open: true,
+            components_open: false,
             window_size: None,
             panels: PanelSizes::default(),
             recent: Vec::new(),
@@ -244,12 +318,27 @@ mod tests {
     }
 
     #[test]
+    fn files_from_before_the_color_families_still_load() {
+        let old: Preferences =
+            serde_json::from_str(r#"{"version":1,"theme":"light"}"#).expect("loads");
+        assert_eq!(old.theme, Theme::Light);
+        assert_eq!(old.accent, Accent::Plum);
+        assert_eq!(old.toolbar, ToolbarPlace::default());
+    }
+
+    #[test]
     fn preferences_round_trip_through_the_data_directory() {
         let dir = scratch("round-trip");
         let mut preferences = Preferences {
             theme: Theme::Light,
+            accent: Accent::Sea,
+            toolbar: ToolbarPlace {
+                dock: Dock::Free,
+                x: 0.25,
+                y: 0.75,
+            },
             timeline_open: true,
-            components_open: false,
+            components_open: true,
             window_size: Some(WindowSize {
                 width: 1280.0,
                 height: 800.0,

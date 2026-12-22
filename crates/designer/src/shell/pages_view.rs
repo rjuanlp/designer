@@ -131,13 +131,16 @@ impl Shell {
                 {
                     return div()
                         .flex_none()
-                        .mx(px(metrics::SPACE_XS))
+                        .mx(px(metrics::SPACE_S))
                         .child(view.clone())
                         .into_any_element();
                 }
                 list_row(("page", id.0), palette, self.page == id)
                     .flex_none()
-                    .mx(px(metrics::SPACE_XS))
+                    .mx(px(metrics::SPACE_S))
+                    .when(self.page == id, |this| {
+                        this.font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
                     .child(div().flex_1().min_w_0().truncate().child(page.name.clone()))
                     .tooltip(tooltip(strings::RENAME_PAGE_HINT, palette))
                     .on_click(

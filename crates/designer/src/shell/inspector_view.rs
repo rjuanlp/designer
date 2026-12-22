@@ -2,6 +2,70 @@
 use super::*;
 use crate::inspector::{self, Field};
 use crate::text_field::view::FieldView;
+use designer_core::Property;
+
+/// Where a field's label starts, inside the field.
+const LABEL_LEFT: f32 = 9.0;
+
+/// Height of the inspector's heading, with the layer's name.
+const INSPECTOR_HEADER: f32 = 52.0;
+/// Side of the button at the end of a field.
+const MARK: f32 = 20.0;
+
+/// A group of properties under a title, with an optional command beside it.
+pub(super) fn section(
+    title: impl Into<SharedString>,
+    action: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    palette: &Palette,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(metrics::RADIUS))
+        .px(px(metrics::SPACE_M + metrics::SPACE_XS))
+        .py(px(metrics::SPACE_S))
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .min_h(px(metrics::ROW_HEIGHT))
+                .child(
+                    muted(title, palette)
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(metrics::TEXT_S))
+                        .font_weight(gpui::FontWeight::SEMIBOLD),
+                )
+                .children(action),
+        )
+        .children(rows)
+        .into_any_element()
+}
+
+/// Room a field keeps for the label inside it.
+fn label_inset(field: Field, label: &str) -> f32 {
+    if matches!(field, Field::Fill | Field::StrokeColor) {
+        // The swatch says what the value is.
+        return LABEL_LEFT + metrics::SWATCH + metrics::SPACE_XS;
+    }
+    LABEL_LEFT + label.chars().count() as f32 * 6.6 + metrics::SPACE_S
+}
+
+/// The property a field animates.
+fn animated_property(field: Field) -> Option<Property> {
+    Some(match field {
+        Field::X => Property::X,
+        Field::Y => Property::Y,
+        Field::Width => Property::Width,
+        Field::Height => Property::Height,
+        Field::Opacity => Property::Opacity,
+        _ => return None,
+    })
+}
 
 impl Field {
     pub(crate) fn label(self) -> &'static str {
@@ -233,13 +297,12 @@ impl Shell {
         shift: bool,
         alt: bool,
     ) -> Option<Vec<Operation>> {
-        let (page_id, id, state) = scrub.target;
         let delta = f64::from(x - scrub.origin_x).round();
         let value =
             inspector::adjusted_value(scrub.field, scrub.start, scrub.percent, delta, shift, alt);
         let text = inspector::numeric_text(scrub.field, value, scrub.percent);
-        let page = self.session.document().page(page_id)?;
-        inspector::edit_operation(page, id, state, scrub.field, &text, false).ok()
+        self.field_operations(scrub.target, scrub.field, &text, false)
+            .ok()
     }
 
     /// Follow the pointer during a scrub. Returns whether one is in progress.
@@ -365,9 +428,53 @@ impl Shell {
     fn edit_state(&self) -> Option<PrototypeStateId> {
         (self.screen == Screen::Preview).then_some(self.prototype_preview.state())
     }
+    /// The layer with the values shown: those of the prototype state, or of
+    /// the moment the animation is stopped at.
     fn effective_node(&self, id: NodeId) -> Option<Node> {
+        if self.showing_moment() {
+            let page = self.document().page(self.page)?;
+            return page.at_time(self.animation.time_ms).node(id).cloned();
+        }
         inspector::effective_node(self.document().page(self.page)?, id, self.edit_state())
     }
+    /// Whether the canvas shows a moment of the animation.
+    fn showing_moment(&self) -> bool {
+        self.screen == Screen::Animate && self.animation.preview
+    }
+
+    /// The operations of an edit. While a moment is shown, an animated
+    /// property gets a key there, since its base value would not be seen.
+    fn field_operations(
+        &self,
+        (page_id, id, state): (PageId, NodeId, Option<PrototypeStateId>),
+        field: Field,
+        value: &str,
+        reset: bool,
+    ) -> Result<Vec<Operation>, ()> {
+        let page = self.session.document().page(page_id).ok_or(())?;
+        let operations = inspector::edit_operation(page, id, state, field, value, reset)?;
+        let animated = animated_property(field).filter(|property| {
+            self.showing_moment() && page_id == self.page && self.key_state(id, *property).0
+        });
+        let Some(property) = animated else {
+            return Ok(operations);
+        };
+        let value = operations
+            .iter()
+            .find_map(|operation| match operation {
+                Operation::SetBounds { bounds, .. } => Some(match property {
+                    Property::X => bounds.x,
+                    Property::Y => bounds.y,
+                    Property::Width => bounds.width,
+                    _ => bounds.height,
+                }),
+                Operation::SetOpacity { opacity, .. } => Some(*opacity),
+                _ => None,
+            })
+            .ok_or(())?;
+        Ok(vec![self.key_operation(id, property, value).ok_or(())?])
+    }
+
     pub(super) fn commit_field(
         &mut self,
         id: NodeId,
@@ -386,10 +493,9 @@ impl Shell {
         reset: bool,
         cx: &mut Context<Self>,
     ) {
-        let (page_id, id, state) = target;
+        let (page_id, _, state) = target;
         let result = (|| {
-            let page = self.session.document().page(page_id).ok_or(())?;
-            let ops = inspector::edit_operation(page, id, state, field, value, reset)?;
+            let ops = self.field_operations(target, field, value, reset)?;
             self.session.apply(&ops).map_err(|_| ())?;
             if self.page == page_id
                 && self.edit_state() == state
@@ -454,6 +560,11 @@ impl Shell {
                                 .unwrap_or(value)
                         },
                     );
+                    let view = if field == Field::Name {
+                        view.plain()
+                    } else {
+                        view.with_inset(label_inset(field, field.label_for(&node)))
+                    };
                     if !field.is_numeric() {
                         return view;
                     }
@@ -479,346 +590,428 @@ impl Shell {
         }
     }
     pub(super) fn inspector(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let panel = div()
+        let prototype = self.screen == Screen::Preview;
+        let node = self.selection.and_then(|id| self.effective_node(id));
+        let header = div()
             .flex()
-            .flex_col()
-            .size_full()
-            .bg(rgb(palette.panel))
-            .child(section_title(strings::PROPERTIES, palette));
-        let Some(node) = self.selection.and_then(|id| self.effective_node(id)) else {
-            return panel.child(
-                muted(strings::NOTHING_SELECTED, palette)
-                    .px(px(metrics::SPACE_M))
-                    .py(px(metrics::SPACE_S)),
-            );
+            .flex_none()
+            .items_center()
+            .gap(px(metrics::SPACE_S))
+            .h(px(INSPECTOR_HEADER))
+            .px(px(metrics::SPACE_M))
+            .border_b_1()
+            .border_color(rgb(palette.border));
+        let panel = div().flex().flex_col().size_full().bg(rgb(palette.panel));
+        let mut sections = Vec::new();
+        let header = match &node {
+            Some(node) => {
+                let name = self
+                    .field_view(Field::Name)
+                    .filter(|_| !prototype && Field::Name.editable_on(node));
+                header
+                    .child(
+                        div()
+                            .id("layer-kind")
+                            .flex_none()
+                            .tooltip(tooltip(strings::kind_label(&node.kind), palette))
+                            .child(icon_image(layer_icon(node), palette.accent)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .map(|this| match name {
+                                Some(view) => this.child(view),
+                                None => this.child(node.name.clone()),
+                            }),
+                    )
+                    .child(self.layer_toggle(node, Field::Visible, true, palette, cx))
+                    .when(!prototype, |this| {
+                        this.child(self.layer_toggle(node, Field::Locked, true, palette, cx))
+                    })
+            }
+            None => header.child(
+                muted(
+                    if prototype {
+                        strings::SELECT_FOR_INTERACTION
+                    } else {
+                        strings::NOTHING_SELECTED
+                    },
+                    palette,
+                )
+                .flex_1()
+                .min_w_0(),
+            ),
         };
+        if prototype {
+            sections.extend(self.prototype_sections(node.as_ref(), palette, cx));
+        }
+        if let Some(node) = &node {
+            sections.extend(self.property_sections(node, palette, cx));
+        }
+        panel.child(header).child(
+            div()
+                .id("inspector-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(sections),
+        )
+    }
+
+    fn field_view(&self, field: Field) -> Option<gpui::Entity<FieldView>> {
+        self.fields
+            .iter()
+            .find(|(f, _)| *f == field)
+            .map(|(_, view)| view.clone())
+    }
+
+    /// A field with its label inside. Dragging the label of a number right
+    /// increases it, left decreases it.
+    fn field_cell(
+        &self,
+        node: &Node,
+        field: Field,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = node.id;
-        let overrides = self.edit_state().and_then(|state| {
+        let label = field.label_for(node);
+        let enabled = field.editable_on(node);
+        let swatch = match field {
+            Field::Fill => node.fill,
+            Field::StrokeColor => node.stroke.map(|stroke| stroke.color),
+            _ => None,
+        };
+        let mark = match swatch {
+            Some(color) => div()
+                .flex_none()
+                .size(px(metrics::SWATCH))
+                .rounded(px(metrics::SPACE_XS))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb((u32::from(color.r) << 16)
+                    | (u32::from(color.g) << 8)
+                    | u32::from(color.b)))
+                .into_any_element(),
+            None => div().child(label).into_any_element(),
+        };
+        let mark = div()
+            .id(("scrub", field as u64))
+            .absolute()
+            .left(px(LABEL_LEFT))
+            // Shares its baseline with the larger text of the value.
+            .top(px(1.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .text_size(px(metrics::TEXT_S))
+            .text_color(rgb(palette.text_muted))
+            .child(mark)
+            .when(field.is_numeric() && enabled, |this| {
+                this.occlude()
+                    .cursor(gpui::CursorStyle::ResizeLeftRight)
+                    .hover(|style| style.text_color(rgb(palette.text)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.scrub_start(field, f32::from(event.position.x));
+                        }),
+                    )
+            });
+        let value = match self.field_view(field).filter(|_| enabled) {
+            Some(view) => view.into_any_element(),
+            None => div()
+                .flex()
+                .items_center()
+                .h(px(metrics::ROW_HEIGHT))
+                .pl(px(label_inset(field, label)))
+                .rounded(px(metrics::RADIUS_FIELD))
+                .bg(rgb(palette.well))
+                .text_color(rgb(palette.text_muted))
+                .child(div().min_w_0().truncate().child(field.value(node)))
+                .into_any_element(),
+        };
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .child(value)
+            .child(mark)
+            .children(self.field_mark(id, field, enabled, node, palette, cx))
+            .into_any_element()
+    }
+
+    /// The button at the end of a field: its key while animating, or undoing
+    /// what a prototype state changes.
+    fn field_mark(
+        &self,
+        id: NodeId,
+        field: Field,
+        enabled: bool,
+        node: &Node,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let place = |mark: Stateful<Div>| {
+            mark.absolute()
+                .right(px(metrics::SPACE_XS))
+                .top(px(metrics::SPACE_XS))
+                .size(px(MARK))
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(metrics::SPACE_XS))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(palette.hover)))
+        };
+        if self.screen == Screen::Animate && enabled {
+            let property = animated_property(field)?;
+            let (animated, here) = self.key_state(id, property);
+            let icon = if here { Icon::KeyFull } else { Icon::KeyEmpty };
+            let color = if animated {
+                palette.accent
+            } else {
+                palette.text_muted
+            };
+            return Some(
+                place(div().id(("toggle-key", field as u64)))
+                    .tooltip(tooltip(strings::TOGGLE_KEY, palette))
+                    .child(
+                        icon_image(icon, color)
+                            .size(px(metrics::ICON_SMALL))
+                            .when(!animated, |this| this.opacity(0.6)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_key(id, property, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if self.edit_state().is_some() && enabled && self.overridden(id, field) {
+            let shown = field.value(node);
+            return Some(
+                place(div().id(("reset-property", field as u64)))
+                    .tooltip(tooltip(strings::RESET_OVERRIDE, palette))
+                    .child(icon_image(Icon::Reset, palette.accent).size(px(metrics::ICON_SMALL)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.commit_field(id, field, &shown, true, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        None
+    }
+
+    /// Whether the prototype state shown changes this property.
+    fn overridden(&self, id: NodeId, field: Field) -> bool {
+        let change = self.edit_state().and_then(|state| {
             self.current_page()?
                 .prototype
                 .state(state)?
                 .overrides
                 .iter()
-                .find(|o| o.node == id)
-                .cloned()
+                .find(|change| change.node == id)
         });
-        let overridden = |field: Field| {
-            overrides.as_ref().is_some_and(|o| match field {
-                Field::X | Field::Y | Field::Width | Field::Height => o.bounds.is_some(),
-                Field::Fill => o.fill.is_some(),
-                Field::Opacity => o.opacity.is_some(),
-                Field::Visible => o.visible.is_some(),
-                _ => false,
-            })
-        };
-        let row = |label: &'static str, value: AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(metrics::SPACE_S))
-                .px(px(metrics::SPACE_M))
-                .py(px(metrics::SPACE_XS))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(metrics::LABEL_WIDTH))
-                        .text_color(rgb(palette.text_muted))
-                        .child(label),
-                )
-                .child(div().flex_1().min_w_0().child(value))
-                .into_any_element()
-        };
-        let mut rows = vec![row(
-            strings::KIND,
-            div()
-                .child(strings::kind_label(&node.kind))
-                .into_any_element(),
-        )];
-        for (field, view) in self.fields.iter().filter(|(f, _)| f.available(&node)) {
-            let field = *field;
-            let enabled = field.editable_on(&node);
-            let value = if field.is_toggle() {
-                let yes = field.value(&node) == "true";
-                command(
-                    ("property", field as u64),
-                    if yes { Icon::ToggleOn } else { Icon::ToggleOff },
-                    if yes { strings::YES } else { strings::NO },
-                    enabled,
-                    palette,
-                    cx.listener(move |this, _, _, cx| {
-                        this.commit_field(id, field, if yes { "false" } else { "true" }, false, cx)
-                    }),
-                )
-            } else if !enabled {
-                muted(field.value(&node), palette).into_any_element()
-            } else if matches!(field, Field::Fill | Field::StrokeColor) {
+        change.is_some_and(|change| match field {
+            Field::X | Field::Y | Field::Width | Field::Height => change.bounds.is_some(),
+            Field::Fill => change.fill.is_some(),
+            Field::Opacity => change.opacity.is_some(),
+            Field::Visible => change.visible.is_some(),
+            _ => false,
+        })
+    }
+
+    /// Fields two by two, skipping those the layer does not have.
+    fn field_pairs(
+        &self,
+        node: &Node,
+        fields: &[Field],
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let shown: Vec<Field> = fields
+            .iter()
+            .copied()
+            .filter(|field| field.available(node))
+            .collect();
+        shown
+            .chunks(2)
+            .map(|pair| {
                 div()
                     .flex()
-                    .items_center()
                     .gap(px(metrics::SPACE_S))
-                    .when_some(
-                        if field == Field::Fill {
-                            node.fill
-                        } else {
-                            node.stroke.map(|s| s.color)
-                        },
-                        |this, color| {
-                            this.child(
-                                div()
-                                    .flex_none()
-                                    .size(px(metrics::SWATCH))
-                                    .rounded(px(metrics::SPACE_XS))
-                                    .border_1()
-                                    .border_color(rgb(palette.border))
-                                    .bg(rgb((u32::from(color.r) << 16)
-                                        | (u32::from(color.g) << 8)
-                                        | u32::from(color.b))),
-                            )
-                        },
+                    .children(
+                        pair.iter()
+                            .map(|field| self.field_cell(node, *field, palette, cx)),
                     )
-                    .child(div().flex_1().min_w_0().child(view.clone()))
-                    .child({
-                        let clear = if field == Field::Fill {
-                            node.fill.is_some()
-                        } else {
-                            node.stroke.is_some()
-                        };
-                        command(
-                            ("paint-toggle", field as u64),
-                            if clear { Icon::FillNone } else { Icon::FillAdd },
-                            if clear {
-                                if field == Field::Fill {
-                                    strings::NO_FILL
-                                } else {
-                                    strings::REMOVE_STROKE
-                                }
-                            } else {
-                                if field == Field::Fill {
-                                    strings::ADD_FILL
-                                } else {
-                                    strings::ADD_STROKE
-                                }
-                            },
-                            true,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.commit_field(
-                                    id,
-                                    field,
-                                    if clear {
-                                        ""
-                                    } else if field == Field::Fill {
-                                        inspector::DEFAULT_FILL
-                                    } else {
-                                        inspector::DEFAULT_STROKE_HEX
-                                    },
-                                    false,
-                                    cx,
-                                )
-                            }),
-                        )
+                    .when(pair.len() == 1 && fields.len() > 1, |this| {
+                        this.child(div().flex_1())
                     })
                     .into_any_element()
-            } else if field == Field::FontFamily {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(div().flex_1().min_w_0().child(view.clone()))
-                    .child(
-                        icon_button(
-                            "font-catalog",
-                            Icon::FontCatalog,
-                            strings::FONT_CATALOG,
-                            palette,
-                            self.font_picker.is_some(),
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.toggle_font_picker(window, cx)),
-                        ),
-                    )
-                    .into_any_element()
-            } else {
-                view.clone().into_any_element()
-            };
-            let value = if field.overridable() && overridden(field) {
-                let shown = field.value(&node);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(div().flex_1().min_w_0().child(value))
-                    .child(command(
-                        ("reset-property", field as u64),
-                        Icon::Reset,
-                        strings::RESET_OVERRIDE,
-                        enabled,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.commit_field(id, field, &shown, true, cx)
-                        }),
-                    ))
-                    .into_any_element()
-            } else {
-                value
-            };
-            if field.is_numeric() && enabled {
-                // Dragging the label right increases the value, left
-                // decreases it.
-                let label = div()
-                    .id(("scrub", field as u64))
-                    .flex_none()
-                    .w(px(metrics::LABEL_WIDTH))
-                    .text_color(rgb(palette.text_muted))
-                    .cursor(gpui::CursorStyle::ResizeLeftRight)
-                    .hover(|style| style.text_color(rgb(palette.text)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.scrub_start(field, f32::from(event.position.x));
-                        }),
-                    )
-                    .child(field.label_for(&node));
-                rows.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(metrics::SPACE_S))
-                        .px(px(metrics::SPACE_M))
-                        .py(px(metrics::SPACE_XS))
-                        .child(label)
-                        .child(div().flex_1().min_w_0().child(value))
-                        .into_any_element(),
-                );
-            } else {
-                rows.push(row(field.label_for(&node), value));
-            }
-            if field == Field::FontFamily
-                && let NodeKind::Text { style, .. } = &node.kind
-                && !self.font_installed(&style.family)
-            {
-                rows.push(row(
-                    "",
-                    muted(strings::FONT_NOT_INSTALLED, palette).into_any_element(),
-                ));
-            }
-            if field == Field::FontFamily
-                && enabled
-                && let Some(panel) = self.font_picker_panel(id, palette, cx)
-            {
-                rows.push(panel);
-            }
-        }
-        let parent = self
-            .current_page()
-            .and_then(|p| inspector::parent_of(p, id))
-            .cloned();
-        if matches!(node.kind, NodeKind::Frame { .. }) && !inspector::is_copy(&node) {
-            let on = node.layout.auto.is_some();
-            let toggle = icon_button(
-                "auto-layout",
-                Icon::AutoLayout,
-                if on {
-                    strings::REMOVE_AUTO_LAYOUT
-                } else {
-                    strings::ADD_AUTO_LAYOUT
-                },
+            })
+            .collect()
+    }
+
+    /// A yes or no property.
+    fn field_toggle(
+        &self,
+        node: &Node,
+        field: Field,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = node.id;
+        let on = field.value(node) == "true";
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(metrics::ROW_HEIGHT))
+            .child(muted(field.label_for(node), palette).text_size(px(metrics::TEXT_S)))
+            .child(command(
+                ("property", field as u64),
+                if on { Icon::ToggleOn } else { Icon::ToggleOff },
+                if on { strings::YES } else { strings::NO },
+                field.editable_on(node),
                 palette,
-                on,
-            );
-            rows.push(row(
-                strings::AUTO_LAYOUT,
-                if node.locked {
-                    toggle.opacity(0.4).into_any_element()
-                } else {
-                    toggle
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.toggle_auto_layout(id, cx)),
-                        )
-                        .into_any_element()
-                },
-            ));
-        }
-        for (label, group) in [
-            (strings::TEXT_ALIGN, &inspector::Choice::ALIGNS[..]),
-            (strings::TEXT_BOX, &inspector::Choice::SIZINGS[..]),
-            (strings::IMAGE_SCALE, &inspector::Choice::SCALES[..]),
+                cx.listener(move |this, _, _, cx| {
+                    this.commit_field(id, field, if on { "false" } else { "true" }, false, cx);
+                }),
+            ))
+            .into_any_element()
+    }
+
+    /// Adds or removes the fill or the stroke.
+    fn paint_toggle(
+        &self,
+        node: &Node,
+        field: Field,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = node.id;
+        let (on, remove, add, initial) = if field == Field::Fill {
             (
-                strings::LAYOUT_DIRECTION,
-                &inspector::Choice::DIRECTIONS[..],
-            ),
-            (strings::LAYOUT_ALIGN, &inspector::Choice::CROSS_ALIGNS[..]),
-            (strings::LAYOUT_JUSTIFY, &inspector::Choice::JUSTIFIES[..]),
-            (strings::LAYOUT_WIDTH, &inspector::Choice::WIDTHS[..]),
-            (strings::LAYOUT_HEIGHT, &inspector::Choice::HEIGHTS[..]),
-            (strings::LAYOUT_POSITION, &inspector::Choice::POSITIONS[..]),
-            (strings::CONSTRAINT_H, &inspector::Choice::HORIZONTALS[..]),
-            (strings::CONSTRAINT_V, &inspector::Choice::VERTICALS[..]),
-        ] {
-            let shown: Vec<_> = group
-                .iter()
-                .copied()
-                .filter(|c| c.available_in(&node, parent.as_ref()))
-                .collect();
-            // A single option is no choice.
-            if shown.len() < 2 && !matches!(group.first(), Some(inspector::Choice::Scale(_))) {
-                continue;
+                node.fill.is_some(),
+                strings::NO_FILL,
+                strings::ADD_FILL,
+                inspector::DEFAULT_FILL,
+            )
+        } else {
+            (
+                node.stroke.is_some(),
+                strings::REMOVE_STROKE,
+                strings::ADD_STROKE,
+                inspector::DEFAULT_STROKE_HEX,
+            )
+        };
+        command(
+            ("paint-toggle", field as u64),
+            if on { Icon::Trash } else { Icon::Plus },
+            if on { remove } else { add },
+            field.editable_on(node),
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                this.commit_field(id, field, if on { "" } else { initial }, false, cx);
+            }),
+        )
+    }
+
+    /// The options of a property side by side; nothing if there is no choice.
+    fn choice_row(
+        &self,
+        node: &Node,
+        parent: Option<&Node>,
+        label: &'static str,
+        group: &[inspector::Choice],
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let id = node.id;
+        let shown: Vec<_> = group
+            .iter()
+            .copied()
+            .filter(|choice| choice.available_in(node, parent))
+            .collect();
+        if shown.len() < 2 {
+            return None;
+        }
+        let options = shown.into_iter().enumerate().map(|(index, choice)| {
+            let active = choice.active(node);
+            let name = strings::choice_label(choice);
+            let option = segment((label, index as u64), palette, active)
+                .flex_1()
+                .px(px(metrics::SPACE_XS))
+                .min_h(px(metrics::ROW_HEIGHT - 4.0))
+                .text_size(px(metrics::TEXT_S))
+                .map(|this| match choice.icon() {
+                    Some(icon) => this
+                        .child(icon_image(icon, palette.text))
+                        .tooltip(tooltip(name, palette)),
+                    None => this.child(name),
+                });
+            if node.locked {
+                option.opacity(0.4).into_any_element()
+            } else {
+                option
+                    .on_click(cx.listener(move |this, _, _, cx| this.apply_choice(id, choice, cx)))
+                    .into_any_element()
             }
-            if shown.is_empty() {
-                continue;
-            }
-            let mut buttons = div()
+        });
+        Some(component_view::inspector_row(
+            label.into(),
+            div()
                 .flex()
                 .flex_wrap()
-                .items_center()
-                .gap(px(metrics::SPACE_XS));
-            for (index, choice) in shown.iter().copied().enumerate() {
-                let button = match choice.icon() {
-                    Some(icon) => icon_button(
-                        (label, index as u64),
-                        icon,
-                        strings::choice_label(choice),
-                        palette,
-                        choice.active(&node),
-                    ),
-                    None => button(
-                        (label, index as u64),
-                        strings::choice_label(choice),
-                        palette,
-                        choice.active(&node),
-                    ),
-                };
-                buttons = buttons.child(if node.locked {
-                    button.opacity(0.4).into_any_element()
-                } else {
-                    button
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.apply_choice(id, choice, cx)),
-                        )
-                        .into_any_element()
-                });
-            }
-            if group == &inspector::Choice::SCALES[..] {
-                buttons = buttons.child(command(
-                    "original-size",
-                    Icon::OriginalSize,
-                    strings::ORIGINAL_SIZE,
-                    !node.locked,
-                    palette,
-                    cx.listener(move |this, _, _, cx| this.restore_original_size(id, cx)),
-                ));
-            }
-            rows.push(row(label, buttons.into_any_element()));
+                .p(px(2.0))
+                .rounded(px(metrics::RADIUS))
+                .bg(rgb(palette.well))
+                .children(options)
+                .into_any_element(),
+            palette,
+        ))
+    }
+
+    fn property_sections(
+        &self,
+        node: &Node,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        use inspector::Choice;
+        let id = node.id;
+        let all = self.screen.edits();
+        let place = [
+            Field::X,
+            Field::Y,
+            Field::Width,
+            Field::Height,
+            Field::Radius,
+            Field::Opacity,
+        ];
+        let place: Vec<Field> = place
+            .into_iter()
+            .filter(|field| all || field.overridable())
+            .collect();
+        let mut sections = Vec::new();
+
+        let mut rows = self.field_pairs(node, &place, palette, cx);
+        if all && Field::Clips.available(node) {
+            rows.push(self.field_toggle(node, Field::Clips, palette, cx));
         }
-        rows.extend(self.style_rows(&node, palette, cx));
-        rows.extend(self.component_rows(&node, parent.as_ref(), palette, cx));
-        if matches!(node.kind, NodeKind::Rectangle { .. } | NodeKind::Ellipse) {
-            rows.push(command(
+        let shape = matches!(node.kind, NodeKind::Rectangle { .. } | NodeKind::Ellipse);
+        let convert = (all && shape).then(|| {
+            command(
                 "convert-path",
                 Icon::Pen,
                 strings::CONVERT_PATH,
-                !node.locked && !inspector::is_copy(&node),
+                !node.locked && !inspector::is_copy(node),
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     if let Err(error) = this.session.apply(&[Operation::ConvertToPath {
@@ -829,22 +1022,177 @@ impl Shell {
                     }
                     this.redraw(cx);
                 }),
+            )
+        });
+        sections.push(section(strings::POSITION_SIZE, convert, rows, palette));
+
+        let paint = |field: Field, rows: Vec<AnyElement>, cx: &mut Context<Self>| {
+            let action = self.paint_toggle(node, field, palette, cx);
+            section(field.label_for(node), Some(action), rows, palette)
+        };
+        if !all {
+            if Field::Fill.available(node) {
+                let rows = if node.fill.is_some() {
+                    self.field_pairs(node, &[Field::Fill], palette, cx)
+                } else {
+                    Vec::new()
+                };
+                sections.push(paint(Field::Fill, rows, cx));
+            }
+            return sections;
+        }
+
+        let parent = self
+            .current_page()
+            .and_then(|page| inspector::parent_of(page, id))
+            .cloned();
+        let parent = parent.as_ref();
+        if let NodeKind::Text { content, style } = &node.kind {
+            let mut rows = Vec::new();
+            let enabled = Field::FontFamily.editable_on(node);
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(metrics::SPACE_XS))
+                    .child(self.field_cell(node, Field::FontFamily, palette, cx))
+                    .when(enabled, |this| {
+                        this.child(
+                            icon_button(
+                                "font-catalog",
+                                Icon::FontCatalog,
+                                strings::FONT_CATALOG,
+                                palette,
+                                self.font_picker.is_some(),
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.toggle_font_picker(window, cx);
+                                },
+                            )),
+                        )
+                    })
+                    .into_any_element(),
+            );
+            if !self.font_installed(&style.family) {
+                rows.push(muted(strings::FONT_NOT_INSTALLED, palette).into_any_element());
+            }
+            if enabled {
+                rows.extend(self.font_picker_panel(id, palette, cx));
+            }
+            let fields = [Field::FontSize, Field::FontWeight];
+            rows.extend(self.field_pairs(node, &fields, palette, cx));
+            for field in [Field::LineHeight, Field::LetterSpacing] {
+                rows.extend(self.field_pairs(node, &[field], palette, cx));
+            }
+            rows.push(self.field_toggle(node, Field::Italic, palette, cx));
+            for (label, group) in [
+                (strings::TEXT_ALIGN, &Choice::ALIGNS[..]),
+                (strings::TEXT_BOX, &Choice::SIZINGS[..]),
+            ] {
+                rows.extend(self.choice_row(node, parent, label, group, palette, cx));
+            }
+            rows.push(component_view::inspector_row(
+                strings::CONTENT.into(),
+                div().truncate().child(content.clone()).into_any_element(),
+                palette,
+            ));
+            sections.push(section(
+                strings::kind_label(&node.kind),
+                None,
+                rows,
+                palette,
             ));
         }
-        if let NodeKind::Text { content, .. } = &node.kind {
-            rows.push(row(
-                strings::CONTENT,
-                div().child(content.clone()).into_any_element(),
+        if matches!(node.kind, NodeKind::Frame { .. }) && !inspector::is_copy(node) {
+            let on = node.layout.auto.is_some();
+            let action = command(
+                "auto-layout",
+                if on { Icon::Trash } else { Icon::Plus },
+                if on {
+                    strings::REMOVE_AUTO_LAYOUT
+                } else {
+                    strings::ADD_AUTO_LAYOUT
+                },
+                !node.locked,
+                palette,
+                cx.listener(move |this, _, _, cx| this.toggle_auto_layout(id, cx)),
+            );
+            let mut rows = Vec::new();
+            if on {
+                for (label, group) in [
+                    (strings::LAYOUT_DIRECTION, &Choice::DIRECTIONS[..]),
+                    (strings::LAYOUT_ALIGN, &Choice::CROSS_ALIGNS[..]),
+                    (strings::LAYOUT_JUSTIFY, &Choice::JUSTIFIES[..]),
+                ] {
+                    rows.extend(self.choice_row(node, parent, label, group, palette, cx));
+                }
+                for field in [Field::Gap, Field::Padding] {
+                    rows.extend(self.field_pairs(node, &[field], palette, cx));
+                }
+            }
+            sections.push(section(strings::AUTO_LAYOUT, Some(action), rows, palette));
+        }
+        if let Some(scale) = self.choice_row(
+            node,
+            parent,
+            strings::IMAGE_SCALE,
+            &Choice::SCALES,
+            palette,
+            cx,
+        ) {
+            let action = command(
+                "original-size",
+                Icon::OriginalSize,
+                strings::ORIGINAL_SIZE,
+                !node.locked,
+                palette,
+                cx.listener(move |this, _, _, cx| this.restore_original_size(id, cx)),
+            );
+            sections.push(section(
+                strings::kind_label(&node.kind),
+                Some(action),
+                vec![scale],
+                palette,
             ));
         }
-        panel.child(
-            div()
-                .id("inspector-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(rows),
-        )
+        if Field::Fill.available(node) {
+            let rows = if node.fill.is_some() {
+                self.field_pairs(node, &[Field::Fill], palette, cx)
+            } else {
+                Vec::new()
+            };
+            sections.push(paint(Field::Fill, rows, cx));
+        }
+        if Field::StrokeColor.available(node) {
+            let rows = if node.stroke.is_some() {
+                let fields = [Field::StrokeColor, Field::StrokeWidth];
+                self.field_pairs(node, &fields, palette, cx)
+            } else {
+                Vec::new()
+            };
+            sections.push(paint(Field::StrokeColor, rows, cx));
+        }
+        let resizing: Vec<AnyElement> = [
+            (strings::LAYOUT_WIDTH, &Choice::WIDTHS[..]),
+            (strings::LAYOUT_HEIGHT, &Choice::HEIGHTS[..]),
+            (strings::LAYOUT_POSITION, &Choice::POSITIONS[..]),
+            (strings::CONSTRAINT_H, &Choice::HORIZONTALS[..]),
+            (strings::CONSTRAINT_V, &Choice::VERTICALS[..]),
+        ]
+        .into_iter()
+        .filter_map(|(label, group)| self.choice_row(node, parent, label, group, palette, cx))
+        .collect();
+        if !resizing.is_empty() {
+            sections.push(section(strings::RESIZING, None, resizing, palette));
+        }
+        let mut shared = self.style_rows(node, palette, cx);
+        shared.extend(self.component_rows(node, parent, palette, cx));
+        shared.extend(self.field_pairs(node, &[Field::Variants], palette, cx));
+        if !shared.is_empty() {
+            sections.push(section(strings::STYLES_COMPONENT, None, shared, palette));
+        }
+        sections
     }
 
     /// A compact visibility or lock toggle at the end of a layer row. It is
@@ -853,6 +1201,7 @@ impl Shell {
         &self,
         node: &Node,
         field: Field,
+        selected: bool,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -887,7 +1236,8 @@ impl Shell {
                 "layer-locked",
             ),
         };
-        // The resting state of both toggles (visible, unlocked) is faint.
+        // The resting state of both toggles (visible, unlocked) only shows on
+        // the selected row and under the pointer.
         let resting = on == (field == Field::Visible);
         let enabled = !node.locked || field == Field::Locked;
         let hover = palette.hover;
@@ -899,7 +1249,10 @@ impl Shell {
             .justify_center()
             .size(px(metrics::SWATCH + metrics::SPACE_XS))
             .rounded(px(metrics::SPACE_XS))
-            .when(resting, |this| this.opacity(0.4))
+            .when(resting, |this| {
+                this.opacity(if selected { 0.6 } else { 0.0 })
+                    .group_hover(LAYER_ROW, |style| style.opacity(0.6))
+            })
             .tooltip(tooltip(label, palette))
             .when(enabled, |this| {
                 this.cursor_pointer()

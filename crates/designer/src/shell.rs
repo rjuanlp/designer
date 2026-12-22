@@ -2,14 +2,19 @@
 
 mod benchmark_run;
 mod component_view;
+mod dialogs;
+mod floating;
 mod font_view;
+mod header;
 mod inspector_view;
 mod library_view;
 mod pages_view;
 mod panels;
 mod path_view;
+mod prototype_view;
 mod splash;
 mod text_view;
+mod thumbnails;
 mod timeline_view;
 
 use std::{
@@ -34,6 +39,7 @@ use designer_engine::{
     bridge::{SessionReply, SessionRequest, execute_session_request},
     dsg,
     import::{self, ImportReport, ImportResult},
+    preferences::{Accent, ToolbarPlace},
     recovery::{AutosaveClock, Orphan, RecoveryStore},
 };
 use designer_gpu_bridge::SharedFrame;
@@ -49,15 +55,16 @@ use crate::{
     LaunchOptions,
     canvas::CanvasHost,
     icons::Icon,
+    motion,
     prototype_preview::PrototypePreview,
-    strings::{self, NarrowPanel, Screen, Tool},
+    strings::{self, Dialog, NarrowPanel, Screen, SettingsTab, Tool},
     theme::{self, LayoutMode, Palette, layout_mode, metrics},
 };
 
 actions!(
     designer,
     [
-        /// Show or hide the timeline.
+        /// Switch between designing and animating.
         ToggleTimeline,
         /// Switch between the light and dark themes.
         ToggleTheme,
@@ -125,6 +132,8 @@ const ZOOM_STEP: f64 = 1.25;
 const WHEEL_LINE: f32 = 40.0;
 /// Natural-log zoom change per wheel pixel: one 120-pixel notch is about 20%.
 const WHEEL_ZOOM_RATE: f64 = 0.0015;
+/// Name of the hover group of a layer row.
+const LAYER_ROW: &str = "layer-row";
 /// How often the UI checks whether the 30-second recovery autosave is due.
 const AUTOSAVE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -152,8 +161,12 @@ enum Drag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pending {
     New,
+    /// A document with one frame, in the mode of the task.
+    Task(Screen),
     Sample,
     Open,
+    /// The recent document at this position.
+    Recent(usize),
     Import,
     Close,
 }
@@ -325,7 +338,10 @@ pub struct Shell {
     import_report: Option<ImportReport>,
     pending_import: Option<ImportResult>,
     recent_documents: Vec<PathBuf>,
-    recent_selection: Option<usize>,
+    /// What is known of the recent documents, for their miniatures.
+    thumbnails: HashMap<PathBuf, thumbnails::Recent>,
+    /// Miniature of the open document, while the documents are shown.
+    current_thumbnail: Option<std::sync::Arc<thumbnails::Thumbnail>>,
     item_focus: RefCell<HashMap<FocusItem, FocusHandle>>,
     /// Scroll position of the virtualized layer list.
     layers_scroll: gpui::UniformListScrollHandle,
@@ -343,22 +359,45 @@ pub struct Shell {
     page: PageId,
     selection: Option<NodeId>,
     screen: Screen,
+    /// No document is open: only the documents window is offered.
+    home: bool,
+    /// The window floating over the project.
+    dialog: Option<Dialog>,
+    /// When it came in; in the future while the start screen leaves.
+    dialog_since: Instant,
+    dialog_leaving: Option<(Dialog, Instant)>,
+    dialog_focus: FocusHandle,
+    settings_tab: SettingsTab,
+    /// Whether the menu under the document's name is open.
+    file_menu: bool,
+    recolor: Option<header::Recolor>,
+    mode_slide: Option<header::ModeSlide>,
+    /// Where the tool bar rests over the canvas.
+    toolbar: ToolbarPlace,
+    bar_drag: Option<floating::BarDrag>,
+    bar_drop: Option<floating::BarDrop>,
+    /// The interaction whose details are shown.
+    interaction: Option<prototype_view::InteractionKey>,
+    /// Left edge and width of the ruler while the playhead is dragged.
+    playhead_drag: Option<(f32, f32)>,
     tool: Tool,
-    timeline_open: bool,
     components_open: bool,
     animation: crate::timeline::Timeline,
     prototype_preview: PrototypePreview,
+    accent: Accent,
     dark: bool,
     narrow_panel: NarrowPanel,
     canvas: Rc<RefCell<CanvasHost>>,
     splash: splash::Splash,
+    /// Whether the start screen has been drawn; its entrance starts then.
+    splash_drawn: bool,
     focus: FocusHandle,
     accessibility_sender: tokio::sync::mpsc::UnboundedSender<ActionRequest>,
 }
 
 impl Shell {
-    /// Create the shell with the document named on the command line, or the
-    /// built-in sample document.
+    /// Create the shell with the document named on the command line. A plain
+    /// start opens the last document, with the documents window over it.
     pub fn new(options: &LaunchOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let data_dir = designer_engine::identity::data_dir();
         let recovery = RecoveryStore::new(&data_dir);
@@ -370,7 +409,15 @@ impl Shell {
         } else {
             preferences.preferences.theme != designer_engine::preferences::Theme::Light
         };
-        let timeline_open = options.timeline || preferences.preferences.timeline_open;
+        let accent = preferences.preferences.accent;
+        let screen = options
+            .screen
+            .unwrap_or(if preferences.preferences.timeline_open {
+                Screen::Animate
+            } else {
+                Screen::Design
+            });
+        let mut home = false;
         let mut status = preferences
             .problem
             .as_ref()
@@ -391,8 +438,21 @@ impl Shell {
                 status = Some(strings::open_failed(path, &error).into());
                 Session::new(Document::empty(strings::UNTITLED))
             }),
+            None if options.plain() => {
+                // Skip documents that moved or that another window has open.
+                let last = preferences
+                    .preferences
+                    .recent
+                    .iter()
+                    .find_map(|path| Session::open(path).ok());
+                home = last.is_none();
+                last.unwrap_or_else(|| Session::new(Document::empty(strings::UNTITLED)))
+            }
             None => Session::new(sample_document()),
         };
+        let dialog = options
+            .dialog
+            .or(options.plain().then_some(Dialog::Documents));
         crate::text_measurer::register(&mut session);
         if let Some(path) = session.path() {
             preferences.preferences.remember(path);
@@ -419,8 +479,8 @@ impl Shell {
         );
         let (bridge_sender, mut bridge_receiver) =
             tokio::sync::mpsc::unbounded_channel::<crate::bridge::PendingRequest>();
-        if let Err(error) = crate::bridge::start_pipe_server(bridge_sender) {
-            status = Some(strings::mcp_server_failed(&error).into());
+        if crate::bridge::start_pipe_server(bridge_sender).is_err() {
+            status = Some(strings::MCP_TAKEN.into());
         }
         cx.spawn(async move |this, cx| {
             while let Some(request) = bridge_receiver.recv().await {
@@ -452,8 +512,8 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let gpu = gpu.await;
             let _ = this.update(cx, |this, cx| {
+                // The start screen leaves by itself once it sees this.
                 this.canvas.borrow_mut().set_gpu(gpu);
-                this.leave_splash(cx);
                 cx.notify();
             });
         })
@@ -464,8 +524,9 @@ impl Shell {
             splash: if benchmark.is_some() {
                 splash::Splash::Gone
             } else {
-                splash::Splash::Shown
+                splash::Splash::Shown(Instant::now())
             },
+            splash_drawn: false,
             benchmark,
             session,
             easing_target: None,
@@ -510,7 +571,8 @@ impl Shell {
             import_report: None,
             pending_import: None,
             recent_documents: preferences.preferences.recent.clone(),
-            recent_selection: None,
+            thumbnails: HashMap::new(),
+            current_thumbnail: None,
             item_focus: RefCell::new(HashMap::new()),
             layers_scroll: gpui::UniformListScrollHandle::new(),
             layers_focus: cx.focus_handle(),
@@ -524,12 +586,26 @@ impl Shell {
             window_title: String::new(),
             page,
             selection,
-            screen: options.screen,
+            screen,
+            home,
+            dialog,
+            dialog_since: Instant::now(),
+            dialog_leaving: None,
+            dialog_focus: cx.focus_handle(),
+            settings_tab: SettingsTab::Appearance,
+            file_menu: false,
+            recolor: None,
+            mode_slide: None,
+            toolbar: preferences.preferences.toolbar,
+            bar_drag: None,
+            bar_drop: None,
+            interaction: None,
+            playhead_drag: None,
             tool: Tool::Move,
-            timeline_open,
             components_open: preferences.preferences.components_open,
             animation: crate::timeline::Timeline::default(),
             prototype_preview,
+            accent,
             dark,
             narrow_panel: options.panel,
             canvas: Rc::new(RefCell::new(CanvasHost::new())),
@@ -550,6 +626,9 @@ impl Shell {
         })
         .detach();
         cx.defer_in(window, |this, window, cx| {
+            if let Some(dialog) = this.dialog {
+                this.show_dialog(dialog, window, cx);
+            }
             this.offer_next_recovery(window, cx);
         });
         if let Some(options) = &options.benchmark
@@ -563,10 +642,6 @@ impl Shell {
     /// Focus handle of the shell root, focused when the window opens.
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
-    }
-
-    fn palette(&self) -> Palette {
-        if self.dark { theme::DARK } else { theme::LIGHT }
     }
 
     /// The document to show: the drag preview if there is one.
@@ -603,13 +678,51 @@ impl Shell {
         cx.notify();
     }
 
-    fn title(&self) -> String {
-        let name = match self.session.path().and_then(Path::file_name) {
+    /// Name of the document: its file's, without the extension.
+    fn document_name(&self) -> String {
+        match self.session.path().and_then(Path::file_stem) {
             Some(file) => file.to_string_lossy().into_owned(),
             None => self.session.document().name.clone(),
-        };
+        }
+    }
+
+    fn title(&self) -> String {
         let mark = if self.session.is_dirty() { " •" } else { "" };
-        format!("{name}{mark}")
+        format!("{}{mark}", self.document_name())
+    }
+
+    /// Text of the window's title bar.
+    fn full_title(&self) -> String {
+        if self.home {
+            strings::APP_NAME.to_owned()
+        } else {
+            format!("{} — {}", self.title(), strings::APP_NAME)
+        }
+    }
+
+    /// Change the mode, moving the colors and the switcher to it.
+    fn set_mode(&mut self, screen: Screen) {
+        if self.screen == screen {
+            return;
+        }
+        self.recolor(false);
+        self.mode_slide = Some(header::ModeSlide {
+            from: self.screen,
+            since: Instant::now(),
+        });
+        self.screen = screen;
+        if screen != Screen::Animate {
+            // The other modes show the base values, not a moment.
+            self.animation.pause();
+            self.animation.preview = false;
+        }
+    }
+
+    /// Leave the state without a document.
+    fn leave_home(&mut self) {
+        if std::mem::take(&mut self.home) {
+            self.dismiss_dialog();
+        }
     }
 
     fn replace_session(&mut self, session: Session, cx: &mut Context<Self>) {
@@ -635,7 +748,11 @@ impl Shell {
         self.import_preview = None;
         self.tool = Tool::Move;
         self.view_epoch += 1;
-        self.screen = Screen::Design;
+        self.interaction = None;
+        self.current_thumbnail = None;
+        self.set_mode(Screen::Design);
+        self.home = false;
+        self.dismiss_dialog();
         self.redraw(cx);
     }
 
@@ -675,13 +792,17 @@ impl Shell {
                             .map_or(PageId(0), |page| page.id);
                         self.selection = None;
                         self.animation = crate::timeline::Timeline::default();
-                        self.screen = Screen::Design;
+                        self.set_mode(Screen::Design);
                         self.import_preview = None;
                         self.import_report = None;
                         self.pending_import = None;
                     }
                     self.status = Some(strings::MCP_UPDATED.into());
+                    self.leave_home();
                     self.settle(cx);
+                    if self.dialog == Some(Dialog::Documents) {
+                        self.load_thumbnails(cx);
+                    }
                 }
                 SessionReply::Ok { result }
             }
@@ -726,6 +847,26 @@ impl Shell {
                 self.guarded(Pending::Open, window, cx);
                 return;
             }
+            A11Y_SAVE => {
+                self.save(&Save, window, cx);
+                return;
+            }
+            A11Y_DOCUMENTS => {
+                self.show_dialog(Dialog::Documents, window, cx);
+                return;
+            }
+            A11Y_SETTINGS => {
+                self.show_dialog(Dialog::Settings, window, cx);
+                return;
+            }
+            A11Y_IMPORT => {
+                self.show_dialog(Dialog::Import, window, cx);
+                return;
+            }
+            A11Y_CLOSE => {
+                self.close_dialog(window, cx);
+                return;
+            }
             A11Y_SAVE_AS => {
                 self.save_as(cx);
                 return;
@@ -759,7 +900,7 @@ impl Shell {
                 return;
             }
             A11Y_IMPORT_PICK => {
-                self.open_import(cx);
+                self.open_import(window, cx);
                 return;
             }
             A11Y_IMPORT_APPLY => {
@@ -780,7 +921,21 @@ impl Shell {
             self.select_prototype_state(PrototypeStateId(id), cx);
             return;
         }
-        if (A11Y_NAV_BASE..A11Y_NAV_BASE + Screen::ALL.len() as u64).contains(&target) {
+        // The position of the target in a range of identities.
+        let within = |base: u64, len: usize| {
+            target
+                .checked_sub(base)
+                .map(|index| index as usize)
+                .filter(|index| *index < len)
+        };
+        if let Some(index) = within(A11Y_ACCENT_BASE, Accent::ALL.len()) {
+            self.set_accent(Accent::ALL[index], cx);
+            self.save_preferences(window);
+        } else if let Some(index) = within(A11Y_TASK_BASE, Screen::ALL.len()) {
+            self.guarded(Pending::Task(Screen::ALL[index]), window, cx);
+        } else if let Some(index) = within(A11Y_RECENT_BASE, self.recent_documents.len()) {
+            self.guarded(Pending::Recent(index), window, cx);
+        } else if (A11Y_NAV_BASE..A11Y_NAV_BASE + Screen::ALL.len() as u64).contains(&target) {
             let screen = Screen::ALL[(target - A11Y_NAV_BASE) as usize];
             self.select_screen(screen, cx);
         } else if (A11Y_TOOL_BASE..A11Y_TOOL_BASE + Tool::ALL.len() as u64).contains(&target) {
@@ -816,7 +971,19 @@ impl Shell {
         A11ySnapshot {
             dark: self.dark,
             components: self.components_open,
-            timeline: self.timeline_open,
+            dialog: self.dialog,
+            can_close: self.can_close_dialog(),
+            accent: self.accent,
+            recent: self
+                .recent_documents
+                .iter()
+                .map(|path| {
+                    path.file_stem().map_or_else(
+                        || path.display().to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect(),
             timeline_state: Some((
                 self.animation.channel,
                 self.animation.active_sequence,
@@ -849,7 +1016,7 @@ impl Shell {
             can_undo: self.session.can_undo(),
             can_redo: self.session.can_redo(),
             status: self.status.as_ref().map(|status| status.to_string()),
-            title: format!("{} — {}", self.title(), strings::APP_NAME),
+            title: self.full_title(),
             bounds: A11yRect::new(
                 f64::from(f32::from(bounds.origin.x)),
                 f64::from(f32::from(bounds.origin.y)),
@@ -910,7 +1077,16 @@ impl Shell {
         self.redraw(cx);
     }
 
+    /// Whether the document is out of reach: a window is over it, or there is
+    /// none.
+    fn covered(&self) -> bool {
+        self.home || self.dialog.is_some()
+    }
+
     fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.covered() {
+            return;
+        }
         // Typing in progress becomes one step first, so undo removes it.
         self.finish_text_edit(Some(window), cx);
         self.a11y_focus = A11yNodeId(A11Y_UNDO);
@@ -922,6 +1098,9 @@ impl Shell {
     }
 
     fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.covered() {
+            return;
+        }
         self.finish_text_edit(Some(window), cx);
         self.a11y_focus = A11yNodeId(A11Y_REDO);
         if self.session.redo() {
@@ -932,7 +1111,7 @@ impl Shell {
     }
 
     fn delete_selection(&mut self, _: &DeleteSelection, _: &mut Window, cx: &mut Context<Self>) {
-        if self.path_delete(cx) {
+        if self.covered() || self.path_delete(cx) {
             return;
         }
         self.a11y_focus = A11yNodeId(A11Y_DELETE);
@@ -954,7 +1133,15 @@ impl Shell {
         self.settle(cx);
     }
 
-    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+    fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.file_menu) || self.bar_drag.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.dialog.is_some() {
+            self.close_dialog(window, cx);
+            return;
+        }
         if self.scrub_cancel(cx) {
             return;
         }
@@ -971,6 +1158,9 @@ impl Shell {
     }
 
     fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+        if self.home {
+            return;
+        }
         match self.session.save() {
             Ok(true) => {
                 self.status = Some(strings::saved(self.session.path()).into());
@@ -990,6 +1180,9 @@ impl Shell {
     }
 
     fn save_as(&mut self, cx: &mut Context<Self>) {
+        if self.home {
+            return;
+        }
         self.a11y_focus = A11yNodeId(A11Y_SAVE_AS);
         let (directory, name) = match self.session.path() {
             Some(path) => (
@@ -1058,7 +1251,7 @@ impl Shell {
 
     /// Choose PNG or JPEG files and insert them centered in the view.
     pub(crate) fn insert_image_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.screen != Screen::Design {
+        if self.covered() || !self.screen.edits() {
             return;
         }
         let chosen = cx.prompt_for_paths(PathPromptOptions {
@@ -1091,7 +1284,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use crate::image_insert;
-        if self.screen != Screen::Design {
+        if self.covered() || !self.screen.edits() {
             return;
         }
         let mut status = None;
@@ -1135,14 +1328,14 @@ impl Shell {
         self.redraw(cx);
     }
 
-    fn open_import(&mut self, cx: &mut Context<Self>) {
+    fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: None,
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = chosen.await;
             match result {
                 Ok(Ok(Some(paths))) => {
@@ -1159,7 +1352,7 @@ impl Shell {
                     let imported = cx
                         .background_spawn(async move { import::import_figma_file(&path) })
                         .await;
-                    this.update(cx, |this, cx| match imported {
+                    this.update_in(cx, |this, window, cx| match imported {
                         Ok(imported) => {
                             this.status = Some(
                                 strings::import_summary(
@@ -1170,8 +1363,7 @@ impl Shell {
                             );
                             this.import_report = None;
                             this.import_preview = Some(imported);
-                            this.screen = Screen::Import;
-                            this.redraw(cx);
+                            this.show_dialog(Dialog::Import, window, cx);
                         }
                         Err(error) => {
                             this.status = Some(strings::import_failed(&error).into());
@@ -1213,6 +1405,12 @@ impl Shell {
             Pending::New => {
                 self.status = None;
                 self.replace_session(Session::new(Document::empty(strings::UNTITLED)), cx);
+            }
+            Pending::Task(mode) => self.start_task(mode, cx),
+            Pending::Recent(index) => {
+                if let Some(path) = self.recent_documents.get(index).cloned() {
+                    self.open_path(&path, cx);
+                }
             }
             Pending::Sample => {
                 self.status = None;
@@ -1381,7 +1579,7 @@ impl Shell {
 
     /// Space held down turns a left drag on the canvas into a pan.
     fn track_space(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing_text() {
+        if self.editing_text() || self.covered() {
             return;
         }
         if self.focus.is_focused(window) && event.keystroke.key == "enter" {
@@ -1391,7 +1589,7 @@ impl Shell {
                     .is_some_and(|n| matches!(n.kind, NodeKind::Text { .. }))
             });
             if let Some(id) = text
-                && self.screen == Screen::Design
+                && self.screen.edits()
                 && !self.animation.preview
                 && self.edit_text_node(id, window, cx)
             {
@@ -1788,15 +1986,13 @@ impl Shell {
     fn select_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.finish_text_edit(None, cx);
         self.discard_paths();
-        self.a11y_focus = A11yNodeId(
-            A11Y_NAV_BASE + Screen::ALL.iter().position(|s| *s == screen).unwrap_or(0) as u64,
-        );
+        self.a11y_focus = A11yNodeId(A11Y_NAV_BASE + screen.index() as u64);
         if screen == Screen::Preview {
             self.reset_prototype_preview();
         }
         self.drag = None;
         self.preview = None;
-        self.screen = screen;
+        self.set_mode(screen);
         self.redraw(cx);
     }
     fn select_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
@@ -1835,7 +2031,9 @@ impl Shell {
         } else {
             designer_engine::preferences::Theme::Light
         };
-        preferences.timeline_open = self.timeline_open;
+        preferences.accent = self.accent;
+        preferences.toolbar = self.toolbar;
+        preferences.timeline_open = self.screen == Screen::Animate;
         preferences.components_open = self.components_open;
         preferences.panels = self.panel_sizes;
         let viewport = window.window_bounds().get_bounds().size;
@@ -1854,7 +2052,6 @@ impl Shell {
             designer_engine::preferences::Preferences::load(&data_dir).preferences;
         preferences.remember(path);
         self.recent_documents.clone_from(&preferences.recent);
-        self.recent_selection = Some(0);
         if let Err(error) = preferences.save(&data_dir) {
             self.status = Some(strings::preferences_save_failed(&error).into());
         }
@@ -2062,7 +2259,18 @@ impl Shell {
 
     fn set_theme(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.a11y_focus = A11yNodeId(A11Y_THEME);
-        self.dark = dark;
+        if self.dark != dark {
+            self.recolor(false);
+            self.dark = dark;
+        }
+        cx.notify();
+    }
+    fn set_accent(&mut self, accent: Accent, cx: &mut Context<Self>) {
+        self.a11y_focus = A11yNodeId(A11Y_ACCENT_BASE + accent as u64);
+        if self.accent != accent {
+            self.recolor(true);
+            self.accent = accent;
+        }
         cx.notify();
     }
     fn apply_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2198,14 +2406,18 @@ impl Shell {
 
     fn toggle_timeline(&mut self, _: &ToggleTimeline, window: &mut Window, cx: &mut Context<Self>) {
         self.a11y_focus = A11yNodeId(A11Y_TIMELINE);
-        self.timeline_open = !self.timeline_open;
-        if !self.timeline_open {
-            self.animation.pause();
-            self.animation.preview = false;
-            // Focus may sit on a timeline control that is about to vanish,
-            // which would leave no key context for the shortcuts.
-            window.focus(&self.focus);
+        if self.covered() {
+            return;
         }
+        let next = if self.screen == Screen::Animate {
+            Screen::Design
+        } else {
+            Screen::Animate
+        };
+        self.select_screen(next, cx);
+        // Focus may sit on a control that is about to vanish, which would
+        // leave no key context for the shortcuts.
+        window.focus(&self.focus);
         self.save_preferences(window);
         self.redraw(cx);
     }
@@ -2215,12 +2427,30 @@ impl Shell {
         self.save_preferences(window);
     }
 
-    fn focus_next(&mut self, _: &FocusNext, window: &mut Window, _: &mut Context<Self>) {
-        window.focus_next();
+    fn focus_next(&mut self, _: &FocusNext, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_focus(Window::focus_next, window, cx);
     }
 
-    fn focus_previous(&mut self, _: &FocusPrevious, window: &mut Window, _: &mut Context<Self>) {
-        window.focus_prev();
+    fn focus_previous(&mut self, _: &FocusPrevious, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_focus(Window::focus_prev, window, cx);
+    }
+
+    /// Move the focus one control; it stays inside an open window.
+    fn step_focus(&self, step: fn(&mut Window), window: &mut Window, cx: &mut Context<Self>) {
+        step(window);
+        if self.dialog.is_none() {
+            return;
+        }
+        // More controls than any workspace builds.
+        for _ in 0..1000 {
+            if self.dialog_focus.contains_focused(window, cx)
+                && !self.dialog_focus.is_focused(window)
+            {
+                return;
+            }
+            step(window);
+        }
+        window.focus(&self.dialog_focus);
     }
 }
 
@@ -2230,6 +2460,7 @@ fn control(id: impl Into<ElementId>, palette: &Palette, active: bool) -> Statefu
     div()
         .id(id)
         .tab_index(0)
+        .relative()
         .flex()
         .flex_none()
         .items_center()
@@ -2243,7 +2474,9 @@ fn control(id: impl Into<ElementId>, palette: &Palette, active: bool) -> Statefu
         .when(active, |this| {
             this.bg(rgb(selected)).text_color(rgb(selected_text))
         })
-        .when(!active, |this| this.hover(|style| style.bg(rgb(hover))))
+        .when(!active, |this| {
+            this.child(motion::hover(hover, metrics::RADIUS))
+        })
 }
 
 fn button(
@@ -2264,20 +2497,14 @@ fn list_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stat
     control(id, palette, selected).when(selected, |this| this.bg(rgb(soft)).text_color(rgb(text)))
 }
 
-/// A navigation tab: the active one is raised out of the bar, the others
-/// recede.
-fn tab(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    palette: &Palette,
-    active: bool,
-) -> Stateful<Div> {
-    control(id, palette, active)
-        .child(label.into())
+/// One option of a group shown side by side in a well.
+fn segment(id: impl Into<ElementId>, palette: &Palette, active: bool) -> Stateful<Div> {
+    control(id, palette, false)
+        .justify_center()
         .when(active, |this| {
             this.bg(rgb(palette.raised))
-                .text_color(rgb(palette.text))
-                .shadow(vec![raised_shadow(palette, 0.5)])
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .shadow(vec![raised_shadow(palette, 0.25)])
         })
         .when(!active, |this| this.text_color(rgb(palette.text_muted)))
 }
@@ -2329,15 +2556,24 @@ fn tooltip(
     }
 }
 
-/// The mark before a layer's name that tells a main component (or a set)
-/// from its instances, which share its name.
-fn layer_role_icon(node: &Node) -> Option<Icon> {
+/// The mark before a layer's name. A main component, a set and an instance
+/// have their own, as they share a name.
+fn layer_icon(node: &Node) -> Icon {
     match node.component {
         Some(designer_core::ComponentRole::Main { .. } | designer_core::ComponentRole::Set) => {
-            Some(Icon::Component)
+            return Icon::Component;
         }
-        Some(designer_core::ComponentRole::Instance { .. }) => Some(Icon::Instance),
-        _ => None,
+        Some(designer_core::ComponentRole::Instance { .. }) => return Icon::Instance,
+        _ => {}
+    }
+    match node.kind {
+        NodeKind::Frame { .. } => Icon::Frame,
+        NodeKind::Group => Icon::Shapes,
+        NodeKind::Rectangle { .. } => Icon::Rectangle,
+        NodeKind::Ellipse => Icon::Ellipse,
+        NodeKind::Path { .. } => Icon::Pen,
+        NodeKind::Text { .. } => Icon::Text,
+        NodeKind::Image { .. } => Icon::InsertImage,
     }
 }
 
@@ -2398,34 +2634,6 @@ fn command(
             .opacity(0.4)
             .child(icon_image(icon, palette.text_muted))
             .tooltip(tooltip(label, palette))
-            .into_any_element()
-    }
-}
-
-/// A command whose label is its current value, such as an easing preset.
-fn text_command(
-    id: impl Into<ElementId>,
-    label: &'static str,
-    available: bool,
-    palette: &Palette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    if available {
-        button(id, label, palette, false)
-            .on_click(on_click)
-            .into_any_element()
-    } else {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .min_h(px(metrics::ROW_HEIGHT))
-            .px(px(metrics::SPACE_S))
-            .border_1()
-            .border_color(transparent_black())
-            .text_color(rgb(palette.text_muted))
-            .opacity(0.5)
-            .child(label)
             .into_any_element()
     }
 }
@@ -2512,166 +2720,6 @@ fn to_external(frame: SharedFrame) -> ExternalTexture {
 }
 
 impl Shell {
-    fn navigation(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        self.tab_list((0..Screen::ALL.len()).map(FocusItem::Section).collect(), cx)
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .min_h(px(metrics::BAR_HEIGHT))
-            .px(px(metrics::SPACE_S))
-            .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.chrome))
-            .border_b_1()
-            .border_color(rgb(palette.border))
-            .child(
-                div()
-                    .px(px(metrics::SPACE_XS))
-                    .child(splash::logo(metrics::LOGO)),
-            )
-            .children(Screen::ALL.into_iter().enumerate().map(|(index, screen)| {
-                tab(
-                    ("screen", index),
-                    screen.label(),
-                    palette,
-                    self.screen == screen,
-                )
-                .track_focus(&self.item_handle(FocusItem::Section(index), cx))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_screen(screen, cx);
-                }))
-            }))
-    }
-
-    fn tool_bar(&self, mode: LayoutMode, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .min_h(px(metrics::BAR_HEIGHT))
-            .px(px(metrics::SPACE_S))
-            .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.chrome))
-            .border_b_1()
-            .border_color(rgb(palette.border))
-            .children(Tool::ALL.into_iter().enumerate().map(|(index, tool)| {
-                icon_button(
-                    ("tool", index),
-                    tool_icon(tool),
-                    tool.label(),
-                    palette,
-                    self.tool == tool,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_tool(tool, cx);
-                }))
-            }))
-            .child(command(
-                "insert-image",
-                Icon::InsertImage,
-                strings::INSERT_IMAGE,
-                self.screen == Screen::Design,
-                palette,
-                cx.listener(|this, _, _, cx| this.insert_image_dialog(cx)),
-            ))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(1.0))
-                    .h(px(metrics::ROW_HEIGHT))
-                    .mx(px(metrics::SPACE_XS))
-                    .bg(rgb(palette.border)),
-            )
-            .child(command(
-                "undo",
-                Icon::Undo,
-                strings::UNDO,
-                self.session.can_undo(),
-                palette,
-                cx.listener(|this, _, window, cx| this.undo(&Undo, window, cx)),
-            ))
-            .child(command(
-                "redo",
-                Icon::Redo,
-                strings::REDO,
-                self.session.can_redo(),
-                palette,
-                cx.listener(|this, _, window, cx| this.redo(&Redo, window, cx)),
-            ))
-            .child(command(
-                "save",
-                Icon::Save,
-                strings::SAVE,
-                self.session.is_dirty() || self.session.path().is_none(),
-                palette,
-                cx.listener(|this, _, window, cx| this.save(&Save, window, cx)),
-            ))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(1.0))
-                    .h(px(metrics::ROW_HEIGHT))
-                    .mx(px(metrics::SPACE_XS))
-                    .bg(rgb(palette.border)),
-            )
-            .child(command(
-                "zoom-out",
-                Icon::ZoomOut,
-                strings::ZOOM_OUT,
-                true,
-                palette,
-                cx.listener(|this, _, window, cx| this.zoom_out(&ZoomOut, window, cx)),
-            ))
-            .child(
-                button(
-                    "zoom-reset",
-                    strings::zoom_percent(self.canvas.borrow().zoom()),
-                    palette,
-                    false,
-                )
-                .justify_center()
-                .min_w(px(metrics::ZOOM_LABEL_WIDTH))
-                .tooltip(tooltip(strings::ZOOM_RESET, palette))
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.zoom_reset(&ZoomReset, window, cx)),
-                ),
-            )
-            .child(command(
-                "zoom-in",
-                Icon::ZoomIn,
-                strings::ZOOM_IN,
-                true,
-                palette,
-                cx.listener(|this, _, window, cx| this.zoom_in(&ZoomIn, window, cx)),
-            ))
-            .child(command(
-                "zoom-fit",
-                Icon::ZoomFit,
-                strings::ZOOM_FIT,
-                true,
-                palette,
-                cx.listener(|this, _, window, cx| this.zoom_fit(&ZoomFit, window, cx)),
-            ))
-            .when(mode == LayoutMode::Wide, |this| {
-                this.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .pl(px(metrics::SPACE_M))
-                        .text_size(px(metrics::TEXT_S))
-                        .text_color(rgb(palette.text_muted))
-                        // In the wide layout the bar has room for the last
-                        // command's message, so no separate status row is
-                        // kept; the document name is also in the title bar.
-                        .child(self.status.clone().unwrap_or_else(|| self.title().into())),
-                )
-            })
-    }
-
     /// Keep a fixed status row so messages cannot shift pointer coordinates.
     fn status_bar(&self, palette: &Palette) -> Div {
         div()
@@ -2680,11 +2728,12 @@ impl Shell {
             .overflow_hidden()
             .px(px(metrics::SPACE_M))
             .py(px(metrics::SPACE_XS))
-            .bg(rgb(palette.chrome))
+            .bg(rgb(palette.panel))
             .border_b_1()
             .border_color(rgb(palette.border))
             .text_size(px(metrics::TEXT_S))
             .text_color(rgb(palette.text_muted))
+            .truncate()
             .child(self.status.clone().unwrap_or_default())
     }
     fn layers_panel(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -2738,7 +2787,11 @@ impl Shell {
             .flex_col()
             .size_full()
             .bg(rgb(palette.panel))
-            .child(self.pages_section(window, palette, cx))
+            .child(if self.screen == Screen::Preview {
+                self.states_section(window, palette, cx)
+            } else {
+                self.pages_section(window, palette, cx)
+            })
             .child(
                 div()
                     .flex()
@@ -2778,30 +2831,59 @@ impl Shell {
         let id = node.id;
         let selected = self.shown_selection() == Some(id);
         list_row(("layer", id.0), palette, selected)
+            .group(LAYER_ROW)
             .track_focus(&self.item_handle(FocusItem::Layer(id), cx))
-            .mx(px(metrics::SPACE_XS))
-            .gap(px(metrics::SPACE_XS))
+            .mx(px(metrics::SPACE_S))
+            .gap(px(metrics::SPACE_S))
             .pl(px(metrics::SPACE_S + metrics::INDENT * depth as f32))
             .when(!node.visible && !selected, |this| {
                 this.text_color(rgb(palette.text_muted))
             })
-            .when_some(layer_role_icon(node), |this, icon| {
-                this.child(icon_image(icon, palette.text_muted).size(px(metrics::ICON_SMALL)))
+            .when(selected, |this| {
+                this.font_weight(gpui::FontWeight::SEMIBOLD)
             })
+            .child(
+                icon_image(
+                    layer_icon(node),
+                    if selected {
+                        palette.accent
+                    } else {
+                        palette.text_muted
+                    },
+                )
+                .size(px(metrics::ICON_SMALL)),
+            )
             .child(
                 // `min_w_0` lets a long name shrink and end in an ellipsis
                 // instead of pushing the state labels out of the panel.
                 div().flex_1().min_w_0().truncate().child(node.name.clone()),
             )
-            .child(self.layer_toggle(node, crate::inspector::Field::Visible, palette, cx))
-            .child(self.layer_toggle(node, crate::inspector::Field::Locked, palette, cx))
+            .child(self.layer_toggle(
+                node,
+                crate::inspector::Field::Visible,
+                selected,
+                palette,
+                cx,
+            ))
+            .child(self.layer_toggle(node, crate::inspector::Field::Locked, selected, palette, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_layer(id, cx);
             }))
             .into_any_element()
     }
 
-    fn canvas_panel(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn canvas_panel(
+        &self,
+        origin: (f32, f32),
+        size: (f32, f32),
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.canvas_view(palette, cx)
+            .children(self.floating(origin, size, palette, cx))
+    }
+
+    fn canvas_view(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let panel = div()
             .relative()
             .size_full()
@@ -2858,7 +2940,7 @@ impl Shell {
         }) else {
             return panel;
         };
-        let page = if self.screen == Screen::Design && self.animation.preview {
+        let page = if self.screen == Screen::Animate && self.animation.preview {
             page.at_time(self.animation.time_ms)
         } else {
             page
@@ -2941,58 +3023,6 @@ impl Shell {
         })
     }
 
-    fn timeline(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let height = self.panel_size(panels::Panel::Timeline, window);
-        let label = if self.timeline_open {
-            strings::HIDE_TIMELINE
-        } else {
-            strings::SHOW_TIMELINE
-        };
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .relative()
-            .when(self.timeline_open, |this| this.h(px(height)))
-            .bg(rgb(palette.panel))
-            .border_t_1()
-            .border_color(rgb(palette.border))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(metrics::SPACE_S))
-                    .min_h(px(metrics::BAR_HEIGHT))
-                    .px(px(metrics::SPACE_S))
-                    .child(
-                        div()
-                            .px(px(metrics::SPACE_XS))
-                            .text_size(px(metrics::TEXT_S))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.text_muted))
-                            .child(strings::TIMELINE),
-                    )
-                    .child(
-                        icon_button(
-                            "timeline-toggle",
-                            Icon::Timeline,
-                            label,
-                            palette,
-                            self.timeline_open,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_timeline(&ToggleTimeline, window, cx);
-                        })),
-                    ),
-            )
-            .when(self.timeline_open, |this| {
-                this.child(self.timeline_editor(palette, cx))
-                    .child(self.grip(panels::Panel::Timeline, height, palette, cx))
-            })
-    }
-
     fn workspace(
         &self,
         mode: LayoutMode,
@@ -3000,78 +3030,62 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let layers_width = self.panel_size(panels::Panel::Layers, window);
-        let inspector_width = self.panel_size(panels::Panel::Inspector, window);
+        let viewport = window.viewport_size();
+        let animating = self.screen == Screen::Animate;
+        let timeline = if animating {
+            self.panel_size(panels::Panel::Timeline, window)
+        } else {
+            0.0
+        };
+        let height = f32::from(viewport.height) - metrics::HEADER_HEIGHT - timeline;
         let body = match mode {
-            LayoutMode::Wide => div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    div()
-                        .flex_none()
-                        .relative()
-                        .w(px(layers_width))
-                        .h_full()
-                        .border_r_1()
-                        .border_color(rgb(palette.border))
-                        .child(self.layers_panel(window, palette, cx))
-                        .child(self.grip(panels::Panel::Layers, layers_width, palette, cx)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(self.canvas_panel(palette, cx)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .relative()
-                        .w(px(inspector_width))
-                        .h_full()
-                        .border_l_1()
-                        .border_color(rgb(palette.border))
-                        .child(self.inspector_column(window, palette, cx))
-                        .child(self.grip(panels::Panel::Inspector, inspector_width, palette, cx)),
-                ),
-            LayoutMode::Narrow => {
-                let switcher = self
-                    .tab_list(
-                        (0..NarrowPanel::ALL.len()).map(FocusItem::Panel).collect(),
-                        cx,
-                    )
+            LayoutMode::Wide => {
+                let layers = self.panel_size(panels::Panel::Layers, window);
+                let inspector = self.panel_size(panels::Panel::Inspector, window);
+                let width = f32::from(viewport.width) - layers - inspector;
+                div()
                     .flex()
-                    .flex_none()
-                    .gap(px(metrics::SPACE_XS))
-                    .px(px(metrics::SPACE_S))
-                    .py(px(metrics::SPACE_XS))
-                    .bg(rgb(palette.chrome))
-                    .border_b_1()
-                    .border_color(rgb(palette.border))
-                    .children(
-                        NarrowPanel::ALL
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, panel)| {
-                                tab(
-                                    ("panel", index),
-                                    panel.label(),
-                                    palette,
-                                    self.narrow_panel == panel,
-                                )
-                                .track_focus(&self.item_handle(FocusItem::Panel(index), cx))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.select_panel(panel, cx);
-                                    },
-                                ))
-                            }),
-                    );
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .w(px(layers))
+                            .h_full()
+                            .border_r_1()
+                            .border_color(rgb(palette.border))
+                            .child(self.layers_panel(window, palette, cx))
+                            .child(self.grip(panels::Panel::Layers, layers, palette, cx)),
+                    )
+                    .child(div().flex_1().min_w_0().h_full().child(self.canvas_panel(
+                        (layers, metrics::HEADER_HEIGHT),
+                        (width, height),
+                        palette,
+                        cx,
+                    )))
+                    .child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .w(px(inspector))
+                            .h_full()
+                            .border_l_1()
+                            .border_color(rgb(palette.border))
+                            .child(self.inspector_column(window, palette, cx))
+                            .child(self.grip(panels::Panel::Inspector, inspector, palette, cx)),
+                    )
+            }
+            LayoutMode::Narrow => {
+                let above = 2.0 * metrics::BAR_HEIGHT + metrics::STATUS_HEIGHT;
                 let panel = match self.narrow_panel {
                     NarrowPanel::Layers => self.layers_panel(window, palette, cx),
-                    NarrowPanel::Canvas => self.canvas_panel(palette, cx),
+                    NarrowPanel::Canvas => self.canvas_panel(
+                        (0.0, metrics::HEADER_HEIGHT + above),
+                        (f32::from(viewport.width), height - above),
+                        palette,
+                        cx,
+                    ),
                     NarrowPanel::Inspector => self.inspector_column(window, palette, cx),
                 };
                 div()
@@ -3079,7 +3093,17 @@ impl Shell {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(switcher)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .h(px(metrics::BAR_HEIGHT))
+                            .bg(rgb(palette.selected))
+                            .child(self.mode_switch(&palette.on_band(), cx)),
+                    )
+                    .child(self.status_bar(palette))
+                    .child(self.panel_switch(palette, cx))
                     .child(div().flex_1().min_h_0().child(panel))
             }
         };
@@ -3088,508 +3112,48 @@ impl Shell {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(self.tool_bar(mode, palette, cx))
-            .when(mode == LayoutMode::Narrow, |this| {
-                this.child(self.status_bar(palette))
-            })
             .child(body)
-            .child(self.timeline(window, palette, cx))
-    }
-
-    fn page_frame(&self, title: &'static str) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap(px(metrics::SPACE_M))
-            .p(px(metrics::SPACE_L))
-            .child(
-                div()
-                    .text_size(px(metrics::TEXT_L))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-    }
-
-    fn documents(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let location = match self.session.path() {
-            Some(path) => path.display().to_string(),
-            None => strings::NOT_SAVED_YET.to_owned(),
-        };
-        let recent = self
-            .recent_documents
-            .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                let label = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
-                let path = path.clone();
-                button(
-                    ("recent-document", index),
-                    label,
-                    palette,
-                    self.recent_selection == Some(index),
-                )
-                .track_focus(&self.item_handle(FocusItem::Recent(index), cx))
-                .tooltip(tooltip(path.display().to_string(), palette))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.recent_selection = Some(index);
-                    this.open_path(&path, cx);
-                }))
-            })
-            .collect::<Vec<_>>();
-        self.page_frame(Screen::Documents.label())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(muted(strings::CURRENT_DOCUMENT, palette))
-                    .child(div().child(self.title()))
-                    .child(muted(location, palette).text_size(px(metrics::TEXT_S))),
-            )
-            .children(self.status.clone().map(|status| div().child(status)))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(metrics::SPACE_S))
-                    .child(
-                        icon_button(
-                            "new-document",
-                            Icon::FilePlus,
-                            strings::NEW_DOCUMENT,
-                            palette,
-                            false,
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.guarded(Pending::New, window, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        icon_button(
-                            "open-document",
-                            Icon::FolderOpen,
-                            strings::OPEN_DOCUMENT,
-                            palette,
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.guarded(Pending::Open, window, cx)
-                        })),
-                    )
-                    .child(
-                        icon_button(
-                            "save-document-as",
-                            Icon::SaveAs,
-                            strings::SAVE_AS,
-                            palette,
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.save_as(cx))),
-                    )
-                    .child(
-                        icon_button(
-                            "open-sample",
-                            Icon::Shapes,
-                            strings::OPEN_SAMPLE,
-                            palette,
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.guarded(Pending::Sample, window, cx)
-                        })),
-                    ),
-            )
-            .child(muted(strings::RECENT_DOCUMENTS, palette))
-            .when(recent.is_empty(), |this| {
-                this.child(muted(strings::NO_RECENT_DOCUMENTS, palette))
-            })
-            .child(
-                self.vertical_list(
-                    (0..self.recent_documents.len())
-                        .map(FocusItem::Recent)
-                        .collect(),
-                    cx,
-                )
-                .flex()
-                .flex_col()
-                .children(recent),
-            )
-    }
-
-    fn import_screen(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let report = self
-            .import_preview
-            .as_ref()
-            .map(|result| &result.report)
-            .or(self.import_report.as_ref());
-        let summary = report.map_or_else(
-            || strings::IMPORT_NO_RESULT.to_owned(),
-            |report| strings::import_summary(report.imported_nodes, import_warning_count(report)),
-        );
-        let warnings: Vec<Div> = report
-            .into_iter()
-            .flat_map(|report| report.warnings.iter())
-            .take(100)
-            .map(|warning| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(warning.source_path.clone())
-                    .child(muted(warning.detail.clone(), palette))
-            })
-            .collect();
-        let can_apply = self.import_preview.is_some();
-        self.page_frame(Screen::Import.label())
-            .child(muted(strings::IMPORT_DESCRIPTION, palette))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(metrics::SPACE_S))
-                    .child(
-                        icon_button(
-                            "import-pick-file",
-                            Icon::Import,
-                            strings::IMPORT_PICK_FILE,
-                            palette,
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.open_import(cx))),
-                    )
-                    .child(command(
-                        "import-apply",
-                        Icon::Check,
-                        strings::IMPORT_APPLY,
-                        can_apply,
-                        palette,
-                        cx.listener(|this, _, window, cx| {
-                            this.apply_import(window, cx);
-                        }),
-                    )),
-            )
-            .child(div().child(strings::IMPORT_REPORT))
-            .child(div().child(summary))
-            .child(div().child(strings::IMPORT_WARNINGS))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_S))
-                    .children(warnings)
-                    .when(
-                        report.is_some_and(|report| import_warning_count(report) > 100),
-                        |this| {
-                            this.child(muted(
-                                report.map_or_else(String::new, |report| {
-                                    strings::import_more_warnings(import_warning_count(report))
-                                }),
-                                palette,
-                            ))
-                        },
-                    ),
-            )
-            .when(
-                report.is_some_and(|report| {
-                    report.warnings.is_empty() && report.omitted_warnings == 0
-                }),
-                |this| this.child(muted(strings::IMPORT_NO_WARNINGS, palette)),
-            )
-            .when(
-                report.is_some_and(|report| report.omitted_warnings > 0),
-                |this| {
-                    this.child(muted(
-                        strings::import_omitted_warnings(
-                            report.map_or(0, |report| report.omitted_warnings),
-                        ),
-                        palette,
-                    ))
-                },
-            )
-            .when_some(self.status.clone(), |this, status| {
-                this.child(div().child(status))
+            .when(animating, |this| {
+                this.child(self.timeline(mode, timeline, palette, cx))
             })
     }
 
-    fn preview(
-        &self,
-        mode: LayoutMode,
-        window: &Window,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let controls_width = self.panel_size(panels::Panel::Inspector, window);
-        let Some(page) = self.session.document().page(self.page) else {
-            return self.page_frame(Screen::Preview.label());
-        };
-        let mut rows = Vec::new();
-        flatten(&page.nodes, 0, &mut rows);
-        let state_rows = page
-            .prototype
-            .states
-            .iter()
-            .enumerate()
-            .map(|(index, state)| {
-                let id = state.id;
-                let label = if id == INITIAL_STATE {
-                    strings::PREVIEW_INITIAL.to_owned()
-                } else {
-                    state.name.clone()
-                };
-                button(
-                    ("prototype-state", index),
-                    label,
-                    palette,
-                    self.prototype_preview.state() == id,
-                )
-                .track_focus(&self.item_handle(FocusItem::State(id), cx))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_prototype_state(id, cx);
-                }))
-            })
-            .collect::<Vec<_>>();
-        let selected = self
-            .selection
-            .and_then(|id| page.node(id))
-            .map(|node| node.name.clone())
-            .unwrap_or_else(|| strings::NO_SELECTED_LAYER.to_owned());
-        let node_rows = if rows.is_empty() {
-            div().child(muted(strings::NO_PROTOTYPE_STATES, palette))
-        } else {
-            div().flex().flex_col().gap(px(metrics::SPACE_XS)).children(
-                rows.iter().enumerate().map(|(index, (depth, node))| {
-                    let id = node.id;
-                    let label = format!("{}{}", " ".repeat(depth.saturating_mul(2)), node.name);
-                    button(
-                        ("prototype-node", index),
-                        label,
-                        palette,
-                        self.selection == Some(id),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_layer(id, cx);
-                    }))
-                }),
-            )
-        };
-        let make_hover = command(
-            "prototype-create-hover",
-            Icon::PointerHover,
-            strings::CREATE_HOVER_STATE,
-            self.selection.is_some() && page.prototype.states.len() < MAX_PROTOTYPE_STATES,
-            palette,
-            cx.listener(|this, _, _, cx| {
-                this.create_prototype_state(PrototypeTrigger::Hover, cx);
-            }),
-        );
-        let make_click = command(
-            "prototype-create-click",
-            Icon::PointerClick,
-            strings::CREATE_CLICK_STATE,
-            self.selection.is_some() && page.prototype.states.len() < MAX_PROTOTYPE_STATES,
-            palette,
-            cx.listener(|this, _, _, cx| {
-                this.create_prototype_state(PrototypeTrigger::Click, cx);
-            }),
-        );
-        let remove_state = command(
-            "prototype-remove-state",
-            Icon::Trash,
-            strings::REMOVE_PROTOTYPE_STATE,
-            self.prototype_preview.state() != INITIAL_STATE,
-            palette,
-            cx.listener(|this, _, _, cx| {
-                let state = this.prototype_preview.state();
-                this.remove_prototype_state(state, cx);
-            }),
-        );
-        let controls = div()
-            .id("prototype-controls")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .min_h_0()
-            .gap(px(metrics::SPACE_S))
-            .when(mode == LayoutMode::Wide, |this| {
-                this.w_full()
-                    .h_full()
-                    .pl(px(metrics::SPACE_S))
-                    .overflow_y_scroll()
-            })
-            .when(mode == LayoutMode::Narrow, |this| {
-                this.w_full()
-                    .max_h(px(metrics::PREVIEW_CONTROLS_MAX_HEIGHT))
-                    .overflow_y_scroll()
-            })
-            .child(div().child(strings::PROTOTYPE_STATES))
-            .child(
-                self.vertical_list(
-                    page.prototype
-                        .states
-                        .iter()
-                        .map(|state| FocusItem::State(state.id))
-                        .collect(),
-                    cx,
-                )
-                .flex()
-                .flex_wrap()
-                .gap(px(metrics::SPACE_XS))
-                .children(state_rows),
-            )
-            .child(remove_state)
-            .child(div().child(strings::SELECTED_LAYER))
-            .child(muted(selected, palette))
-            .child(make_hover)
-            .child(make_click)
-            .child(div().child(strings::PROTOTYPE_LAYERS))
-            .child(
-                // Its own scroll keeps the properties within reach on pages
-                // with many layers.
-                div()
-                    .id("prototype-layers")
-                    .flex_none()
-                    .max_h(px(metrics::PREVIEW_LAYERS_MAX_HEIGHT))
-                    .overflow_y_scroll()
-                    .child(node_rows),
-            )
-            .child(self.inspector(palette, cx));
-        let canvas = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .border_1()
-            .border_color(rgb(palette.border))
-            .child(self.canvas_panel(palette, cx));
-        let body = match mode {
-            LayoutMode::Wide => div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .gap(px(metrics::SPACE_M))
-                .child(canvas)
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .w(px(controls_width))
-                        .h_full()
-                        .child(controls)
-                        .child(self.grip(panels::Panel::Inspector, controls_width, palette, cx)),
-                ),
-            LayoutMode::Narrow => div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .gap(px(metrics::SPACE_M))
-                .child(controls)
-                .child(canvas),
-        };
-        self.page_frame(Screen::Preview.label())
-            .child(muted(strings::PREVIEW_HELP, palette))
-            .child(body)
-    }
-
-    fn preferences(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let heading = |label: &'static str| {
+    /// Chooses the panel shown in the narrow layout.
+    fn panel_switch(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        self.tab_list(
+            (0..NarrowPanel::ALL.len()).map(FocusItem::Panel).collect(),
+            cx,
+        )
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(metrics::BAR_HEIGHT))
+        .px(px(metrics::SPACE_S))
+        .bg(rgb(palette.panel))
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .child(
             div()
-                .pt(px(metrics::SPACE_M))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(label)
-        };
-        let themes = [(strings::THEME_DARK, true), (strings::THEME_LIGHT, false)];
-        let host = self.canvas.borrow();
-        let adapter = match (host.adapter(), host.error()) {
-            (Some(name), _) => div().child(name.to_owned()),
-            (None, None) => muted(strings::CANVAS_PREPARING, palette),
-            (None, error) => div()
                 .flex()
-                .flex_col()
-                .gap(px(metrics::SPACE_XS))
-                .child(strings::GRAPHICS_UNAVAILABLE)
-                .children(error.map(|error| muted(error.to_owned(), palette))),
-        };
-        self.page_frame(Screen::Preferences.label())
-            .child(heading(strings::APPEARANCE))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(metrics::SPACE_S))
-                    .child(muted(strings::THEME, palette))
-                    .children(
-                        themes
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, (label, dark))| {
-                                icon_button(
-                                    ("theme", index),
-                                    if dark { Icon::Moon } else { Icon::Sun },
-                                    label,
-                                    palette,
-                                    self.dark == dark,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.set_theme(dark, cx);
-                                    },
-                                ))
-                            }),
-                    ),
-            )
-            .child(heading(strings::GRAPHICS))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(metrics::SPACE_S))
-                    .child(muted(strings::GRAPHICS_ADAPTER, palette))
-                    .child(adapter),
-            )
-            .child(heading(strings::AGENTS))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(muted(strings::AGENT_PIPE, palette))
-                    .child(div().child(designer_engine::identity::session_pipe())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(muted(strings::AGENT_CONNECT, palette))
-                    .child(div().child(strings::AGENT_CONNECT_COMMAND)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(muted(strings::AGENT_OPEN, palette))
-                    .child(div().child(strings::AGENT_OPEN_COMMAND)),
-            )
-            .child(heading(strings::SHORTCUTS))
-            .children(strings::SHORTCUT_LIST.into_iter().map(|(keys, action)| {
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(metrics::SPACE_S))
-                    .child(div().child(keys))
-                    .child(muted(action, palette))
-            }))
+                .flex_1()
+                .p(px(2.0))
+                .rounded(px(metrics::RADIUS))
+                .bg(rgb(palette.well))
+                .children(
+                    NarrowPanel::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, panel)| {
+                            segment(("panel", index), palette, self.narrow_panel == panel)
+                                .flex_1()
+                                .child(panel.label())
+                                .track_focus(&self.item_handle(FocusItem::Panel(index), cx))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_panel(panel, cx);
+                                }))
+                        }),
+                ),
+        )
     }
 }
 
@@ -3604,7 +3168,17 @@ impl Render for Shell {
         let accessibility_began = Instant::now();
         self.update_accessibility(window);
         let accessibility = accessibility_began.elapsed();
-        if self.screen != Screen::Design || !self.timeline_open {
+        self.splash_tick(window, cx);
+        // Each keeps its own clock, so none may be skipped.
+        let moving = [
+            self.header_moving(),
+            self.bar_moving(),
+            self.dialog_moving(),
+        ];
+        if moving.contains(&true) {
+            window.request_animation_frame();
+        }
+        if self.screen != Screen::Animate || self.covered() {
             self.animation.pause();
         }
         let duration = self
@@ -3630,7 +3204,7 @@ impl Render for Shell {
                 self.prototype_preview.finish_transition(now);
             }
         }
-        let title = format!("{} — {}", self.title(), strings::APP_NAME);
+        let title = self.full_title();
         if title != self.window_title {
             window.set_window_title(&title);
             self.window_title = title;
@@ -3643,19 +3217,26 @@ impl Render for Shell {
         self.sync_easing_fields(window, cx);
         self.sync_style_fields(window, cx);
         self.sync_page_field(window, cx);
-        let content = match self.screen {
-            Screen::Documents => self.documents(&palette, cx),
-            Screen::Design => self.workspace(mode, window, &palette, cx),
-            Screen::Preview => self.preview(mode, window, &palette, cx),
-            Screen::Import => self.import_screen(&palette, cx),
-            Screen::Preferences => self.preferences(&palette, cx),
+        // Under the opaque start screen there is nothing to draw.
+        let shown = !self.splash.covers();
+        let content = shown.then(|| {
+            if self.home {
+                div().flex_1()
+            } else {
+                self.workspace(mode, window, &palette, cx)
+            }
+        });
+        let header = shown.then(|| self.header(mode, window, &palette, cx));
+        let menu = self.file_menu_view(&palette, cx);
+        let dialog = if shown {
+            self.dialog_view(window, &palette, cx)
+        } else {
+            None
         };
         if let Some(recorder) = self.canvas.borrow_mut().benchmark_mut() {
             recorder.record_ui(accessibility, build_began.elapsed());
         }
-        let splash = self.splash_view(&palette, cx);
-        // Under an opaque start screen there is nothing to draw.
-        let covered = self.splash == splash::Splash::Shown;
+        let splash = self.splash_view(window, cx);
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
@@ -3678,7 +3259,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &InsertImage, _, cx| this.insert_image_dialog(cx)))
             .on_action(cx.listener(|this, _: &CreateComponent, _, cx| {
                 if let Some(id) = this.selection
-                    && this.screen == Screen::Design
+                    && this.screen.edits()
+                    && !this.covered()
                     && !this.editing_text()
                 {
                     this.create_component(id, cx);
@@ -3686,7 +3268,8 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &ToggleAutoLayout, _, cx| {
                 if let Some(id) = this.selection
-                    && this.screen == Screen::Design
+                    && this.screen.edits()
+                    && !this.covered()
                     && !this.editing_text()
                 {
                     this.toggle_auto_layout(id, cx);
@@ -3695,12 +3278,16 @@ impl Render for Shell {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.resize_move(event, window, cx);
                 this.scrub_move(event, cx);
+                this.bar_move(event, window, cx);
+                this.playhead_move(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
                     this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
+                    this.bar_release(window, cx);
+                    this.playhead_drag = None;
                 }),
             )
             .on_mouse_up_out(
@@ -3708,19 +3295,23 @@ impl Render for Shell {
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
                     this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
+                    this.bar_release(window, cx);
+                    this.playhead_drag = None;
                 }),
             )
             .on_key_down(cx.listener(Self::track_space))
             .on_key_up(cx.listener(Self::release_space))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(palette.app))
             .text_color(rgb(palette.text))
             .text_size(px(metrics::TEXT_M))
-            .when(!covered, |this| {
-                this.child(self.navigation(&palette, cx)).child(content)
-            })
+            .children(header)
+            .children(content)
+            .children(menu)
+            .children(dialog)
             .children(splash)
     }
 }
@@ -3765,18 +3356,18 @@ mod tests {
     fn layers_mark_mains_sets_and_instances_apart() {
         use designer_core::ComponentRole;
         let mut node = sample_document().pages[0].nodes[0].clone();
-        assert_eq!(layer_role_icon(&node), None);
+        assert_eq!(layer_icon(&node), Icon::Frame);
         node.component = Some(ComponentRole::Main {
             properties: Default::default(),
         });
-        assert_eq!(layer_role_icon(&node), Some(Icon::Component));
+        assert_eq!(layer_icon(&node), Icon::Component);
         node.component = Some(ComponentRole::Set);
-        assert_eq!(layer_role_icon(&node), Some(Icon::Component));
+        assert_eq!(layer_icon(&node), Icon::Component);
         node.component = Some(ComponentRole::Instance {
             main: NodeId(1),
             overridden: Default::default(),
         });
-        assert_eq!(layer_role_icon(&node), Some(Icon::Instance));
+        assert_eq!(layer_icon(&node), Icon::Instance);
     }
 
     const PAGE: PageId = PageId(1);

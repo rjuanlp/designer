@@ -1,6 +1,43 @@
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/elements/text.rs gpui/src/elements/text.rs
+--- gpui-0.2.2/src/elements/text.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/elements/text.rs	2026-12-22 00:13:42.120541900 -0500
+@@ -316,6 +316,7 @@
+     lines: SmallVec<[WrappedLine; 1]>,
+     line_height: Pixels,
+     wrap_width: Option<Pixels>,
++    truncate_width: Option<Pixels>,
+     size: Option<Size<Pixels>>,
+     bounds: Option<Bounds<Pixels>>,
+ }
+@@ -373,6 +374,9 @@
+                 if let Some(text_layout) = element_state.0.borrow().as_ref()
+                     && text_layout.size.is_some()
+                     && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
++                    // DESIGNER PATCH: text cut for one width must be cut again
++                    // for another, or it ends without its ellipsis.
++                    && truncate_width == text_layout.truncate_width
+                 {
+                     return text_layout.size.unwrap();
+                 }
+@@ -406,6 +410,7 @@
+                         len: 0,
+                         line_height,
+                         wrap_width,
++                        truncate_width,
+                         size: Some(Size::default()),
+                         bounds: None,
+                     });
+@@ -424,6 +429,7 @@
+                     len,
+                     line_height,
+                     wrap_width,
++                    truncate_width,
+                     size: Some(size),
+                     bounds: None,
+                 });
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows/directx_renderer.rs gpui/src/platform/windows/directx_renderer.rs
 --- gpui-0.2.2/src/platform/windows/directx_renderer.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/platform/windows/directx_renderer.rs	2026-12-21 21:30:57.265073300 -0500
++++ gpui/src/platform/windows/directx_renderer.rs	2026-12-22 00:13:42.706688500 -0500
 @@ -45,6 +45,8 @@
      pipelines: DirectXRenderPipelines,
      direct_composition: Option<DirectComposition>,
@@ -128,7 +165,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
          let is_software_emulated = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows/events.rs gpui/src/platform/windows/events.rs
 --- gpui-0.2.2/src/platform/windows/events.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/platform/windows/events.rs	2026-12-21 21:30:57.283152300 -0500
++++ gpui/src/platform/windows/events.rs	2026-12-22 00:13:42.725385700 -0500
 @@ -105,6 +105,7 @@
              WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
              WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
@@ -172,7 +209,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
              .spawn(async move {
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows/external_texture.rs gpui/src/platform/windows/external_texture.rs
 --- gpui-0.2.2/src/platform/windows/external_texture.rs	1969-12-31 19:00:00.000000000 -0500
-+++ gpui/src/platform/windows/external_texture.rs	2026-12-21 21:30:57.285146100 -0500
++++ gpui/src/platform/windows/external_texture.rs	2026-12-22 00:13:42.727384300 -0500
 @@ -0,0 +1,179 @@
 +//! DESIGNER PATCH: opens textures and fences shared by another Direct3D device
 +//! so the window renderer can sample them in scene order.
@@ -355,7 +392,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
 +}
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows/window.rs gpui/src/platform/windows/window.rs
 --- gpui-0.2.2/src/platform/windows/window.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/platform/windows/window.rs	2026-12-21 21:30:57.257229200 -0500
++++ gpui/src/platform/windows/window.rs	2026-12-22 00:13:42.694447800 -0500
 @@ -41,6 +41,7 @@
      pub restore_from_minimized: Option<Box<dyn FnMut(RequestFrameOptions)>>,
  
@@ -455,7 +492,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
  
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows.rs gpui/src/platform/windows.rs
 --- gpui-0.2.2/src/platform/windows.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/platform/windows.rs	2026-12-21 21:30:57.208737100 -0500
++++ gpui/src/platform/windows.rs	2026-12-22 00:13:42.644322600 -0500
 @@ -7,6 +7,8 @@
  mod dispatcher;
  mod display;
@@ -467,7 +504,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
  mod system_settings;
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform.rs gpui/src/platform.rs
 --- gpui-0.2.2/src/platform.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/platform.rs	2026-12-21 21:30:57.339060200 -0500
++++ gpui/src/platform.rs	2026-12-22 00:13:42.785898600 -0500
 @@ -500,6 +500,12 @@
      fn draw(&self, scene: &Scene);
      fn completed_frame(&self) {}
@@ -483,7 +520,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
      fn get_title(&self) -> String {
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/scene.rs gpui/src/scene.rs
 --- gpui-0.2.2/src/scene.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/scene.rs	2026-12-21 21:30:57.323110100 -0500
++++ gpui/src/scene.rs	2026-12-22 00:13:42.765973100 -0500
 @@ -660,8 +660,52 @@
      pub content_mask: ContentMask<ScaledPixels>,
      #[cfg(target_os = "macos")]
@@ -539,7 +576,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
          Primitive::Surface(surface)
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/taffy.rs gpui/src/taffy.rs
 --- gpui-0.2.2/src/taffy.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/taffy.rs	2026-12-21 21:30:57.342578600 -0500
++++ gpui/src/taffy.rs	2026-12-22 00:13:42.790197200 -0500
 @@ -309,7 +309,7 @@
              unit: &Option<u16>,
          ) -> Vec<taffy::GridTemplateComponent<T>> {
@@ -551,7 +588,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
  
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/window.rs gpui/src/window.rs
 --- gpui-0.2.2/src/window.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/window.rs	2026-12-21 21:30:57.341060400 -0500
++++ gpui/src/window.rs	2026-12-22 00:13:42.788196000 -0500
 @@ -821,6 +821,7 @@
      pub(crate) invalidator: WindowInvalidator,
      pub(crate) removed: bool,

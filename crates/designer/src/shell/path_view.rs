@@ -106,7 +106,7 @@ impl Shell {
                 .is_some_and(|node| self.shape_key_at_playhead(node))
     }
     pub(super) fn path_enter(&mut self, cx: &mut Context<Self>) {
-        if self.screen != Screen::Design {
+        if !self.screen.edits() {
             return;
         }
         if self.animation.preview

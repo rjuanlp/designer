@@ -8,51 +8,181 @@ use designer_core::NodeKind;
 /// Application name, also used in the window title.
 pub const APP_NAME: &str = designer_engine::identity::DISPLAY_NAME;
 
-/// Top-level sections of the application.
+/// The ways of working on a page, chosen in the header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    /// Local documents (S01).
-    Documents,
-    /// Design workspace (S02), which also hosts components and styles (S03)
-    /// and the timeline (S04).
+    /// Draw and edit layers, components and styles.
     Design,
-    /// Interactive preview (S05).
+    /// The same workspace with the timeline.
+    Animate,
+    /// Interactive states, tried on the canvas.
     Preview,
-    /// Import and migration (S06).
-    Import,
-    /// Preferences and agents (S07).
-    Preferences,
 }
 
 impl Screen {
-    /// Every section, in navigation order.
-    pub const ALL: [Self; 5] = [
-        Self::Documents,
-        Self::Design,
-        Self::Preview,
-        Self::Import,
-        Self::Preferences,
-    ];
+    /// Every mode, in header order.
+    pub const ALL: [Self; 3] = [Self::Design, Self::Animate, Self::Preview];
 
-    /// Navigation label.
+    /// Header label.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Documents => "Documentos",
-            Self::Design => "Diseño",
-            Self::Preview => "Vista previa",
-            Self::Import => "Importar",
-            Self::Preferences => "Preferencias",
+            Self::Design => "Diseñar",
+            Self::Animate => "Animar",
+            Self::Preview => "Prototipar",
         }
     }
 
-    /// What the section will do, shown while it is not implemented.
-    pub fn pending_description(self) -> &'static str {
+    /// The task that starts a document in this mode.
+    pub fn task(self) -> &'static str {
         match self {
-            Self::Documents | Self::Design | Self::Preview | Self::Preferences => "",
-            Self::Import => {
-                "Aquí se importarán paquetes de datos estructurados y se mostrará el informe de pérdidas."
-            }
+            Self::Design => "Diseñar una pantalla",
+            Self::Animate => "Crear una animación",
+            Self::Preview => "Hacer un prototipo",
         }
+    }
+
+    /// Whether layers are drawn and edited on the canvas.
+    pub fn edits(self) -> bool {
+        self != Self::Preview
+    }
+
+    /// Position in [`Self::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// A window that floats over the workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialog {
+    /// Start a task or open a document.
+    Documents,
+    /// Import a file and review what is lost.
+    Import,
+    /// Appearance, shortcuts and system.
+    Settings,
+}
+
+impl Dialog {
+    /// Every window, for tests.
+    #[cfg(test)]
+    pub const ALL: [Self; 3] = [Self::Documents, Self::Import, Self::Settings];
+
+    /// Window title.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Documents => "¿Qué quieres hacer?",
+            Self::Import => "Importar",
+            Self::Settings => "Configuración",
+        }
+    }
+}
+
+/// Sections of the settings window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsTab {
+    /// Light or dark, and the theme.
+    Appearance,
+    /// Keyboard shortcuts.
+    Shortcuts,
+    /// Agents and graphics.
+    System,
+}
+
+impl SettingsTab {
+    /// Every section, in order.
+    pub const ALL: [Self; 3] = [Self::Appearance, Self::Shortcuts, Self::System];
+
+    /// Tab label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Apariencia",
+            Self::Shortcuts => "Atajos",
+            Self::System => "Sistema",
+        }
+    }
+}
+
+/// Name of a theme.
+pub fn accent_label(accent: designer_engine::preferences::Accent) -> &'static str {
+    use designer_engine::preferences::Accent;
+    match accent {
+        Accent::Plum => "Ciruela",
+        Accent::Sea => "Mar",
+        Accent::Raspberry => "Frambuesa",
+        Accent::Cream => "Crema",
+    }
+}
+
+pub const OPEN_DOCUMENTS: &str = "Documentos";
+pub const OPEN_IMPORT: &str = "Importar un archivo";
+pub const CLOSE_WINDOW: &str = "Cerrar";
+pub const FILE_MENU: &str = "Guardar y ubicación";
+pub const YOUR_DOCUMENTS: &str = "Tus documentos";
+pub const CURRENT_BEHIND: &str = "Abierto detrás";
+pub const CURRENT_BEHIND_UNSAVED: &str = "Abierto detrás. Sin guardar";
+pub const FILE_MISSING: &str = "No se encuentra el archivo";
+pub const FILE_UNREADABLE: &str = "No se puede leer";
+pub const START_HINT: &str = "Elige una tarea o abre un documento";
+/// Name of the frame a new task starts with.
+pub const FIRST_FRAME: &str = "Pantalla";
+pub const APPEARANCE_MODE: &str = "Modo";
+pub const THEME_HINT: &str = "El logotipo y los tres modos cambian con el tema.";
+pub const TOOLBAR_HANDLE: &str = "Arrastra para mover la barra. Doble clic la devuelve abajo";
+pub const INTERACTIONS: &str = "Interacciones";
+pub const NO_INTERACTIONS: &str =
+    "Esta capa no tiene interacciones. Añade una con los botones de arriba.";
+pub const SELECT_FOR_INTERACTION: &str = "Selecciona una capa para ver o crear sus interacciones.";
+pub const TRY_INTERACTION: &str = "Probar interacción";
+pub const TRANSITION_SHORTER: &str = "Acortar 50 ms";
+pub const TRANSITION_LONGER: &str = "Alargar 50 ms";
+pub const TRANSITION_EASING: &str = "Cambiar la curva";
+pub const REMOVE_CHANGE: &str = "Quitar este cambio";
+pub const POSITION_SIZE: &str = "Posición y tamaño";
+pub const CURVE: &str = "Curva";
+pub const RESIZING: &str = "Al redimensionar";
+pub const STYLES_COMPONENT: &str = "Estilos y componente";
+pub const CHANGE_EASING: &str = "Cambiar el tipo de curva";
+pub const NO_CHANGES: &str = "Este estado se ve igual que el diseño.";
+pub const TOGGLE_KEY: &str = "Poner o quitar una clave en este momento";
+pub const NO_FILL_VALUE: &str = "sin relleno";
+
+/// The hint under the documents while a project is open behind them.
+pub fn back_to(name: &str) -> String {
+    format!("Toca el fondo para seguir con {name}")
+}
+
+/// Event of an interaction.
+pub fn trigger_label(trigger: designer_core::PrototypeTrigger) -> &'static str {
+    use designer_core::PrototypeTrigger;
+    match trigger {
+        PrototypeTrigger::Click => "Al pulsar",
+        PrototypeTrigger::Hover => "Al pasar",
+        PrototypeTrigger::HoverLeave => "Al salir",
+    }
+}
+
+/// Heading of the changes a prototype state makes.
+pub fn changes_in(state: &str) -> String {
+    format!("Cambia en «{state}»")
+}
+
+/// The states an interaction joins.
+pub fn from_to(from: &str, to: &str) -> String {
+    format!("{from} → {to}")
+}
+
+/// How long ago a file was changed.
+pub fn ago(elapsed: std::time::Duration) -> String {
+    let minutes = elapsed.as_secs() / 60;
+    let plural =
+        |n: u64, one: &str, many: &str| format!("Hace {n} {}", if n == 1 { one } else { many });
+    match minutes {
+        0 => "Hace un momento".to_owned(),
+        1..60 => plural(minutes, "minuto", "minutos"),
+        60..1440 => plural(minutes / 60, "hora", "horas"),
+        1440..43200 => plural(minutes / 1440, "día", "días"),
+        _ => plural(minutes / 43200, "mes", "meses"),
     }
 }
 
@@ -149,7 +279,6 @@ pub const LAYERS: &str = "Capas";
 pub const NO_LAYERS: &str = "Esta página todavía no tiene capas.";
 pub const LOCKED: &str = "Bloqueada";
 
-pub const PROPERTIES: &str = "Propiedades";
 pub const NOTHING_SELECTED: &str = "Selecciona una capa para ver sus propiedades.";
 pub const NAME: &str = "Nombre";
 pub const KIND: &str = "Tipo";
@@ -167,8 +296,6 @@ pub const YES: &str = "Sí";
 pub const NO: &str = "No";
 
 pub const TIMELINE: &str = "Línea de tiempo";
-pub const SHOW_TIMELINE: &str = "Mostrar línea de tiempo";
-pub const HIDE_TIMELINE: &str = "Ocultar línea de tiempo";
 pub const NO_ANIMATIONS: &str = "Este documento todavía no tiene animaciones.";
 pub const PLAY: &str = "Reproducir";
 /// Stable playback announcement while the clock is running.
@@ -183,8 +310,6 @@ pub const DURATION_MORE: &str = "Alargar la duración 500 ms";
 pub const ADD_KEY: &str = "Añadir clave";
 pub const REPLACE_KEY: &str = "Actualizar clave";
 pub const REMOVE_KEY: &str = "Quitar clave";
-pub const VALUE_LESS: &str = "Reducir el valor";
-pub const VALUE_MORE: &str = "Aumentar el valor";
 pub const LINEAR: &str = "Lineal";
 pub const CONSTANT: &str = "Constante";
 pub const EASE_IN: &str = "Entrada suave";
@@ -192,22 +317,14 @@ pub const EASE_OUT: &str = "Salida suave";
 pub const EASE_IN_OUT: &str = "Entrada/salida suave";
 pub const EASE_CUSTOM: &str = "Curva personalizada";
 pub const ANIMATION_SELECT: &str = "Selecciona una capa para crear claves.";
-pub const ANIMATION_HINT: &str =
-    "Claves de la propiedad seleccionada. Mayús: ajuste fino del valor.";
 pub const ANIMATION_EDIT_HINT: &str =
-    "Previsualizando animación. Usa Editar base para dibujar o mover capas.";
+    "Estás viendo un momento de la animación. Usa Editar base para dibujar o mover capas.";
 pub const MAIN_SEQUENCE: &str = "Principal";
 pub const ADD_SEQUENCE: &str = "Añadir secuencia";
 pub const REMOVE_SEQUENCE: &str = "Quitar secuencia";
-pub const PREVIEW_HELP: &str =
-    "Prueba los estados sobre el lienzo. Selecciona una capa en Diseño para crear interacciones.";
 pub const PROTOTYPE_STATES: &str = "Estados interactivos";
 pub const CREATE_HOVER_STATE: &str = "Crear estado al pasar";
 pub const CREATE_CLICK_STATE: &str = "Crear estado al pulsar";
-pub const NO_PROTOTYPE_STATES: &str = "Añade un estado desde una capa seleccionada.";
-pub const SELECTED_LAYER: &str = "Capa seleccionada";
-pub const NO_SELECTED_LAYER: &str = "Ninguna";
-pub const PROTOTYPE_LAYERS: &str = "Capas para interacción";
 pub const PREVIEW_INITIAL: &str = "Inicial";
 pub const PREVIEW_SELECT_NODE: &str = "Selecciona una capa en el panel para crear su interacción.";
 pub const PROTOTYPE_STATE_LIMIT: &str = "No se pueden crear más estados en esta página.";
@@ -259,16 +376,10 @@ pub fn property_label(property: designer_core::Property) -> &'static str {
 pub fn milliseconds(time: u32) -> String {
     format!("{time} ms")
 }
-pub fn animation_time(time: u32, duration: u32) -> String {
-    format!("{time} / {duration} ms")
+/// The total after the current time of an animation.
+pub fn of_duration(duration: u32) -> String {
+    format!("/ {duration} ms")
 }
-pub fn animation_value(name: &str, value: f64) -> String {
-    format!("{name}: {value:.2}")
-}
-pub fn key_label(time: u32, value: f64) -> String {
-    format!("◆ {time} ms · {value:.2}")
-}
-
 pub fn easing_label(easing: designer_core::Easing) -> &'static str {
     use designer_core::Easing;
     match easing {
@@ -287,18 +398,16 @@ pub const DELETE_SELECTION: &str = "Eliminar capa seleccionada";
 pub const SAVE: &str = "Guardar";
 
 pub const CANVAS_PREPARING: &str = "Preparando el lienzo…";
-pub const SPLASH_SKIP: &str = "Haz clic o pulsa una tecla para entrar ya";
 pub const CANVAS_UNAVAILABLE: &str = "No se puede mostrar el lienzo";
 pub const EMPTY_PAGE: &str = "Página vacía";
 
 /// Name of a document that has no file yet.
 pub const UNTITLED: &str = "Sin título";
-pub const CURRENT_DOCUMENT: &str = "Documento abierto";
+pub const SAVE_AS_KEYS: &str = "Ctrl+Mayús+S";
 pub const NOT_SAVED_YET: &str = "Todavía no se ha guardado en un archivo.";
 pub const NEW_DOCUMENT: &str = "Nuevo documento";
 pub const OPEN_DOCUMENT: &str = "Abrir un archivo .dsg…";
 pub const SAVE_AS: &str = "Guardar como…";
-pub const RECENT_DOCUMENTS: &str = "Documentos recientes";
 pub const NO_RECENT_DOCUMENTS: &str = "Todavía no hay documentos recientes.";
 pub const UNSAVED_TITLE: &str = "Hay cambios sin guardar";
 pub const UNSAVED_DETAIL: &str = "Si continúas, los cambios de este documento se perderán.";
@@ -372,7 +481,6 @@ pub fn dialog_failed(error: &dyn Display) -> String {
 }
 pub const OPEN_SAMPLE: &str = "Abrir el documento de ejemplo";
 
-pub const APPEARANCE: &str = "Apariencia";
 pub const THEME: &str = "Tema";
 pub const THEME_DARK: &str = "Oscuro";
 pub const THEME_LIGHT: &str = "Claro";
@@ -387,12 +495,8 @@ pub const AGENT_CONNECT_COMMAND: &str = "designer-mcp --connect";
 pub const AGENT_OPEN_COMMAND: &str = "designer-mcp --open <archivo.dsg>";
 pub const MCP_UPDATED: &str = "El documento se actualizó desde un cliente MCP.";
 
-pub fn mcp_server_failed(error: &dyn Display) -> String {
-    format!(
-        "Otra ventana de {APP_NAME} ya tiene la conexión MCP en vivo, o no se pudo iniciar el puente local. Detalle: {error}"
-    )
-}
-pub const SHORTCUTS: &str = "Atajos";
+pub const MCP_TAKEN: &str =
+    "Otra ventana de Designer usa la conexión con asistentes (MCP); esta no los atiende.";
 
 pub fn preferences_load_failed(error: &impl std::fmt::Display) -> String {
     format!(
@@ -400,28 +504,40 @@ pub fn preferences_load_failed(error: &impl std::fmt::Display) -> String {
     )
 }
 
-pub const SHORTCUT_LIST: [(&str, &str); 18] = [
-    ("Izquierda/Derecha", "Navegar por las secciones"),
-    ("Ctrl++ / Ctrl+-", "Acercar / Alejar"),
-    ("Ctrl+0", "Ajustar al contenido"),
-    ("Ctrl+1", "Zoom al 100 %"),
-    ("Ctrl+rueda", "Cambiar el zoom"),
-    ("Botón central o Espacio+arrastre", "Desplazar el lienzo"),
-    ("Ctrl+N", "Nuevo documento"),
-    ("Ctrl+O", "Abrir un archivo .dsg"),
-    ("Ctrl+S / Ctrl+Mayús+S", "Guardar / Guardar como"),
-    ("Ctrl+Z", "Deshacer"),
-    ("Ctrl+Mayús+Z o Ctrl+Y", "Rehacer"),
-    ("Supr o Retroceso", "Borrar la capa seleccionada"),
+/// Keyboard shortcuts by group.
+pub const SHORTCUT_GROUPS: [(&str, &[(&str, &str)]); 2] = [
     (
-        "Esc",
-        "Salir de los puntos, cancelar el arrastre o quitar la selección",
+        "Archivo y edición",
+        &[
+            ("Guardar", "Ctrl+S"),
+            ("Guardar como", "Ctrl+Mayús+S"),
+            ("Abrir un archivo", "Ctrl+O"),
+            ("Nuevo documento", "Ctrl+N"),
+            ("Deshacer", "Ctrl+Z"),
+            ("Rehacer", "Ctrl+Y"),
+            ("Borrar la capa", "Supr"),
+            ("Insertar imagen", "Ctrl+Mayús+K"),
+            ("Crear componente", "Ctrl+Alt+K"),
+            ("Auto layout", "Mayús+A"),
+            ("Cancelar o cerrar", "Esc"),
+        ],
     ),
-    ("Tab / Mayús+Tab", "Mover el foco"),
-    ("Intro o Espacio", "Activar el control enfocado"),
-    ("Ctrl+T", "Mostrar u ocultar la línea de tiempo"),
-    ("Ctrl+Mayús+L", "Cambiar entre tema claro y oscuro"),
-    ("Arriba/Abajo, Inicio/Fin", "Navegar por la lista activa"),
+    (
+        "Vista y teclado",
+        &[
+            ("Ajustar al contenido", "Ctrl+0"),
+            ("Zoom al 100 %", "Ctrl+1"),
+            ("Acercar", "Ctrl++"),
+            ("Alejar", "Ctrl+-"),
+            ("Cambiar el zoom", "Ctrl+rueda"),
+            ("Desplazar el lienzo", "Espacio+arrastre"),
+            ("Diseñar o animar", "Ctrl+T"),
+            ("Tema claro u oscuro", "Ctrl+Mayús+L"),
+            ("Mover el foco", "Tab"),
+            ("Activar el control", "Intro"),
+            ("Recorrer una lista", "Flechas"),
+        ],
+    ),
 ];
 
 /// Accessibility navigation group.
@@ -569,7 +685,7 @@ pub const LIBRARY_MISSING: &str = "Dependencias perdidas";
 pub const LIBRARY_MISSING_HINT: &str =
     "Estas instancias siguen a un componente que ya no existe; conservan su último contenido.";
 pub const LIBRARY_OVERRIDES: &str = "Instancias con cambios";
-pub const GO_TO_LAYER: &str = "Mostrar en Diseño";
+pub const GO_TO_LAYER: &str = "Mostrar en el lienzo";
 pub const DELETE_STYLE: &str = "Eliminar estilo";
 pub const UPDATE_TEXT_STYLE: &str = "Tomar el estilo del texto seleccionado";
 pub const FILL_STYLE: &str = "Estilo relleno";
@@ -696,16 +812,5 @@ mod tests {
         check(&Screen::ALL.map(Screen::label));
         check(&Tool::ALL.map(Tool::label));
         check(&NarrowPanel::ALL.map(NarrowPanel::label));
-    }
-
-    #[test]
-    fn only_unimplemented_sections_have_a_pending_description() {
-        for screen in Screen::ALL {
-            let implemented = matches!(
-                screen,
-                Screen::Documents | Screen::Design | Screen::Preview | Screen::Preferences
-            );
-            assert_eq!(screen.pending_description().is_empty(), implemented);
-        }
     }
 }
