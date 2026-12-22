@@ -143,6 +143,15 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
 }
 
 pub const PAGES: &str = "Páginas";
+pub const ADD_PAGE: &str = "Añadir página";
+pub const DELETE_PAGE: &str = "Eliminar la página actual";
+pub const PAGE_DELETED: &str = "Página eliminada. Ctrl+Z la recupera.";
+pub const RENAME_PAGE_HINT: &str = "Doble clic para cambiar el nombre";
+
+/// Name given to a new page.
+pub fn page_name(number: usize) -> String {
+    format!("Página {number}")
+}
 pub const LAYERS: &str = "Capas";
 pub const NO_LAYERS: &str = "Esta página todavía no tiene capas.";
 pub const LOCKED: &str = "Bloqueada";
@@ -411,7 +420,10 @@ pub const SHORTCUT_LIST: [(&str, &str); 18] = [
     ("Ctrl+Z", "Deshacer"),
     ("Ctrl+Mayús+Z o Ctrl+Y", "Rehacer"),
     ("Supr o Retroceso", "Borrar la capa seleccionada"),
-    ("Esc", "Cancelar el arrastre o quitar la selección"),
+    (
+        "Esc",
+        "Salir de los puntos, cancelar el arrastre o quitar la selección",
+    ),
     ("Tab / Mayús+Tab", "Mover el foco"),
     ("Intro o Espacio", "Activar el control enfocado"),
     ("Ctrl+T", "Mostrar u ocultar la línea de tiempo"),

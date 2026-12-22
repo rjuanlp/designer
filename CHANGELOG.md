@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Fix Esc, Delete, Backspace and Shift+A doing nothing after a click on the
+  canvas: it kept the keyboard focus of a text field even when not typing.
+- Add, rename (double click) and delete pages, also through MCP as
+  `add_page`, `rename_page` and `delete_page`.
+- Resize the page list, the layers panel, the inspector and the timeline by
+  dragging their edges; sizes are remembered and a double click resets them.
+- Hide or show a layer in one prototype state from the preview; the checkbox
+  changed the design in every state.
+- Fade layers that a prototype state shows or hides instead of switching them
+  when the transition ends, and keep the properties in reach of a long layer
+  list in the preview.
 - Add the Designer logo as window and executable icon and in the navigation
   bar, and a start screen while the canvas is prepared; a click or a key skips
   it.

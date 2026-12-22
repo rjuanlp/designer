@@ -36,6 +36,9 @@ The editor operations also include `set_corner_radius` (rectangles only),
 Each takes `page` and `node` IDs plus its named value (`corner_radius`, `visible`,
 `locked`, `index`, or `clips_content`). Reordering uses zero-based paint order
 within the current parent, clamps to the last sibling and never reparents.
+Pages are managed with `add_page` (`name`, optional `background`; it gets the
+highest page identifier plus one and goes last), `rename_page` (`page`, `name`)
+and `delete_page` (`page`; the last page cannot be deleted).
 Radius must be finite and nonnegative. These operations share atomic validation,
 revision checks and undo/redo with the other operations and are advertised by
 `describe_capabilities`. Locks protect canvas interaction; agents can still

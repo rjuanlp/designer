@@ -507,6 +507,7 @@ impl Shell {
                 Field::X | Field::Y | Field::Width | Field::Height => o.bounds.is_some(),
                 Field::Fill => o.fill.is_some(),
                 Field::Opacity => o.opacity.is_some(),
+                Field::Visible => o.visible.is_some(),
                 _ => false,
             })
         };

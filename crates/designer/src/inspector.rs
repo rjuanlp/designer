@@ -201,7 +201,13 @@ impl Field {
     pub(crate) fn overridable(self) -> bool {
         matches!(
             self,
-            Self::X | Self::Y | Self::Width | Self::Height | Self::Fill | Self::Opacity
+            Self::X
+                | Self::Y
+                | Self::Width
+                | Self::Height
+                | Self::Fill
+                | Self::Opacity
+                | Self::Visible
         )
     }
 }
@@ -1019,6 +1025,9 @@ pub(crate) fn effective_node(
                 FillOverride::Set(c) => Some(c),
             };
         }
+        if let Some(visible) = o.visible {
+            node.visible = visible;
+        }
         if let Some(opacity) = o.opacity {
             node.opacity = opacity;
         }
@@ -1091,7 +1100,8 @@ pub(crate) fn state_operation(
     let id = match edit {
         Operation::SetBounds { node, .. }
         | Operation::SetFill { node, .. }
-        | Operation::SetOpacity { node, .. } => node,
+        | Operation::SetOpacity { node, .. }
+        | Operation::SetVisible { node, .. } => node,
         _ => return Ok(edit),
     };
     let index = target
@@ -1115,6 +1125,7 @@ pub(crate) fn state_operation(
             o.fill = (!reset).then_some(fill.map_or(FillOverride::Clear, FillOverride::Set))
         }
         Operation::SetOpacity { opacity, .. } => o.opacity = (!reset).then_some(opacity),
+        Operation::SetVisible { visible, .. } => o.visible = (!reset).then_some(visible),
         _ => unreachable!(),
     }
     target.overrides.retain(|o| {
@@ -1676,13 +1687,20 @@ mod tests {
         let doc = sample_document();
         let p = &doc.pages[0];
         let id = p.nodes[0].id;
-        let edit = operation(p, id, Field::X, "23").unwrap();
-        let op = state_operation(p, p.prototype.initial, edit.clone(), false).unwrap();
-        let (changed, _) = doc.transact(&[op]).unwrap();
-        assert_eq!(changed.pages[0].nodes, p.nodes);
-        let reset = state_operation(&changed.pages[0], p.prototype.initial, edit, true).unwrap();
-        let (reset, _) = changed.transact(&[reset]).unwrap();
-        assert_eq!(reset.pages[0].prototype, p.prototype);
+        for (field, value) in [(Field::X, "23"), (Field::Visible, "false")] {
+            let edit = operation(p, id, field, value).unwrap();
+            let op = state_operation(p, p.prototype.initial, edit.clone(), false).unwrap();
+            let (changed, _) = doc.transact(&[op]).unwrap();
+            assert_eq!(changed.pages[0].nodes, p.nodes);
+            assert_ne!(
+                effective_node(&changed.pages[0], id, Some(p.prototype.initial)).as_ref(),
+                p.node(id)
+            );
+            let reset =
+                state_operation(&changed.pages[0], p.prototype.initial, edit, true).unwrap();
+            let (reset, _) = changed.transact(&[reset]).unwrap();
+            assert_eq!(reset.pages[0].prototype, p.prototype);
+        }
     }
     #[test]
     fn reversed_order_maps_to_paint_indexes() {

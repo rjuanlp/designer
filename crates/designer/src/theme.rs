@@ -86,6 +86,8 @@ pub mod metrics {
 
     /// Height of the navigation bar and the tool bar.
     pub const BAR_HEIGHT: f32 = 40.0;
+    /// Height of the page list.
+    pub const PAGES_HEIGHT: f32 = 96.0;
     /// Width of the layers panel.
     pub const LAYERS_WIDTH: f32 = 248.0;
     /// Width of the inspector panel.
@@ -94,6 +96,8 @@ pub mod metrics {
     pub const TIMELINE_HEIGHT: f32 = 292.0;
     /// Maximum height for preview controls above the canvas in narrow layouts.
     pub const PREVIEW_CONTROLS_MAX_HEIGHT: f32 = 256.0;
+    /// Maximum height of the layer list among the preview controls.
+    pub const PREVIEW_LAYERS_MAX_HEIGHT: f32 = 224.0;
     /// Height of a list row and of a control.
     pub const ROW_HEIGHT: f32 = 28.0;
     /// Indentation per tree level.

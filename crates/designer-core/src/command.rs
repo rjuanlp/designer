@@ -18,6 +18,8 @@ use crate::{
 pub const MAX_OPERATIONS: usize = 1000;
 /// Longest node name, in characters.
 pub const MAX_NAME_CHARS: usize = 256;
+/// Most pages the editor adds to a document.
+pub const MAX_PAGES: usize = 256;
 /// Longest text content, in characters.
 pub const MAX_TEXT_CHARS: usize = 100_000;
 
@@ -25,6 +27,28 @@ pub const MAX_TEXT_CHARS: usize = 100_000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Operation {
+    /// Add an empty page after the others; it gets the next free page
+    /// identifier.
+    AddPage {
+        /// Page name.
+        name: String,
+        /// Canvas color, or the one of a new document.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<Color>,
+    },
+    /// Delete a page and everything on it. The last page cannot be deleted;
+    /// instances elsewhere of its components keep their content.
+    DeletePage {
+        /// Target page.
+        page: PageId,
+    },
+    /// Rename a page.
+    RenamePage {
+        /// Target page.
+        page: PageId,
+        /// New name.
+        name: String,
+    },
     /// Embed a TrueType or OpenType file for a family (standard base64 in
     /// JSON). Registering the same file again changes nothing.
     AddFontAsset {
@@ -560,6 +584,8 @@ pub enum CommandError {
     InsideInstance(NodeId),
     /// No more distinct image assets can be registered.
     TooManyAssets,
+    /// The document has [`MAX_PAGES`] pages already.
+    TooManyPages,
     /// The operation does not support the target node kind.
     WrongNodeKind(NodeId),
     /// A conversion or stroke request cannot be applied.
@@ -596,6 +622,7 @@ impl fmt::Display for CommandError {
                 id.0
             ),
             Self::TooManyAssets => write!(f, "too many image assets"),
+            Self::TooManyPages => write!(f, "a document can have up to {MAX_PAGES} pages"),
             Self::UnsupportedShape(reason) => write!(f, "{reason}"),
             Self::WrongNodeKind(id) => write!(f, "node {} has an unsupported kind", id.0),
             Self::BadOperationCount(count) => write!(
@@ -1036,6 +1063,28 @@ impl Document {
                 }
                 target.layout = *layout;
                 affected.push(*node);
+            }
+            Operation::AddPage { name, background } => {
+                check_text(name, None)?;
+                if self.pages.len() >= MAX_PAGES {
+                    return Err(CommandError::TooManyPages);
+                }
+                let id = self.pages.iter().map(|page| page.id.0).max().unwrap_or(0);
+                let mut page = Document::empty("").pages.remove(0);
+                page.id = PageId(id.checked_add(1).ok_or(CommandError::OutOfIdentifiers)?);
+                page.name = name.clone();
+                if let Some(background) = background {
+                    page.background = *background;
+                }
+                self.pages.push(page);
+            }
+            Operation::DeletePage { page } => {
+                self.page(*page).ok_or(UnknownPage(*page))?;
+                self.pages.retain(|p| p.id != *page);
+            }
+            Operation::RenamePage { page, name } => {
+                check_text(name, None)?;
+                self.page_mut(*page).ok_or(UnknownPage(*page))?.name = name.clone();
             }
             Operation::SetName { page, node, name } => {
                 check_text(name, None)?;
@@ -1776,10 +1825,16 @@ impl Operation {
         "set_image_scale_mode",
         "set_text",
         "set_text_style",
+        "add_page",
+        "delete_page",
+        "rename_page",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
     pub fn discriminator(&self) -> &'static str {
         match self {
+            Self::AddPage { .. } => "add_page",
+            Self::DeletePage { .. } => "delete_page",
+            Self::RenamePage { .. } => "rename_page",
             Self::AddFontAsset { .. } => "add_font_asset",
             Self::SetLayout { .. } => "set_layout",
             Self::AddColorStyle { .. } => "add_color_style",

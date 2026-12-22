@@ -41,6 +41,21 @@ pub struct WindowSize {
     pub height: f32,
 }
 
+/// Panel sizes chosen by dragging, in logical pixels. A missing size means
+/// the default one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelSizes {
+    /// Height of the page list.
+    pub pages: Option<f32>,
+    /// Width of the layers panel.
+    pub layers: Option<f32>,
+    /// Width of the inspector.
+    pub inspector: Option<f32>,
+    /// Height of the expanded timeline.
+    pub timeline: Option<f32>,
+}
+
 /// Everything Designer remembers between runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
@@ -55,6 +70,9 @@ pub struct Preferences {
     /// Last window size, if known.
     #[serde(default)]
     pub window_size: Option<WindowSize>,
+    /// Panel sizes.
+    #[serde(default)]
+    pub panels: PanelSizes,
     /// Recently opened or saved documents, most recent first.
     #[serde(default)]
     pub recent: Vec<PathBuf>,
@@ -67,6 +85,7 @@ impl Default for Preferences {
             theme: Theme::Dark,
             timeline_open: false,
             window_size: None,
+            panels: PanelSizes::default(),
             recent: Vec::new(),
         }
     }

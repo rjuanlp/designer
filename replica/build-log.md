@@ -392,3 +392,30 @@ captures: executable, title bar and navigation icons; start screen in dark at
 to the window skip it while the canvas is still being prepared.
 
 `scripts\verify.ps1`: exit 0 (224 tests).
+
+## 2026-12-21 — First user test: Esc, pages, panel sizes, cart window
+
+The user reported that Esc does not leave point editing. A trace of the key
+dispatch showed the context `[Shell, TextField]` after any canvas click: the
+canvas always tracked the text focus handle and carried the `TextField` key
+context, where Esc, Delete, Backspace and Shift+A are unbound. It now does so
+only while typing.
+
+Also requested: page creation and deletion (rename added with them),
+adjustable panels, and a cart window in the example shop. The shop kept its
+22 states and gained two; it lives outside the repository.
+
+Trying the by-hand recipe for a state exposed a second defect: the Visible
+checkbox in the preview edited the base layer, not the active state, unlike
+position, fill and opacity. It is now a state change with its own reset.
+
+Checked in the debug app with posted window messages and captures: Esc leaves
+the points and Delete removes the path; a page is added, renamed and deleted;
+the layers, inspector and page list edges follow the drag and the widths are
+written to the preferences; the cart opens from its button, closes with its
+button and with the backdrop, and shows its other content after adding a
+product; a click state that hides another layer, built only with the preview
+controls. Not exercised in the GUI: the timeline edge, the double click that
+resets a size, and Shift+A.
+
+`scripts\verify.ps1`: exit 0 (231 tests).

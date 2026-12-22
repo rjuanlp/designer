@@ -254,6 +254,14 @@ Logo y splash (2026-12-21, a petición del usuario): `assets/logo.svg` es la
 fuente; `examples/app_icon.rs` genera `logo.ico`; `shell/splash.rs` cubre la
 ventana mientras se prepara la GPU y se salta con un clic o una tecla.
 
+Primera prueba del usuario (2026-12-21): `Esc` no salía de los puntos porque el
+lienzo conservaba siempre el foco y el contexto de tecla `TextField`; ahora
+solo mientras se escribe. Añadido a petición suya: páginas (crear, renombrar,
+borrar; `shell/pages_view.rs` y operaciones `*_page`) y paneles ajustables
+(`shell/panels.rs`, tamaños en `preferences.json`). Límite conocido: la vista
+previa solo crea interacciones desde el estado inicial; encadenar estados o
+cerrar con otra capa requiere MCP (`set_prototype`).
+
 ## Decisiones de diseño para los paquetes siguientes
 
 - **2**: `Node.stroke: Option<{color,width}>`; `SetPath` y `ConvertToPath`;

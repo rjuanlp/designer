@@ -5,6 +5,8 @@ mod component_view;
 mod font_view;
 mod inspector_view;
 mod library_view;
+mod pages_view;
+mod panels;
 mod path_view;
 mod splash;
 mod text_view;
@@ -283,6 +285,11 @@ pub struct Shell {
     text_edit: Option<crate::text_edit::TextEdit>,
     /// Keyboard focus while typing on the canvas.
     text_focus: FocusHandle,
+    /// The page whose name is being typed.
+    renaming_page: Option<(PageId, gpui::Entity<crate::text_field::view::FieldView>)>,
+    panel_sizes: designer_engine::preferences::PanelSizes,
+    /// The panel edge being dragged.
+    resize: Option<panels::Resize>,
     /// Where a press with the text tool started, in page coordinates.
     text_press: Option<(f64, f64)>,
     /// Layout used for the caret, selection and live measurement.
@@ -477,6 +484,9 @@ impl Shell {
             style_fields: Vec::new(),
             text_edit: None,
             text_focus: cx.focus_handle(),
+            renaming_page: None,
+            panel_sizes: preferences.preferences.panels,
+            resize: None,
             text_press: None,
             text_ctx: RefCell::default(),
             font_picker: None,
@@ -866,6 +876,11 @@ impl Shell {
     /// Drop a selection that no longer exists, as after undo.
     fn settle(&mut self, cx: &mut Context<Self>) {
         self.animation.pause();
+        if self.session.document().page(self.page).is_none()
+            && let Some(page) = self.session.document().pages.first()
+        {
+            self.page = page.id;
+        }
         self.drag = None;
         self.preview = None;
         let exists = self.selection.is_some_and(|id| {
@@ -1585,8 +1600,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Keyboard shortcuts act on the canvas after a click on it.
+        // Keyboard shortcuts act on the canvas after a click on it. Without
+        // this the canvas would then take the focus for typing.
         window.focus(&self.focus);
+        window.prevent_default();
         if self.space_held {
             self.pan = Some((f32::from(event.position.x), f32::from(event.position.y)));
             return;
@@ -1812,6 +1829,7 @@ impl Shell {
             designer_engine::preferences::Theme::Light
         };
         preferences.timeline_open = self.timeline_open;
+        preferences.panels = self.panel_sizes;
         let viewport = window.window_bounds().get_bounds().size;
         preferences.window_size = Some(designer_engine::preferences::WindowSize {
             width: f32::from(viewport.width),
@@ -2661,30 +2679,7 @@ impl Shell {
             .text_color(rgb(palette.text_muted))
             .child(self.status.clone().unwrap_or_default())
     }
-    fn layers_panel(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        // Collected eagerly: a lazy iterator would keep `cx` borrowed while
-        // the layer rows below need it.
-        let pages: Vec<Stateful<Div>> = self
-            .document()
-            .pages
-            .iter()
-            .map(|page| {
-                let id = page.id;
-                list_row(("page", id.0), palette, self.page == id)
-                    .child(page.name.clone())
-                    .mx(px(metrics::SPACE_XS))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.discard_paths();
-                        this.page = id;
-                        this.animation = crate::timeline::Timeline::default();
-                        this.selection = None;
-                        this.drag = None;
-                        this.preview = None;
-                        this.redraw(cx);
-                    }))
-            })
-            .collect();
-
+    fn layers_panel(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let mut rows = Vec::new();
         if let Some(page) = self.current_page() {
             flatten(&page.nodes, 0, &mut rows);
@@ -2735,15 +2730,13 @@ impl Shell {
             .flex_col()
             .size_full()
             .bg(rgb(palette.panel))
-            .child(section_title(strings::PAGES, palette))
-            .children(pages)
+            .child(self.pages_section(window, palette, cx))
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .mt(px(metrics::SPACE_S))
                     .border_t_1()
                     .border_color(rgb(palette.border))
                     .child(section_title(strings::LAYERS, palette))
@@ -2805,9 +2798,13 @@ impl Shell {
             .relative()
             .size_full()
             .overflow_hidden()
-            .track_focus(&self.text_focus)
-            .key_context("TextField")
-            .on_key_down(cx.listener(Self::text_key))
+            // Only while typing: a text field turns off Esc, Supr and the
+            // letter shortcuts of the canvas.
+            .when(self.editing_text(), |this| {
+                this.track_focus(&self.text_focus)
+                    .key_context("TextField")
+                    .on_key_down(cx.listener(Self::text_key))
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::canvas_mouse_down))
             .on_mouse_move(cx.listener(Self::canvas_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::canvas_mouse_up))
@@ -2936,7 +2933,8 @@ impl Shell {
         })
     }
 
-    fn timeline(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn timeline(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let height = self.panel_size(panels::Panel::Timeline, window);
         let label = if self.timeline_open {
             strings::HIDE_TIMELINE
         } else {
@@ -2946,9 +2944,8 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_none()
-            .when(self.timeline_open, |this| {
-                this.h(px(metrics::TIMELINE_HEIGHT))
-            })
+            .relative()
+            .when(self.timeline_open, |this| this.h(px(height)))
             .bg(rgb(palette.panel))
             .border_t_1()
             .border_color(rgb(palette.border))
@@ -2984,57 +2981,72 @@ impl Shell {
             )
             .when(self.timeline_open, |this| {
                 this.child(self.timeline_editor(palette, cx))
+                    .child(self.grip(panels::Panel::Timeline, height, palette, cx))
             })
     }
 
-    fn workspace(&self, mode: LayoutMode, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let body =
-            match mode {
-                LayoutMode::Wide => div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(metrics::LAYERS_WIDTH))
-                            .h_full()
-                            .border_r_1()
-                            .border_color(rgb(palette.border))
-                            .child(self.layers_panel(palette, cx)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.canvas_panel(palette, cx)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(metrics::INSPECTOR_WIDTH))
-                            .h_full()
-                            .border_l_1()
-                            .border_color(rgb(palette.border))
-                            .child(self.inspector(palette, cx)),
-                    ),
-                LayoutMode::Narrow => {
-                    let switcher = self
-                        .tab_list(
-                            (0..NarrowPanel::ALL.len()).map(FocusItem::Panel).collect(),
-                            cx,
-                        )
-                        .flex()
+    fn workspace(
+        &self,
+        mode: LayoutMode,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let layers_width = self.panel_size(panels::Panel::Layers, window);
+        let inspector_width = self.panel_size(panels::Panel::Inspector, window);
+        let body = match mode {
+            LayoutMode::Wide => div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
                         .flex_none()
-                        .gap(px(metrics::SPACE_XS))
-                        .px(px(metrics::SPACE_S))
-                        .py(px(metrics::SPACE_XS))
-                        .bg(rgb(palette.chrome))
-                        .border_b_1()
+                        .relative()
+                        .w(px(layers_width))
+                        .h_full()
+                        .border_r_1()
                         .border_color(rgb(palette.border))
-                        .children(NarrowPanel::ALL.into_iter().enumerate().map(
-                            |(index, panel)| {
+                        .child(self.layers_panel(window, palette, cx))
+                        .child(self.grip(panels::Panel::Layers, layers_width, palette, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.canvas_panel(palette, cx)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .w(px(inspector_width))
+                        .h_full()
+                        .border_l_1()
+                        .border_color(rgb(palette.border))
+                        .child(self.inspector(palette, cx))
+                        .child(self.grip(panels::Panel::Inspector, inspector_width, palette, cx)),
+                ),
+            LayoutMode::Narrow => {
+                let switcher = self
+                    .tab_list(
+                        (0..NarrowPanel::ALL.len()).map(FocusItem::Panel).collect(),
+                        cx,
+                    )
+                    .flex()
+                    .flex_none()
+                    .gap(px(metrics::SPACE_XS))
+                    .px(px(metrics::SPACE_S))
+                    .py(px(metrics::SPACE_XS))
+                    .bg(rgb(palette.chrome))
+                    .border_b_1()
+                    .border_color(rgb(palette.border))
+                    .children(
+                        NarrowPanel::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, panel)| {
                                 tab(
                                     ("panel", index),
                                     panel.label(),
@@ -3047,22 +3059,22 @@ impl Shell {
                                         this.select_panel(panel, cx);
                                     },
                                 ))
-                            },
-                        ));
-                    let panel = match self.narrow_panel {
-                        NarrowPanel::Layers => self.layers_panel(palette, cx),
-                        NarrowPanel::Canvas => self.canvas_panel(palette, cx),
-                        NarrowPanel::Inspector => self.inspector(palette, cx),
-                    };
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .child(switcher)
-                        .child(div().flex_1().min_h_0().child(panel))
-                }
-            };
+                            }),
+                    );
+                let panel = match self.narrow_panel {
+                    NarrowPanel::Layers => self.layers_panel(window, palette, cx),
+                    NarrowPanel::Canvas => self.canvas_panel(palette, cx),
+                    NarrowPanel::Inspector => self.inspector(palette, cx),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(switcher)
+                    .child(div().flex_1().min_h_0().child(panel))
+            }
+        };
         div()
             .flex()
             .flex_col()
@@ -3073,7 +3085,7 @@ impl Shell {
                 this.child(self.status_bar(palette))
             })
             .child(body)
-            .child(self.timeline(palette, cx))
+            .child(self.timeline(window, palette, cx))
     }
 
     fn page_frame(&self, title: &'static str) -> Div {
@@ -3299,7 +3311,14 @@ impl Shell {
             })
     }
 
-    fn preview(&self, mode: LayoutMode, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn preview(
+        &self,
+        mode: LayoutMode,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let controls_width = self.panel_size(panels::Panel::Inspector, window);
         let Some(page) = self.session.document().page(self.page) else {
             return self.page_frame(Screen::Preview.label());
         };
@@ -3392,8 +3411,9 @@ impl Shell {
             .min_h_0()
             .gap(px(metrics::SPACE_S))
             .when(mode == LayoutMode::Wide, |this| {
-                this.w(px(metrics::INSPECTOR_WIDTH))
+                this.w_full()
                     .h_full()
+                    .pl(px(metrics::SPACE_S))
                     .overflow_y_scroll()
             })
             .when(mode == LayoutMode::Narrow, |this| {
@@ -3422,7 +3442,16 @@ impl Shell {
             .child(make_hover)
             .child(make_click)
             .child(div().child(strings::PROTOTYPE_LAYERS))
-            .child(node_rows)
+            .child(
+                // Its own scroll keeps the properties within reach on pages
+                // with many layers.
+                div()
+                    .id("prototype-layers")
+                    .flex_none()
+                    .max_h(px(metrics::PREVIEW_LAYERS_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .child(node_rows),
+            )
             .child(self.inspector(palette, cx));
         let canvas = div()
             .relative()
@@ -3439,7 +3468,15 @@ impl Shell {
                 .min_h_0()
                 .gap(px(metrics::SPACE_M))
                 .child(canvas)
-                .child(controls),
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(px(controls_width))
+                        .h_full()
+                        .child(controls)
+                        .child(self.grip(panels::Panel::Inspector, controls_width, palette, cx)),
+                ),
             LayoutMode::Narrow => div()
                 .flex()
                 .flex_col()
@@ -3597,10 +3634,11 @@ impl Render for Shell {
         self.sync_fields(window, cx);
         self.sync_easing_fields(window, cx);
         self.sync_style_fields(window, cx);
+        self.sync_page_field(window, cx);
         let content = match self.screen {
             Screen::Documents => self.documents(&palette, cx),
-            Screen::Design => self.workspace(mode, &palette, cx),
-            Screen::Preview => self.preview(mode, &palette, cx),
+            Screen::Design => self.workspace(mode, window, &palette, cx),
+            Screen::Preview => self.preview(mode, window, &palette, cx),
             Screen::Import => self.import_screen(&palette, cx),
             Screen::Preferences => self.preferences(&palette, cx),
             Screen::Components => self.library(&palette, cx),
@@ -3647,18 +3685,21 @@ impl Render for Shell {
                     this.toggle_auto_layout(id, cx);
                 }
             }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.resize_move(event, window, cx);
                 this.scrub_move(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
                 }),
             )
