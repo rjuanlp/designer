@@ -15,6 +15,7 @@ pub mod font_catalog;
 pub mod identity;
 pub mod images;
 pub mod import;
+pub mod language;
 pub mod preferences;
 pub mod recovery;
 mod session;

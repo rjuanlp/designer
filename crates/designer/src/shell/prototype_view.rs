@@ -18,7 +18,7 @@ fn key(transition: &PrototypeTransition) -> InteractionKey {
 /// Name of a state; the initial one is named by the interface.
 fn state_name(prototype: &Prototype, id: PrototypeStateId) -> String {
     if id == INITIAL_STATE {
-        return strings::PREVIEW_INITIAL.to_owned();
+        return strings::preview_initial().to_owned();
     }
     prototype
         .state(id)
@@ -34,8 +34,8 @@ fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
         let moved: Vec<String> = [
             (strings::POSITION_X, base.x, bounds.x),
             (strings::POSITION_Y, base.y, bounds.y),
-            (strings::WIDTH, base.width, bounds.width),
-            (strings::HEIGHT, base.height, bounds.height),
+            (strings::width(), base.width, bounds.width),
+            (strings::height(), base.height, bounds.height),
         ]
         .into_iter()
         .filter(|(_, from, to)| from != to)
@@ -48,7 +48,7 @@ fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
             Field::Opacity,
             format!(
                 "{} {} → {} %",
-                strings::OPACITY,
+                strings::opacity(),
                 number(node.opacity * 100.0),
                 number(opacity * 100.0)
             ),
@@ -57,13 +57,17 @@ fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
     if let Some(fill) = change.fill {
         let value = match fill {
             FillOverride::Set(color) => format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b),
-            FillOverride::Clear => strings::NO_FILL_VALUE.to_owned(),
+            FillOverride::Clear => strings::no_fill_value().to_owned(),
         };
-        list.push((Field::Fill, format!("{} {value}", strings::FILL)));
+        list.push((Field::Fill, format!("{} {value}", strings::fill())));
     }
     if let Some(visible) = change.visible {
-        let value = if visible { strings::YES } else { strings::NO };
-        list.push((Field::Visible, format!("{} {value}", strings::VISIBLE)));
+        let value = if visible {
+            strings::yes()
+        } else {
+            strings::no()
+        };
+        list.push((Field::Visible, format!("{} {value}", strings::visible())));
     }
     list
 }
@@ -187,14 +191,14 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .pr(px(metrics::SPACE_XS))
-                    .child(section_title(strings::PROTOTYPE_STATES, palette))
+                    .child(section_title(strings::prototype_states(), palette))
                     .child(
                         div()
                             .flex()
                             .child(command(
                                 "state-add",
                                 Icon::Plus,
-                                strings::CREATE_CLICK_STATE,
+                                strings::create_click_state(),
                                 can_add,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -204,7 +208,7 @@ impl Shell {
                             .child(command(
                                 "state-remove",
                                 Icon::Trash,
-                                strings::REMOVE_PROTOTYPE_STATE,
+                                strings::remove_prototype_state(),
                                 current != INITIAL_STATE,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -267,14 +271,14 @@ impl Shell {
                 .child(add(
                     "prototype-create-hover",
                     Icon::PointerHover,
-                    strings::CREATE_HOVER_STATE,
+                    strings::create_hover_state(),
                     PrototypeTrigger::Hover,
                     cx,
                 ))
                 .child(add(
                     "prototype-create-click",
                     Icon::PointerClick,
-                    strings::CREATE_CLICK_STATE,
+                    strings::create_click_state(),
                     PrototypeTrigger::Click,
                     cx,
                 ))
@@ -288,7 +292,7 @@ impl Shell {
                 })
                 .collect();
             if rows.is_empty() {
-                rows.push(muted(strings::NO_INTERACTIONS, palette).into_any_element());
+                rows.push(muted(strings::no_interactions(), palette).into_any_element());
             }
             if let Some(which) = open {
                 rows.push(
@@ -299,7 +303,7 @@ impl Shell {
                         .rounded(px(7.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(icon_image(Icon::Play, palette.selected_text))
-                        .child(strings::TRY_INTERACTION)
+                        .child(strings::try_interaction())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.try_interaction(which, cx);
                         }))
@@ -307,7 +311,7 @@ impl Shell {
                 );
             }
             sections.push(inspector_view::section(
-                strings::INTERACTIONS,
+                strings::interactions(),
                 Some(actions),
                 rows,
                 palette,
@@ -328,7 +332,7 @@ impl Shell {
                 }
             }
             if rows.is_empty() {
-                rows.push(muted(strings::NO_CHANGES, palette).into_any_element());
+                rows.push(muted(strings::no_changes(), palette).into_any_element());
             }
             sections.push(inspector_view::section(
                 strings::changes_in(&state_name(prototype, current)),
@@ -379,14 +383,14 @@ impl Shell {
                 .child(step(
                     ("transition-shorter", index),
                     Icon::Minus,
-                    strings::TRANSITION_SHORTER,
+                    strings::transition_shorter(),
                     shorter.min(duration),
                     cx,
                 ))
                 .child(step(
                     ("transition-longer", index),
                     Icon::Plus,
-                    strings::TRANSITION_LONGER,
+                    strings::transition_longer(),
                     (duration + DURATION_STEP).min(longest),
                     cx,
                 ))
@@ -397,7 +401,7 @@ impl Shell {
                         .justify_center()
                         .bg(rgb(palette.panel))
                         .child(strings::easing_label(transition.easing))
-                        .tooltip(tooltip(strings::TRANSITION_EASING, palette))
+                        .tooltip(tooltip(strings::transition_easing(), palette))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.edit_interaction(
                                 which,
@@ -492,7 +496,7 @@ impl Shell {
             .child(command(
                 SharedString::from(format!("undo-change-{}-{}", id.0, field as u64)),
                 Icon::Reset,
-                strings::REMOVE_CHANGE,
+                strings::remove_change(),
                 !node.locked,
                 palette,
                 cx.listener(move |this, _, _, cx| this.remove_change(id, field, cx)),
@@ -560,7 +564,7 @@ mod tests {
         let prototype = Prototype::default();
         assert_eq!(
             state_name(&prototype, INITIAL_STATE),
-            strings::PREVIEW_INITIAL
+            strings::preview_initial()
         );
     }
 }

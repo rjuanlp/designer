@@ -579,3 +579,31 @@ and reports schema 8.
 The access violation on closing is a known limitation in the notes. Six plain
 closes of the packaged executable, without editing, ended normally, so they do
 not reproduce it.
+
+## 2026-12-22 — Closing crash, direct editing on the canvas and English
+
+**Closing crash.** Four crash dumps pointed at `d3d12.dll` after it was
+unloaded: the last wgpu device went away before the shared fences did. It
+happened only when closing with unsaved changes and discarding them, because a
+plain close never drops the workspace. The canvas now keeps the device alive.
+`scripts\check-close.ps1` edits, closes and discards in the real executable:
+preview 3 ended with `C0000005` 3 of 3 times and the fixed build with 0, 12 of
+12. A unit test cannot catch it, since test programs link the library.
+
+**Canvas.** Resizing by corners and edges, lining up with neighbours and the
+parent frame with distances, and copy, cut and paste. Rotation was left out: it
+changes the file format, the renderer, hit testing, layout and import.
+
+**English.** Every interface text has both languages, chosen in the settings.
+The sample document stays in Spanish.
+
+Dragging on the page of 3,157 layers (release, 144 Hz display): median frame
+interval 14.5 and 15.6 ms in two runs, as before (14.9 ms). Gathering what to
+line up with takes 0.3 ms once per drag, and finding the lines under 0.01 ms.
+
+Checked in a release build with posted window messages and captures: resizing by
+a corner, lining up with the distance, pasting on the same and on another page,
+the settings and the right-click menu in English. Not checked: Shift, Alt and
+Ctrl while dragging, pasting between two windows, and real input.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (307 tests).

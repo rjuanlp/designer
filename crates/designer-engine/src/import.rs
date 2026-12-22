@@ -1,5 +1,7 @@
 //! Import the supported subset of Figma's structured file JSON.
 
+use crate::language::pick;
+use crate::say;
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -151,16 +153,23 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         if source_page.get("type").and_then(Value::as_str) != Some("CANVAS") {
             context.warn(
                 &format!("page-{index}"),
-                "La entrada de página no está marcada como CANVAS.".to_owned(),
+                pick(
+                    "La entrada de página no está marcada como CANVAS.",
+                    "The page entry is not marked as CANVAS.",
+                )
+                .to_owned(),
             );
         }
         let mut name = string(source_page, "name")
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| format!("Página {}", index + 1));
+            .unwrap_or_else(|| say!("Página {}", "Page {}", index + 1));
         if name.chars().count() > MAX_NAME_CHARS {
             context.warn(
                 &name,
-                format!("El nombre de página se acortó a {MAX_NAME_CHARS} caracteres."),
+                say!(
+                    "El nombre de página se acortó a {MAX_NAME_CHARS} caracteres.",
+                    "The page name was cut to {MAX_NAME_CHARS} characters."
+                ),
             );
             name = name.chars().take(MAX_NAME_CHARS).collect();
         }
@@ -172,7 +181,11 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
                 .unwrap_or_else(|| {
                     context.warn(
                         &name,
-                        "La lista de nodos de la página no es válida y se omitió.".to_owned(),
+                        pick(
+                            "La lista de nodos de la página no es válida y se omitió.",
+                            "The page's list of nodes is not valid and was left out.",
+                        )
+                        .to_owned(),
                     );
                     Vec::new()
                 }),
@@ -189,11 +202,14 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
     }
     let mut name = string(document, "name")
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Importación estructurada".to_owned());
+        .unwrap_or_else(|| pick("Importación estructurada", "Structured import").to_owned());
     if name.chars().count() > MAX_NAME_CHARS {
         context.warn(
             "document",
-            format!("El nombre del documento se acortó a {MAX_NAME_CHARS} caracteres."),
+            say!(
+                "El nombre del documento se acortó a {MAX_NAME_CHARS} caracteres.",
+                "The document name was cut to {MAX_NAME_CHARS} characters."
+            ),
         );
         name = name.chars().take(MAX_NAME_CHARS).collect();
     }
@@ -231,11 +247,25 @@ impl ImportContext {
         let mut style = TextStyle::default();
         if let Some(family) = value["fontFamily"].as_str() {
             if family.trim().is_empty() {
-                self.warn(path, "Empty font family replaced with Segoe UI.".into());
+                self.warn(
+                    path,
+                    pick(
+                        "Una familia de fuente vacía se reemplazó por Segoe UI.",
+                        "Empty font family replaced with Segoe UI.",
+                    )
+                    .into(),
+                );
             } else {
                 style.family = family.chars().take(200).collect();
                 if family.chars().count() > 200 {
-                    self.warn(path, "Font family truncated to 200 characters.".into());
+                    self.warn(
+                        path,
+                        pick(
+                            "El nombre de la fuente se acortó a 200 caracteres.",
+                            "Font family truncated to 200 characters.",
+                        )
+                        .into(),
+                    );
                 }
             }
         }
@@ -243,7 +273,13 @@ impl ImportContext {
             let v = value[key].as_f64().unwrap_or(default);
             let clamped = v.clamp(min, max);
             if clamped != v {
-                self.warn(path, format!("Text style {key} clamped to {min}..={max}."));
+                self.warn(
+                    path,
+                    say!(
+                        "El estilo de texto {key} se limitó a {min}..={max}.",
+                        "Text style {key} clamped to {min}..={max}."
+                    ),
+                );
             }
             clamped
         };
@@ -294,11 +330,15 @@ impl ImportContext {
                     .unwrap_or_else(|| format!("generated-node-{}", self.next_node));
                 let name = string(source, "name")
                     .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| format!("Capa {}", index + 1));
+                    .unwrap_or_else(|| say!("Capa {}", "Layer {}", index + 1));
                 if string(source, "name").is_none_or(|name| name.trim().is_empty()) {
                     self.warn(
                         parent_path,
-                        "Una capa sin nombre recibió un nombre generado.".to_owned(),
+                        pick(
+                            "Una capa sin nombre recibió un nombre generado.",
+                            "A layer without a name got a generated one.",
+                        )
+                        .to_owned(),
                     );
                 }
                 let source_path = limited_path(parent_path, &name);
@@ -322,7 +362,10 @@ impl ImportContext {
         if !self.source_ids.insert(source_id.clone()) {
             self.warn(
                 source_path,
-                format!("El identificador de origen {source_id:?} está repetido."),
+                say!(
+                    "El identificador de origen {source_id:?} está repetido.",
+                    "The source identifier {source_id:?} is repeated."
+                ),
             );
         }
         let id = NodeId(self.next_node);
@@ -338,7 +381,10 @@ impl ImportContext {
         if name.chars().count() > MAX_NAME_CHARS {
             self.warn(
                 source_path,
-                format!("El nombre se acortó a {MAX_NAME_CHARS} caracteres."),
+                say!(
+                    "El nombre se acortó a {MAX_NAME_CHARS} caracteres.",
+                    "The name was cut to {MAX_NAME_CHARS} characters."
+                ),
             );
             name = name.chars().take(MAX_NAME_CHARS).collect();
         }
@@ -358,13 +404,21 @@ impl ImportContext {
                 {
                     self.warn(
                         source_path,
-                        "El radio de esquina no es numérico y se reemplazó por cero.".to_owned(),
+                        pick(
+                            "El radio de esquina no es numérico y se reemplazó por cero.",
+                            "The corner radius is not a number and was replaced with zero.",
+                        )
+                        .to_owned(),
                     );
                 }
                 if corner_radius < 0.0 {
                     self.warn(
                         source_path,
-                        "El radio negativo de esquina se limitó a cero.".to_owned(),
+                        pick(
+                            "El radio negativo de esquina se limitó a cero.",
+                            "The negative corner radius was limited to zero.",
+                        )
+                        .to_owned(),
                     );
                 }
                 NodeKind::Rectangle {
@@ -376,14 +430,21 @@ impl ImportContext {
                 if source.get("characterStyleOverrides").is_some() {
                     self.warn(
                         source_path,
-                        "Per-character text style overrides are not imported.".to_owned(),
+                        pick(
+                            "Los estilos por carácter no se importan.",
+                            "Per-character text style overrides are not imported.",
+                        )
+                        .to_owned(),
                     );
                 }
                 let mut content = string(source, "characters").unwrap_or_default();
                 if content.chars().count() > MAX_TEXT_CHARS {
                     self.warn(
                         source_path,
-                        format!("El texto se acortó a {MAX_TEXT_CHARS} caracteres."),
+                        say!(
+                            "El texto se acortó a {MAX_TEXT_CHARS} caracteres.",
+                            "The text was cut to {MAX_TEXT_CHARS} characters."
+                        ),
                     );
                     content = content.chars().take(MAX_TEXT_CHARS).collect();
                 }
@@ -398,7 +459,10 @@ impl ImportContext {
             _ => {
                 self.warn(
                     source_path,
-                    format!("La geometría {kind_name:?} se conserva como grupo sin dibujo."),
+                    say!(
+                        "La geometría {kind_name:?} se conserva como grupo sin dibujo.",
+                        "The geometry {kind_name:?} is kept as a group that draws nothing."
+                    ),
                 );
                 NodeKind::Group
             }
@@ -410,13 +474,21 @@ impl ImportContext {
         }) {
             self.warn(
                 source_path,
-                "Los efectos visuales no se importan.".to_owned(),
+                pick(
+                    "Los efectos visuales no se importan.",
+                    "Visual effects are not imported.",
+                )
+                .to_owned(),
             );
         }
         if number(source, "rotation").is_some_and(|rotation| rotation != 0.0) {
             self.warn(
                 source_path,
-                "La rotación se aproxima con los límites absolutos del nodo.".to_owned(),
+                pick(
+                    "La rotación se aproxima con los límites absolutos del nodo.",
+                    "Rotation is approximated with the absolute bounds of the node.",
+                )
+                .to_owned(),
             );
         }
         if source
@@ -429,13 +501,21 @@ impl ImportContext {
         if source.get("isMask").and_then(Value::as_bool) == Some(true) {
             self.warn(
                 source_path,
-                "Las máscaras no se importan; el recorte de contenido ya se importa.".to_owned(),
+                pick(
+                    "Las máscaras no se importan; el recorte de contenido ya se importa.",
+                    "Masks are not imported; clipping of content is.",
+                )
+                .to_owned(),
             );
         }
         if source.get("opacity").is_some() && number(source, "opacity").is_none() {
             self.warn(
                 source_path,
-                "La opacidad no es numérica y se reemplazó por 1.".to_owned(),
+                pick(
+                    "La opacidad no es numérica y se reemplazó por 1.",
+                    "The opacity is not a number and was replaced with 1.",
+                )
+                .to_owned(),
             );
         }
         let bounds = self.bounds(source, parent_origin, source_path);
@@ -474,7 +554,11 @@ impl ImportContext {
         {
             self.warn(
                 source_path,
-                "No supported solid stroke with a valid strokeWeight was found.".to_owned(),
+                pick(
+                    "No se encontró un trazo sólido compatible con un grosor válido.",
+                    "No supported solid stroke with a valid strokeWeight was found.",
+                )
+                .to_owned(),
             );
         }
         let opacity = match number(source, "opacity") {
@@ -482,7 +566,11 @@ impl ImportContext {
                 if !(0.0..=1.0).contains(&opacity) {
                     self.warn(
                         source_path,
-                        "La opacidad se limitó al intervalo 0–1.".to_owned(),
+                        pick(
+                            "La opacidad se limitó al intervalo 0–1.",
+                            "The opacity was limited to 0–1.",
+                        )
+                        .to_owned(),
                     );
                 }
                 opacity.clamp(0.0, 1.0)
@@ -490,7 +578,11 @@ impl ImportContext {
             Some(_) => {
                 self.warn(
                     source_path,
-                    "La opacidad inválida se reemplazó por 1.".to_owned(),
+                    pick(
+                        "La opacidad inválida se reemplazó por 1.",
+                        "The invalid opacity was replaced with 1.",
+                    )
+                    .to_owned(),
                 );
                 1.0
             }
@@ -506,7 +598,11 @@ impl ImportContext {
         {
             self.warn(
                 source_path,
-                "El valor visible no es booleano y se reemplazó por verdadero.".to_owned(),
+                pick(
+                    "El valor visible no es booleano y se reemplazó por verdadero.",
+                    "The visible value is not a boolean and was replaced with true.",
+                )
+                .to_owned(),
             );
         }
         let locked = source
@@ -533,7 +629,11 @@ impl ImportContext {
                     Some(component) => self.instances.push((id, component)),
                     None => self.warn(
                         source_path,
-                        "La instancia no indica su componente y se importó como marco.".to_owned(),
+                        pick(
+                            "La instancia no indica su componente y se importó como marco.",
+                            "The instance does not say its component and was imported as a frame.",
+                        )
+                        .to_owned(),
                     ),
                 }
                 None
@@ -565,7 +665,11 @@ impl ImportContext {
                 .unwrap_or_else(|| {
                     self.warn(
                         source_path,
-                        "La lista de nodos hijos no es válida y se omitió.".to_owned(),
+                        pick(
+                            "La lista de nodos hijos no es válida y se omitió.",
+                            "The list of child nodes is not valid and was left out.",
+                        )
+                        .to_owned(),
                     );
                     Vec::new()
                 }),
@@ -613,7 +717,11 @@ impl ImportContext {
             _ => {
                 self.warn(
                     path,
-                    "No hay límites absolutos válidos; se usa un marco de 100 × 100.".to_owned(),
+                    pick(
+                        "No hay límites absolutos válidos; se usa un marco de 100 × 100.",
+                        "There are no valid absolute bounds; a 100 × 100 box is used.",
+                    )
+                    .to_owned(),
                 );
                 Rect::new(0.0, 0.0, 100.0, 100.0)
             }
@@ -625,7 +733,11 @@ impl ImportContext {
         let Some(paints) = fills.as_array() else {
             self.warn(
                 path,
-                "La lista de rellenos no es válida y se omitió.".to_owned(),
+                pick(
+                    "La lista de rellenos no es válida y se omitió.",
+                    "The list of fills is not valid and was left out.",
+                )
+                .to_owned(),
             );
             return None;
         };
@@ -636,8 +748,11 @@ impl ImportContext {
         if visible_paints > 1 {
             self.warn(
                 path,
-                "Solo se importa un relleno sólido visible; los siguientes se descartan."
-                    .to_owned(),
+                pick(
+                    "Solo se importa un relleno sólido visible; los siguientes se descartan.",
+                    "Only one visible solid fill is imported; the rest are dropped.",
+                )
+                .to_owned(),
             );
         }
         for paint in paints {
@@ -650,13 +765,21 @@ impl ImportContext {
             {
                 self.warn(
                     path,
-                    "La visibilidad del relleno no es booleana y se trató como visible.".to_owned(),
+                    pick(
+                        "La visibilidad del relleno no es booleana y se trató como visible.",
+                        "The visibility of the fill is not a boolean and was taken as visible.",
+                    )
+                    .to_owned(),
                 );
             }
             if string(paint, "type").as_deref() != Some("SOLID") {
                 self.warn(
                     path,
-                    "Se omitió un relleno que no es de color sólido.".to_owned(),
+                    pick(
+                        "Se omitió un relleno que no es de color sólido.",
+                        "A fill that is not a solid color was left out.",
+                    )
+                    .to_owned(),
                 );
                 continue;
             }
@@ -670,14 +793,22 @@ impl ImportContext {
             {
                 self.warn(
                     path,
-                    "Un relleno sólido tiene componentes incompletos.".to_owned(),
+                    pick(
+                        "Un relleno sólido tiene componentes incompletos.",
+                        "A solid fill has incomplete components.",
+                    )
+                    .to_owned(),
                 );
                 continue;
             }
             if color.get("a").is_some() && number(color, "a").is_none() {
                 self.warn(
                     path,
-                    "El canal alfa del relleno no es numérico y se reemplazó por 1.".to_owned(),
+                    pick(
+                        "El canal alfa del relleno no es numérico y se reemplazó por 1.",
+                        "The alpha channel of the fill is not a number and was replaced with 1.",
+                    )
+                    .to_owned(),
                 );
             }
             if ["r", "g", "b", "a"]
@@ -687,14 +818,22 @@ impl ImportContext {
             {
                 self.warn(
                     path,
-                    "Los componentes de color fuera de 0–1 se limitaron al intervalo.".to_owned(),
+                    pick(
+                        "Los componentes de color fuera de 0–1 se limitaron al intervalo.",
+                        "Color components outside 0–1 were limited to it.",
+                    )
+                    .to_owned(),
                 );
             }
             let component = |key| number(color, key).unwrap_or(0.0).clamp(0.0, 1.0);
             if paint.get("opacity").is_some() && number(paint, "opacity").is_none() {
                 self.warn(
                     path,
-                    "La opacidad del relleno no es numérica y se reemplazó por 1.".to_owned(),
+                    pick(
+                        "La opacidad del relleno no es numérica y se reemplazó por 1.",
+                        "The opacity of the fill is not a number and was replaced with 1.",
+                    )
+                    .to_owned(),
                 );
             }
             let paint_opacity = match number(paint, "opacity") {
@@ -707,7 +846,11 @@ impl ImportContext {
                 Some(_) => {
                     self.warn(
                         path,
-                        "La opacidad inválida del relleno se reemplazó por 1.".to_owned(),
+                        pick(
+                            "La opacidad inválida del relleno se reemplazó por 1.",
+                            "The invalid opacity of the fill was replaced with 1.",
+                        )
+                        .to_owned(),
                     );
                     1.0
                 }
@@ -803,7 +946,11 @@ impl ImportContext {
         if source["layoutWrap"].as_str() == Some("WRAP") {
             self.warn(
                 path,
-                "El auto layout con ajuste de línea se importa en una sola fila.".to_owned(),
+                pick(
+                    "El auto layout con ajuste de línea se importa en una sola fila.",
+                    "Auto layout with wrapping is imported as a single row.",
+                )
+                .to_owned(),
             );
         }
         let spacing = |key: &str| {
@@ -831,7 +978,11 @@ impl ImportContext {
             Some("BASELINE") => {
                 self.warn(
                     path,
-                    "La alineación por línea base se importa como alineación al inicio.".to_owned(),
+                    pick(
+                        "La alineación por línea base se importa como alineación al inicio.",
+                        "Baseline alignment is imported as alignment to the start.",
+                    )
+                    .to_owned(),
                 );
                 LayoutAlign::Start
             }
@@ -1273,7 +1424,7 @@ mod tests {
             "texto se acortó",
             "rotación",
             "opacidad se limitó",
-            "strokeWeight",
+            "grosor válido",
             "componentes incompletos",
             "Solo se importa",
             "máscaras",

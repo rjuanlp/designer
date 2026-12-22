@@ -86,35 +86,35 @@ fn animated_property(field: Field) -> Option<Property> {
 impl Field {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::StrokeColor => strings::STROKE_COLOR,
-            Self::StrokeWidth => strings::STROKE_WIDTH,
-            Self::Name => strings::NAME,
+            Self::StrokeColor => strings::stroke_color(),
+            Self::StrokeWidth => strings::stroke_width(),
+            Self::Name => strings::name(),
             Self::X => strings::POSITION_X,
             Self::Y => strings::POSITION_Y,
-            Self::Width => strings::WIDTH,
-            Self::Height => strings::HEIGHT,
-            Self::Radius => strings::RADIUS,
-            Self::Opacity => strings::OPACITY,
-            Self::Fill => strings::FILL,
-            Self::Visible => strings::VISIBLE,
-            Self::Locked => strings::LOCKED,
-            Self::Clips => strings::CLIPS_CONTENT,
-            Self::FontFamily => strings::FONT_FAMILY,
-            Self::FontSize => strings::FONT_SIZE,
-            Self::FontWeight => strings::FONT_WEIGHT,
-            Self::Italic => strings::ITALIC,
-            Self::LineHeight => strings::LINE_HEIGHT,
-            Self::LetterSpacing => strings::LETTER_SPACING,
-            Self::Gap => strings::GAP,
-            Self::Padding => strings::PADDING,
-            Self::Variants => strings::VARIANTS,
+            Self::Width => strings::width(),
+            Self::Height => strings::height(),
+            Self::Radius => strings::radius(),
+            Self::Opacity => strings::opacity(),
+            Self::Fill => strings::fill(),
+            Self::Visible => strings::visible(),
+            Self::Locked => strings::locked(),
+            Self::Clips => strings::clips_content(),
+            Self::FontFamily => strings::font_family(),
+            Self::FontSize => strings::font_size(),
+            Self::FontWeight => strings::font_weight(),
+            Self::Italic => strings::italic(),
+            Self::LineHeight => strings::line_height(),
+            Self::LetterSpacing => strings::letter_spacing(),
+            Self::Gap => strings::gap(),
+            Self::Padding => strings::padding(),
+            Self::Variants => strings::variants(),
         }
     }
 
     /// The label shown next to the field for this node.
     pub(crate) fn label_for(self, node: &Node) -> &'static str {
         if self == Self::Fill && matches!(node.kind, NodeKind::Text { .. }) {
-            strings::TEXT_COLOR
+            strings::text_color()
         } else {
             self.label()
         }
@@ -429,7 +429,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(result) = self.edit_draft(|page, id| choice.operation(page, id), cx) {
-            self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+            self.status = result.err().map(|()| strings::invalid_property().into());
             cx.notify();
             return;
         }
@@ -446,7 +446,7 @@ impl Shell {
                 (!operations.is_empty()).then_some(operations).ok_or(())
             })
             .and_then(|ops| self.session.apply(&ops).map(|_| ()).map_err(|_| ()));
-        self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+        self.status = result.err().map(|()| strings::invalid_property().into());
         self.redraw(cx);
     }
 
@@ -457,7 +457,7 @@ impl Shell {
             .ok_or(())
             .and_then(|page| inspector::auto_layout_toggle(page, id))
             .and_then(|op| self.session.apply(&[op]).map(|_| ()).map_err(|_| ()));
-        self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+        self.status = result.err().map(|()| strings::invalid_property().into());
         self.redraw(cx);
     }
 
@@ -469,7 +469,7 @@ impl Shell {
             .ok_or(())
             .and_then(|page| inspector::original_size_operation(document, page, id))
             .and_then(|op| self.session.apply(&[op]).map(|_| ()).map_err(|_| ()));
-        self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+        self.status = result.err().map(|()| strings::invalid_property().into());
         self.redraw(cx);
     }
 
@@ -636,7 +636,7 @@ impl Shell {
             && let Some(result) =
                 self.edit_draft(|page, _| inspector::operation(page, *id, field, value), cx)
         {
-            self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+            self.status = result.err().map(|()| strings::invalid_property().into());
             cx.notify();
             return;
         }
@@ -653,7 +653,7 @@ impl Shell {
             }
             Ok::<_, ()>(())
         })();
-        self.status = result.err().map(|()| strings::INVALID_PROPERTY.into());
+        self.status = result.err().map(|()| strings::invalid_property().into());
         self.redraw(cx);
     }
     /// What a field shows: its value, unless the selected layers differ.
@@ -664,7 +664,7 @@ impl Shell {
             .map(|node| field.value(node));
         let first = values.next().unwrap_or_default();
         if field != Field::Name && values.any(|value| value != first) {
-            strings::MIXED.into()
+            strings::mixed().into()
         } else {
             first
         }
@@ -813,7 +813,7 @@ impl Shell {
                     })
             }
             None if prototype => header.child(
-                muted(strings::SELECT_FOR_INTERACTION, palette)
+                muted(strings::select_for_interaction(), palette)
                     .flex_1()
                     .min_w_0(),
             ),
@@ -827,7 +827,7 @@ impl Shell {
                             .min_w_0()
                             .truncate()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(strings::CANVAS),
+                            .child(strings::canvas()),
                     )
             }
         };
@@ -890,7 +890,7 @@ impl Shell {
             // The canvas is what is behind everything, so it is opaque.
             Some(color) => self.set_canvas_color(page, Color { a: 255, ..color }, cx),
             None => {
-                self.status = Some(strings::INVALID_PROPERTY.into());
+                self.status = Some(strings::invalid_property().into());
                 cx.notify();
             }
         }
@@ -936,7 +936,7 @@ impl Shell {
                         .occlude()
                         .cursor_pointer()
                         .hover(|style| style.border_color(rgb(palette.accent)))
-                        .tooltip(tooltip(strings::OPEN_PALETTE, palette))
+                        .tooltip(tooltip(strings::open_palette(), palette))
                         .on_click(cx.listener(
                             move |this, event: &gpui::ClickEvent, window, cx| {
                                 let target = color_view::PickTarget::Canvas(id);
@@ -945,7 +945,7 @@ impl Shell {
                         )),
                 ),
         );
-        let choices = strings::CANVAS_COLORS.map(|(name, [r, g, b])| {
+        let choices = strings::canvas_colors().map(|(name, [r, g, b])| {
             let color = Color::rgb(r, g, b);
             let chosen = color == current;
             div()
@@ -969,7 +969,7 @@ impl Shell {
         });
         let choices = div().flex().gap(px(metrics::RADIUS)).children(choices);
         Some(section(
-            strings::CANVAS_COLOR,
+            strings::canvas_color(),
             None,
             vec![field.into_any_element(), choices.into_any_element()],
             palette,
@@ -1009,7 +1009,7 @@ impl Shell {
                     .when(enabled, |this| {
                         this.cursor_pointer()
                             .hover(|style| style.border_color(rgb(palette.accent)))
-                            .tooltip(tooltip(strings::OPEN_PALETTE, palette))
+                            .tooltip(tooltip(strings::open_palette(), palette))
                             .on_click(cx.listener(
                                 move |this, event: &gpui::ClickEvent, window, cx| {
                                     // The sample keeps the press from the
@@ -1107,7 +1107,7 @@ impl Shell {
             };
             return Some(
                 place(div().id(("toggle-key", field as u64)))
-                    .tooltip(tooltip(strings::TOGGLE_KEY, palette))
+                    .tooltip(tooltip(strings::toggle_key(), palette))
                     .child(
                         icon_image(icon, color)
                             .size(px(metrics::ICON_SMALL))
@@ -1123,7 +1123,7 @@ impl Shell {
             let shown = field.value(node);
             return Some(
                 place(div().id(("reset-property", field as u64)))
-                    .tooltip(tooltip(strings::RESET_OVERRIDE, palette))
+                    .tooltip(tooltip(strings::reset_override(), palette))
                     .child(icon_image(Icon::Reset, palette.accent).size(px(metrics::ICON_SMALL)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.commit_field(id, field, &shown, true, cx);
@@ -1203,7 +1203,7 @@ impl Shell {
             .child(command(
                 ("property", field as u64),
                 if on { Icon::ToggleOn } else { Icon::ToggleOff },
-                if on { strings::YES } else { strings::NO },
+                if on { strings::yes() } else { strings::no() },
                 field.editable_on(node),
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -1225,15 +1225,15 @@ impl Shell {
         let (on, remove, add, initial) = if field == Field::Fill {
             (
                 node.fill.is_some(),
-                strings::NO_FILL,
-                strings::ADD_FILL,
+                strings::no_fill(),
+                strings::add_fill(),
                 inspector::DEFAULT_FILL,
             )
         } else {
             (
                 node.stroke.is_some(),
-                strings::REMOVE_STROKE,
-                strings::ADD_STROKE,
+                strings::remove_stroke(),
+                strings::add_stroke(),
                 inspector::DEFAULT_STROKE_HEX,
             )
         };
@@ -1339,7 +1339,7 @@ impl Shell {
             command(
                 "convert-path",
                 Icon::Pen,
-                strings::CONVERT_PATH,
+                strings::convert_path(),
                 !node.locked && !inspector::is_copy(node),
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -1353,7 +1353,7 @@ impl Shell {
                 }),
             )
         });
-        sections.push(section(strings::POSITION_SIZE, convert, rows, palette));
+        sections.push(section(strings::position_size(), convert, rows, palette));
 
         let paint = |field: Field, rows: Vec<AnyElement>, cx: &mut Context<Self>| {
             let action = self.paint_toggle(node, field, palette, cx);
@@ -1390,7 +1390,7 @@ impl Shell {
                             icon_button(
                                 "font-catalog",
                                 Icon::FontCatalog,
-                                strings::FONT_CATALOG,
+                                strings::font_catalog(),
                                 palette,
                                 self.font_picker.is_some(),
                             )
@@ -1404,7 +1404,7 @@ impl Shell {
                     .into_any_element(),
             );
             if !self.font_installed(&style.family) {
-                rows.push(muted(strings::FONT_NOT_INSTALLED, palette).into_any_element());
+                rows.push(muted(strings::font_not_installed(), palette).into_any_element());
             }
             if enabled {
                 rows.extend(self.font_picker_panel(id, palette, cx));
@@ -1416,14 +1416,14 @@ impl Shell {
             }
             rows.push(self.field_toggle(node, Field::Italic, palette, cx));
             for (label, group) in [
-                (strings::TEXT_ALIGN, &Choice::ALIGNS[..]),
-                (strings::TEXT_BOX, &Choice::SIZINGS[..]),
+                (strings::text_align(), &Choice::ALIGNS[..]),
+                (strings::text_box(), &Choice::SIZINGS[..]),
             ] {
                 rows.extend(self.choice_row(node, parent, label, group, palette, cx));
             }
             if one {
                 rows.push(component_view::inspector_row(
-                    strings::CONTENT.into(),
+                    strings::content().into(),
                     div().truncate().child(content.clone()).into_any_element(),
                     palette,
                 ));
@@ -1441,9 +1441,9 @@ impl Shell {
                 "auto-layout",
                 if on { Icon::Trash } else { Icon::Plus },
                 if on {
-                    strings::REMOVE_AUTO_LAYOUT
+                    strings::remove_auto_layout()
                 } else {
-                    strings::ADD_AUTO_LAYOUT
+                    strings::add_auto_layout()
                 },
                 !node.locked,
                 palette,
@@ -1452,9 +1452,9 @@ impl Shell {
             let mut rows = Vec::new();
             if on {
                 for (label, group) in [
-                    (strings::LAYOUT_DIRECTION, &Choice::DIRECTIONS[..]),
-                    (strings::LAYOUT_ALIGN, &Choice::CROSS_ALIGNS[..]),
-                    (strings::LAYOUT_JUSTIFY, &Choice::JUSTIFIES[..]),
+                    (strings::layout_direction(), &Choice::DIRECTIONS[..]),
+                    (strings::layout_align(), &Choice::CROSS_ALIGNS[..]),
+                    (strings::layout_justify(), &Choice::JUSTIFIES[..]),
                 ] {
                     rows.extend(self.choice_row(node, parent, label, group, palette, cx));
                 }
@@ -1462,12 +1462,12 @@ impl Shell {
                     rows.extend(self.field_pairs(node, &[field], palette, cx));
                 }
             }
-            sections.push(section(strings::AUTO_LAYOUT, Some(action), rows, palette));
+            sections.push(section(strings::auto_layout(), Some(action), rows, palette));
         }
         if let Some(scale) = self.choice_row(
             node,
             parent,
-            strings::IMAGE_SCALE,
+            strings::image_scale(),
             &Choice::SCALES,
             palette,
             cx,
@@ -1475,7 +1475,7 @@ impl Shell {
             let action = command(
                 "original-size",
                 Icon::OriginalSize,
-                strings::ORIGINAL_SIZE,
+                strings::original_size(),
                 !node.locked,
                 palette,
                 cx.listener(move |this, _, _, cx| this.restore_original_size(id, cx)),
@@ -1505,17 +1505,17 @@ impl Shell {
             sections.push(paint(Field::StrokeColor, rows, cx));
         }
         let resizing: Vec<AnyElement> = [
-            (strings::LAYOUT_WIDTH, &Choice::WIDTHS[..]),
-            (strings::LAYOUT_HEIGHT, &Choice::HEIGHTS[..]),
-            (strings::LAYOUT_POSITION, &Choice::POSITIONS[..]),
-            (strings::CONSTRAINT_H, &Choice::HORIZONTALS[..]),
-            (strings::CONSTRAINT_V, &Choice::VERTICALS[..]),
+            (strings::layout_width(), &Choice::WIDTHS[..]),
+            (strings::layout_height(), &Choice::HEIGHTS[..]),
+            (strings::layout_position(), &Choice::POSITIONS[..]),
+            (strings::constraint_h(), &Choice::HORIZONTALS[..]),
+            (strings::constraint_v(), &Choice::VERTICALS[..]),
         ]
         .into_iter()
         .filter_map(|(label, group)| self.choice_row(node, parent, label, group, palette, cx))
         .collect();
         if !resizing.is_empty() {
-            sections.push(section(strings::RESIZING, None, resizing, palette));
+            sections.push(section(strings::resizing(), None, resizing, palette));
         }
         let mut shared = Vec::new();
         if one {
@@ -1524,7 +1524,7 @@ impl Shell {
             shared.extend(self.field_pairs(node, &[Field::Variants], palette, cx));
         }
         if !shared.is_empty() {
-            sections.push(section(strings::STYLES_COMPONENT, None, shared, palette));
+            sections.push(section(strings::styles_component(), None, shared, palette));
         }
         sections
     }
@@ -1549,9 +1549,9 @@ impl Shell {
                     Icon::EyeOff
                 },
                 if node.visible {
-                    strings::HIDE_LAYER
+                    strings::hide_layer()
                 } else {
-                    strings::SHOW_LAYER
+                    strings::show_layer()
                 },
                 "layer-visible",
             ),
@@ -1563,9 +1563,9 @@ impl Shell {
                     Icon::Unlock
                 },
                 if node.locked {
-                    strings::UNLOCK_LAYER
+                    strings::unlock_layer()
                 } else {
-                    strings::LOCK_LAYER
+                    strings::lock_layer()
                 },
                 "layer-locked",
             ),
@@ -1612,9 +1612,9 @@ impl Shell {
             )
         });
         let (icon, label) = if open || !nested {
-            (Icon::FoldAll, strings::FOLD_ALL)
+            (Icon::FoldAll, strings::fold_all())
         } else {
-            (Icon::UnfoldAll, strings::UNFOLD_ALL)
+            (Icon::UnfoldAll, strings::unfold_all())
         };
         controls = controls.child(command(
             // Its own name for each use, so that the tooltip follows.
@@ -1634,7 +1634,7 @@ impl Shell {
             command(
                 "layer-ungroup",
                 Icon::Ungroup,
-                strings::UNGROUP,
+                strings::ungroup(),
                 true,
                 palette,
                 cx.listener(|this, _, window, cx| {
@@ -1647,7 +1647,7 @@ impl Shell {
             command(
                 "layer-group",
                 Icon::Group,
-                strings::GROUP,
+                strings::group(),
                 self.can_group(),
                 palette,
                 cx.listener(|this, _, window, cx| {
@@ -1657,8 +1657,8 @@ impl Shell {
             )
         });
         for (to, icon, label) in [
-            (Order::Raise, Icon::ArrowUp, strings::RAISE_LAYER),
-            (Order::Lower, Icon::ArrowDown, strings::LOWER_LAYER),
+            (Order::Raise, Icon::ArrowUp, strings::raise_layer()),
+            (Order::Lower, Icon::ArrowDown, strings::lower_layer()),
         ] {
             controls = controls.child(command(
                 label,

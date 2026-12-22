@@ -16,7 +16,7 @@ fn wanted_size(dialog: Dialog, tab: SettingsTab) -> (f32, f32) {
     match (dialog, tab) {
         (Dialog::Documents, _) => (980.0, 620.0),
         (Dialog::Import, _) => (640.0, 520.0),
-        (Dialog::Settings, SettingsTab::Appearance) => (760.0, 572.0),
+        (Dialog::Settings, SettingsTab::Appearance) => (760.0, 616.0),
         (Dialog::Settings, _) => (760.0, 652.0),
     }
 }
@@ -97,12 +97,12 @@ impl Shell {
 
     /// Start a document for a task, in the mode that task uses.
     pub(super) fn start_task(&mut self, mode: Screen, cx: &mut Context<Self>) {
-        let mut session = Session::new(Document::empty(strings::UNTITLED));
+        let mut session = Session::new(Document::empty(strings::untitled()));
         let page = session.document().pages[0].id;
         let frame = Operation::AddNode {
             page,
             parent: None,
-            name: strings::FIRST_FRAME.into(),
+            name: strings::first_frame().into(),
             kind: NodeKind::Frame {
                 clips_content: true,
             },
@@ -248,7 +248,7 @@ impl Shell {
             icon_button(
                 "close-dialog",
                 Icon::Close,
-                strings::CLOSE_WINDOW,
+                strings::close_window(),
                 palette,
                 false,
             )
@@ -384,9 +384,9 @@ impl Shell {
                 "current-document".into(),
                 self.title(),
                 if self.session.is_dirty() {
-                    strings::CURRENT_BEHIND_UNSAVED
+                    strings::current_behind_unsaved()
                 } else {
-                    strings::CURRENT_BEHIND
+                    strings::current_behind()
                 }
                 .to_owned(),
                 thumbnails::view(thumbnail).into_any_element(),
@@ -409,8 +409,8 @@ impl Shell {
                             .unwrap_or_default(),
                         thumbnails::view(thumbnail.clone()).into_any_element(),
                     ),
-                    Some(Recent::Missing) => (String::new(), notice(strings::FILE_MISSING)),
-                    Some(Recent::Unreadable) => (String::new(), notice(strings::FILE_UNREADABLE)),
+                    Some(Recent::Missing) => (String::new(), notice(strings::file_missing())),
+                    Some(Recent::Unreadable) => (String::new(), notice(strings::file_unreadable())),
                     Some(Recent::Loading) | None => (String::new(), div().into_any_element()),
                 };
                 entry(
@@ -428,7 +428,7 @@ impl Shell {
             })
             .collect::<Vec<_>>();
         let hint = if self.home {
-            strings::START_HINT.to_owned()
+            strings::start_hint().to_owned()
         } else {
             strings::back_to(&self.document_name())
         };
@@ -459,21 +459,21 @@ impl Shell {
                             .child(Dialog::Documents.title()),
                     )
                     .child(
-                        well("open-document", Icon::FolderOpen, strings::OPEN_DOCUMENT).on_click(
+                        well("open-document", Icon::FolderOpen, strings::open_document()).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.guarded(Pending::Open, window, cx)
                             }),
                         ),
                     )
                     .child(
-                        well("open-import", Icon::Import, strings::OPEN_IMPORT).on_click(
+                        well("open-import", Icon::Import, strings::open_import()).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.show_dialog(Dialog::Import, window, cx);
                             }),
                         ),
                     )
                     .child(
-                        well("open-sample", Icon::Shapes, strings::OPEN_SAMPLE).on_click(
+                        well("open-sample", Icon::Shapes, strings::open_sample()).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.guarded(Pending::Sample, window, cx)
                             }),
@@ -502,11 +502,12 @@ impl Shell {
                             .pb(px(metrics::SPACE_S))
                             .text_size(px(16.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(strings::YOUR_DOCUMENTS),
+                            .child(strings::your_documents()),
                     )
                     .when(nothing, |this| {
                         this.child(
-                            muted(strings::NO_RECENT_DOCUMENTS, palette).px(px(metrics::SPACE_XS)),
+                            muted(strings::no_recent_documents(), palette)
+                                .px(px(metrics::SPACE_XS)),
                         )
                     })
                     .child(
@@ -559,7 +560,7 @@ impl Shell {
             .map(|result| &result.report)
             .or(self.import_report.as_ref());
         let summary = report.map_or_else(
-            || strings::IMPORT_NO_RESULT.to_owned(),
+            || strings::import_no_result().to_owned(),
             |report| strings::import_summary(report.imported_nodes, import_warning_count(report)),
         );
         let warnings: Vec<Div> = report
@@ -599,7 +600,7 @@ impl Shell {
                     .gap(px(metrics::SPACE_S))
                     .px(px(28.0))
                     .py(px(metrics::SPACE_S))
-                    .child(muted(strings::IMPORT_DESCRIPTION, palette))
+                    .child(muted(strings::import_description(), palette))
                     .child(
                         div()
                             .flex()
@@ -609,7 +610,7 @@ impl Shell {
                                 icon_button(
                                     "import-pick-file",
                                     Icon::FolderOpen,
-                                    strings::IMPORT_PICK_FILE,
+                                    strings::import_pick_file(),
                                     palette,
                                     self.import_preview.is_none(),
                                 )
@@ -622,7 +623,7 @@ impl Shell {
                             .child(command(
                                 "import-apply",
                                 Icon::Check,
-                                strings::IMPORT_APPLY,
+                                strings::import_apply(),
                                 self.import_preview.is_some(),
                                 palette,
                                 cx.listener(|this, _, window, cx| {
@@ -630,9 +631,9 @@ impl Shell {
                                 }),
                             )),
                     )
-                    .child(heading(strings::IMPORT_REPORT))
+                    .child(heading(strings::import_report()))
                     .child(div().child(summary))
-                    .child(heading(strings::IMPORT_WARNINGS))
+                    .child(heading(strings::import_warnings()))
                     .children(warnings)
                     .children(
                         report
@@ -641,7 +642,7 @@ impl Shell {
                             .map(|count| muted(strings::import_more_warnings(count), palette)),
                     )
                     .when(clean, |this| {
-                        this.child(muted(strings::IMPORT_NO_WARNINGS, palette))
+                        this.child(muted(strings::import_no_warnings(), palette))
                     })
                     .children(
                         report
@@ -725,8 +726,8 @@ impl Shell {
 
     fn appearance(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let brightness = [
-            (strings::THEME_LIGHT, Icon::Sun, false),
-            (strings::THEME_DARK, Icon::Moon, true),
+            (strings::theme_light(), Icon::Sun, false),
+            (strings::theme_dark(), Icon::Moon, true),
         ];
         let themes = Accent::ALL
             .into_iter()
@@ -808,7 +809,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(title(strings::APPEARANCE_MODE))
+                    .child(title(strings::appearance_mode()))
                     .child(
                         div()
                             .flex()
@@ -830,7 +831,32 @@ impl Shell {
                             )),
                     ),
             )
-            .child(title(strings::THEME))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(title(strings::LANGUAGE))
+                    .child(
+                        div()
+                            .flex()
+                            .p(px(2.0))
+                            .rounded(px(7.0))
+                            .bg(rgb(palette.well))
+                            .children(Language::ALL.into_iter().enumerate().map(
+                                |(index, language)| {
+                                    let chosen = designer_engine::language::current() == language;
+                                    segment(("language", index), palette, chosen)
+                                        .w(px(102.0))
+                                        .child(strings::language_label(language))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.set_language(language, window, cx);
+                                        }))
+                                },
+                            )),
+                    ),
+            )
+            .child(title(strings::theme()))
             .child(
                 div()
                     .flex()
@@ -845,7 +871,7 @@ impl Shell {
                     .pt(px(metrics::SPACE_M))
                     .border_t_1()
                     .border_color(rgb(palette.border))
-                    .child(muted(strings::THEME_HINT, palette)),
+                    .child(muted(strings::theme_hint(), palette)),
             )
     }
 
@@ -853,12 +879,12 @@ impl Shell {
         let host = self.canvas.borrow();
         let adapter = match (host.adapter(), host.error()) {
             (Some(name), _) => div().child(name.to_owned()),
-            (None, None) => muted(strings::CANVAS_PREPARING, palette),
+            (None, None) => muted(strings::canvas_preparing(), palette),
             (None, error) => div()
                 .flex()
                 .flex_col()
                 .gap(px(metrics::SPACE_XS))
-                .child(strings::GRAPHICS_UNAVAILABLE)
+                .child(strings::graphics_unavailable())
                 .children(error.map(|error| muted(error.to_owned(), palette))),
         };
         let heading = |label: &'static str| {
@@ -886,21 +912,21 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(metrics::SPACE_M))
-            .child(heading(strings::AGENTS))
+            .child(heading(strings::agents()))
             .child(line(
-                strings::AGENT_CONNECT,
+                strings::agent_connect(),
                 strings::AGENT_CONNECT_COMMAND.to_owned(),
             ))
             .child(line(
-                strings::AGENT_OPEN,
+                strings::agent_open(),
                 strings::AGENT_OPEN_COMMAND.to_owned(),
             ))
             .child(line(
-                strings::AGENT_PIPE,
+                strings::agent_pipe(),
                 designer_engine::identity::session_pipe(),
             ))
             .child(
-                heading(strings::GRAPHICS)
+                heading(strings::graphics())
                     .mt(px(metrics::SPACE_S))
                     .pt(px(metrics::SPACE_M))
                     .border_t_1()
@@ -911,7 +937,7 @@ impl Shell {
                     .flex()
                     .flex_wrap()
                     .gap(px(metrics::SPACE_L))
-                    .child(muted(strings::GRAPHICS_ADAPTER, palette))
+                    .child(muted(strings::graphics_adapter(), palette))
                     .child(adapter),
             )
     }
@@ -919,7 +945,7 @@ impl Shell {
 
 fn shortcuts(palette: &Palette) -> Div {
     div().flex().flex_wrap().gap(px(metrics::SPACE_L)).children(
-        strings::SHORTCUT_GROUPS.into_iter().map(|(title, list)| {
+        strings::shortcut_groups().into_iter().map(|(title, list)| {
             div()
                 .flex()
                 .flex_col()

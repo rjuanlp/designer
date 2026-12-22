@@ -186,6 +186,12 @@ pub enum Icon {
     KeyEmpty,
     /// Copy a layer.
     Duplicate,
+    /// Copy to the clipboard.
+    Copy,
+    /// Move to the clipboard.
+    Cut,
+    /// Add from the clipboard.
+    Paste,
     /// Above every sibling layer.
     ToFront,
     /// Below every sibling layer.
@@ -204,7 +210,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 95] = [
+    pub const ALL: [Self; 98] = [
         Self::FoldAll,
         Self::UnfoldAll,
         Self::FillSolid,
@@ -229,6 +235,9 @@ impl Icon {
         Self::KeyFull,
         Self::KeyEmpty,
         Self::Duplicate,
+        Self::Copy,
+        Self::Cut,
+        Self::Paste,
         Self::ToFront,
         Self::ToBack,
         Self::Group,
@@ -370,6 +379,18 @@ impl Icon {
             Self::Duplicate => (
                 "icons/duplicate.svg",
                 r#"<path d="M6 6h7.5v7.5H6ZM10 3.5V2.5H2.5V10h1"/>"#,
+            ),
+            Self::Copy => (
+                "icons/copy.svg",
+                r#"<path d="M5.5 5.5h8v8h-8Z"/><path d="M3.5 10.5h-1v-8h8v1"/><path d="M7.5 8.2h4M7.5 10.8h4"/>"#,
+            ),
+            Self::Cut => (
+                "icons/cut.svg",
+                r#"<circle cx="4.3" cy="12" r="1.8"/><circle cx="11.7" cy="12" r="1.8"/><path d="M5.3 10.5 11.5 2M10.7 10.5 4.5 2"/>"#,
+            ),
+            Self::Paste => (
+                "icons/paste.svg",
+                r#"<path d="M5.5 3.5h-2v10.500h9v-10.500h-2"/><path d="M5.500 2h5v3h-5Z"/><path d="M8 7.500v4M6.200 9.800 8 11.500l1.800-1.700"/>"#,
             ),
             Self::ToFront => (
                 "icons/to-front.svg",

@@ -1,9 +1,12 @@
-//! Interface text. The initial language is Spanish; keeping every label here
-//! prepares the interface for translation. All copy is original.
+//! Interface text, in Spanish and English. All copy is original.
 
 use std::{fmt::Display, path::Path};
 
 use designer_core::NodeKind;
+use designer_engine::{
+    language::{Language, pick},
+    say,
+};
 
 /// Application name, also used in the window title.
 pub const APP_NAME: &str = designer_engine::identity::DISPLAY_NAME;
@@ -26,18 +29,18 @@ impl Screen {
     /// Header label.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Design => "Diseñar",
-            Self::Animate => "Animar",
-            Self::Preview => "Prototipar",
+            Self::Design => pick("Diseñar", "Design"),
+            Self::Animate => pick("Animar", "Animate"),
+            Self::Preview => pick("Prototipar", "Prototype"),
         }
     }
 
     /// The task that starts a document in this mode.
     pub fn task(self) -> &'static str {
         match self {
-            Self::Design => "Diseñar una pantalla",
-            Self::Animate => "Crear una animación",
-            Self::Preview => "Hacer un prototipo",
+            Self::Design => pick("Diseñar una pantalla", "Design a screen"),
+            Self::Animate => pick("Crear una animación", "Create an animation"),
+            Self::Preview => pick("Hacer un prototipo", "Make a prototype"),
         }
     }
 
@@ -71,9 +74,9 @@ impl Dialog {
     /// Window title.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Documents => "¿Qué quieres hacer?",
-            Self::Import => "Importar",
-            Self::Settings => "Configuración",
+            Self::Documents => pick("¿Qué quieres hacer?", "What do you want to do?"),
+            Self::Import => pick("Importar", "Import"),
+            Self::Settings => pick("Configuración", "Settings"),
         }
     }
 }
@@ -96,9 +99,9 @@ impl SettingsTab {
     /// Tab label.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Appearance => "Apariencia",
-            Self::Shortcuts => "Atajos",
-            Self::System => "Sistema",
+            Self::Appearance => pick("Apariencia", "Appearance"),
+            Self::Shortcuts => pick("Atajos", "Shortcuts"),
+            Self::System => pick("Sistema", "System"),
         }
     }
 }
@@ -107,75 +110,202 @@ impl SettingsTab {
 pub fn accent_label(accent: designer_engine::preferences::Accent) -> &'static str {
     use designer_engine::preferences::Accent;
     match accent {
-        Accent::Plum => "Ciruela",
-        Accent::Sea => "Mar",
-        Accent::Raspberry => "Frambuesa",
-        Accent::Cream => "Crema",
-        Accent::Forest => "Bosque",
-        Accent::Cobalt => "Cobalto",
-        Accent::Midnight => "Medianoche",
-        Accent::Graphite => "Grafito",
-        Accent::Clay => "Arcilla",
-        Accent::Lavender => "Lavanda",
+        Accent::Plum => pick("Ciruela", "Plum"),
+        Accent::Sea => pick("Mar", "Sea"),
+        Accent::Raspberry => pick("Frambuesa", "Raspberry"),
+        Accent::Cream => pick("Crema", "Cream"),
+        Accent::Forest => pick("Bosque", "Forest"),
+        Accent::Cobalt => pick("Cobalto", "Cobalt"),
+        Accent::Midnight => pick("Medianoche", "Midnight"),
+        Accent::Graphite => pick("Grafito", "Graphite"),
+        Accent::Clay => pick("Arcilla", "Clay"),
+        Accent::Lavender => pick("Lavanda", "Lavender"),
     }
 }
 
-pub const OPEN_DOCUMENTS: &str = "Documentos";
-pub const OPEN_IMPORT: &str = "Importar un archivo";
-pub const CLOSE_WINDOW: &str = "Cerrar";
-pub const FILE_MENU: &str = "Guardar y ubicación";
-pub const YOUR_DOCUMENTS: &str = "Tus documentos";
-pub const CURRENT_BEHIND: &str = "Abierto detrás";
-pub const CURRENT_BEHIND_UNSAVED: &str = "Abierto detrás. Sin guardar";
-pub const FILE_MISSING: &str = "No se encuentra el archivo";
-pub const FILE_UNREADABLE: &str = "No se puede leer";
-pub const START_HINT: &str = "Elige una tarea o abre un documento";
+pub fn open_documents() -> &'static str {
+    pick("Documentos", "Documents")
+}
+pub fn open_import() -> &'static str {
+    pick("Importar un archivo", "Import a file")
+}
+pub fn close_window() -> &'static str {
+    pick("Cerrar", "Close")
+}
+pub fn file_menu() -> &'static str {
+    pick("Guardar y ubicación", "Save and location")
+}
+pub fn your_documents() -> &'static str {
+    pick("Tus documentos", "Your documents")
+}
+pub fn current_behind() -> &'static str {
+    pick("Abierto detrás", "Open behind")
+}
+pub fn current_behind_unsaved() -> &'static str {
+    pick("Abierto detrás. Sin guardar", "Open behind. Not saved")
+}
+pub fn file_missing() -> &'static str {
+    pick("No se encuentra el archivo", "The file cannot be found")
+}
+pub fn file_unreadable() -> &'static str {
+    pick("No se puede leer", "It cannot be read")
+}
+pub fn start_hint() -> &'static str {
+    pick(
+        "Elige una tarea o abre un documento",
+        "Choose a task or open a document",
+    )
+}
 /// Name of the frame a new task starts with.
-pub const FIRST_FRAME: &str = "Pantalla";
-pub const APPEARANCE_MODE: &str = "Modo";
-pub const THEME_HINT: &str = "El logotipo, los fondos y los tres modos cambian con el tema.";
-pub const TOOLBAR_HANDLE: &str = "Arrastra para mover la barra. Doble clic la devuelve abajo";
-pub const INTERACTIONS: &str = "Interacciones";
-pub const NO_INTERACTIONS: &str =
-    "Esta capa no tiene interacciones. Añade una con los botones de arriba.";
-pub const SELECT_FOR_INTERACTION: &str = "Selecciona una capa para ver o crear sus interacciones.";
-pub const TRY_INTERACTION: &str = "Probar interacción";
-pub const TRANSITION_SHORTER: &str = "Acortar 50 ms";
-pub const TRANSITION_LONGER: &str = "Alargar 50 ms";
-pub const TRANSITION_EASING: &str = "Cambiar la curva";
-pub const REMOVE_CHANGE: &str = "Quitar este cambio";
-pub const POSITION_SIZE: &str = "Posición y tamaño";
-pub const CURVE: &str = "Curva";
-pub const RESIZING: &str = "Al redimensionar";
-pub const STYLES_COMPONENT: &str = "Estilos y componente";
-pub const CHANGE_EASING: &str = "Cambiar el tipo de curva";
-pub const NO_CHANGES: &str = "Este estado se ve igual que el diseño.";
-pub const TOGGLE_KEY: &str = "Poner o quitar una clave en este momento";
-pub const NO_FILL_VALUE: &str = "sin relleno";
+pub fn first_frame() -> &'static str {
+    pick("Pantalla", "Screen")
+}
+pub fn appearance_mode() -> &'static str {
+    pick("Modo", "Mode")
+}
+pub fn theme_hint() -> &'static str {
+    pick(
+        "El logotipo, los fondos y los tres modos cambian con el tema.",
+        "The logo, the backgrounds and the three modes change with the theme.",
+    )
+}
+pub fn toolbar_handle() -> &'static str {
+    pick(
+        "Arrastra para mover la barra. Doble clic la devuelve abajo",
+        "Drag to move the bar. Double-click puts it back at the bottom",
+    )
+}
+pub fn interactions() -> &'static str {
+    pick("Interacciones", "Interactions")
+}
+pub fn no_interactions() -> &'static str {
+    pick(
+        "Esta capa no tiene interacciones. Añade una con los botones de arriba.",
+        "This layer has no interactions. Add one with the buttons above.",
+    )
+}
+pub fn select_for_interaction() -> &'static str {
+    pick(
+        "Selecciona una capa para ver o crear sus interacciones.",
+        "Select a layer to see or create its interactions.",
+    )
+}
+pub fn try_interaction() -> &'static str {
+    pick("Probar interacción", "Try the interaction")
+}
+pub fn transition_shorter() -> &'static str {
+    pick("Acortar 50 ms", "50 ms shorter")
+}
+pub fn transition_longer() -> &'static str {
+    pick("Alargar 50 ms", "50 ms longer")
+}
+pub fn transition_easing() -> &'static str {
+    pick("Cambiar la curva", "Change the curve")
+}
+pub fn remove_change() -> &'static str {
+    pick("Quitar este cambio", "Remove this change")
+}
+pub fn position_size() -> &'static str {
+    pick("Posición y tamaño", "Position and size")
+}
+pub fn curve() -> &'static str {
+    pick("Curva", "Curve")
+}
+pub fn resizing() -> &'static str {
+    pick("Al redimensionar", "When resizing")
+}
+pub fn styles_component() -> &'static str {
+    pick("Estilos y componente", "Styles and component")
+}
+pub fn change_easing() -> &'static str {
+    pick("Cambiar el tipo de curva", "Change the kind of curve")
+}
+pub fn no_changes() -> &'static str {
+    pick(
+        "Este estado se ve igual que el diseño.",
+        "This state looks the same as the design.",
+    )
+}
+pub fn toggle_key() -> &'static str {
+    pick(
+        "Poner o quitar una clave en este momento",
+        "Add or remove a key at this moment",
+    )
+}
+pub fn no_fill_value() -> &'static str {
+    pick("sin relleno", "no fill")
+}
 
 /// The hint under the documents while a project is open behind them.
 pub fn back_to(name: &str) -> String {
-    format!("Toca el fondo para seguir con {name}")
+    say!(
+        "Toca el fondo para seguir con {name}",
+        "Click the background to go on with {name}"
+    )
 }
 
 /// Event of an interaction.
 pub fn trigger_label(trigger: designer_core::PrototypeTrigger) -> &'static str {
     use designer_core::PrototypeTrigger;
     match trigger {
-        PrototypeTrigger::Click => "Al pulsar",
-        PrototypeTrigger::Hover => "Al pasar",
-        PrototypeTrigger::HoverLeave => "Al salir",
+        PrototypeTrigger::Click => pick("Al pulsar", "On click"),
+        PrototypeTrigger::Hover => pick("Al pasar", "On hover"),
+        PrototypeTrigger::HoverLeave => pick("Al salir", "On leave"),
     }
 }
 
 /// Heading of the changes a prototype state makes.
 pub fn changes_in(state: &str) -> String {
-    format!("Cambia en «{state}»")
+    say!("Cambia en «{state}»", "Changes in “{state}”")
 }
 
 /// The states an interaction joins.
 pub fn from_to(from: &str, to: &str) -> String {
     format!("{from} → {to}")
+}
+
+/// Name of a language, in that language.
+pub fn language_label(language: Language) -> &'static str {
+    match language {
+        Language::Spanish => "Español",
+        Language::English => "English",
+    }
+}
+
+/// Heading of the choice of language, in both, so that it can be found.
+pub const LANGUAGE: &str = "Idioma / Language";
+
+/// Name of a layer for an image file without a name.
+pub fn image_name() -> &'static str {
+    pick("Imagen", "Image")
+}
+
+/// Default name of a new text style.
+pub fn new_text_style() -> &'static str {
+    pick("Texto", "Text")
+}
+
+/// Default name of a nested sequence.
+pub fn sequence_name(number: u64) -> String {
+    say!("Secuencia {number}", "Sequence {number}")
+}
+
+/// Default name of the state an interaction leads to.
+pub fn state_name(trigger: designer_core::PrototypeTrigger, number: u64) -> String {
+    match trigger {
+        designer_core::PrototypeTrigger::Hover => say!("Al pasar {number}", "On hover {number}"),
+        _ => say!("Al pulsar {number}", "On click {number}"),
+    }
+}
+
+/// Keys of a shortcut, as they are written on the keyboard.
+pub fn keys(keys: &'static str) -> &'static str {
+    match keys {
+        "Mayús+A" => pick("Mayús+A", "Shift+A"),
+        "Ctrl+Mayús+G" => pick("Ctrl+Mayús+G", "Ctrl+Shift+G"),
+        "Supr" => pick("Supr", "Del"),
+        same => same,
+    }
 }
 
 /// How long ago a file was changed.
@@ -184,11 +314,19 @@ pub fn ago(elapsed: std::time::Duration) -> String {
     let plural =
         |n: u64, one: &str, many: &str| format!("Hace {n} {}", if n == 1 { one } else { many });
     match minutes {
-        0 => "Hace un momento".to_owned(),
-        1..60 => plural(minutes, "minuto", "minutos"),
-        60..1440 => plural(minutes / 60, "hora", "horas"),
-        1440..43200 => plural(minutes / 1440, "día", "días"),
-        _ => plural(minutes / 43200, "mes", "meses"),
+        0 => pick("Hace un momento", "Just now").to_owned(),
+        1..60 => plural(
+            minutes,
+            pick("minuto", "minute"),
+            pick("minutos", "minutes"),
+        ),
+        60..1440 => plural(minutes / 60, pick("hora", "hour"), pick("horas", "hours")),
+        1440..43200 => plural(minutes / 1440, pick("día", "day"), pick("días", "days")),
+        _ => plural(
+            minutes / 43200,
+            pick("mes", "month"),
+            pick("meses", "months"),
+        ),
     }
 }
 
@@ -223,12 +361,12 @@ impl Tool {
     /// Tool bar label.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Move => "Mover",
-            Self::Frame => "Marco",
-            Self::Rectangle => "Rectángulo",
-            Self::Ellipse => "Elipse",
-            Self::Text => "Texto",
-            Self::Pen => "Pluma",
+            Self::Move => pick("Mover", "Move"),
+            Self::Frame => pick("Marco", "Frame"),
+            Self::Rectangle => pick("Rectángulo", "Rectangle"),
+            Self::Ellipse => pick("Elipse", "Ellipse"),
+            Self::Text => pick("Texto", "Text"),
+            Self::Pen => pick("Pluma", "Pen"),
         }
     }
 }
@@ -251,9 +389,9 @@ impl NarrowPanel {
     /// Switcher label.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Layers => "Capas",
-            Self::Canvas => "Lienzo",
-            Self::Inspector => "Propiedades",
+            Self::Layers => pick("Capas", "Layers"),
+            Self::Canvas => pick("Lienzo", "Canvas"),
+            Self::Inspector => pick("Propiedades", "Properties"),
         }
     }
 }
@@ -261,129 +399,320 @@ impl NarrowPanel {
 /// User-facing name of a node kind.
 pub fn kind_label(kind: &NodeKind) -> &'static str {
     match kind {
-        NodeKind::Frame { .. } => "Marco",
-        NodeKind::Group => "Grupo",
-        NodeKind::Rectangle { .. } => "Rectángulo",
-        NodeKind::Ellipse => "Elipse",
-        NodeKind::Path { .. } => "Trazado",
-        NodeKind::Text { .. } => "Texto",
-        NodeKind::Image { .. } => "Imagen",
+        NodeKind::Frame { .. } => pick("Marco", "Frame"),
+        NodeKind::Group => pick("Grupo", "Group"),
+        NodeKind::Rectangle { .. } => pick("Rectángulo", "Rectangle"),
+        NodeKind::Ellipse => pick("Elipse", "Ellipse"),
+        NodeKind::Path { .. } => pick("Trazado", "Path"),
+        NodeKind::Text { .. } => pick("Texto", "Text"),
+        NodeKind::Image { .. } => pick("Imagen", "Image"),
     }
 }
 
-pub const PAGES: &str = "Páginas";
-pub const ADD_PAGE: &str = "Añadir página";
-pub const DELETE_PAGE: &str = "Eliminar la página actual";
-pub const PAGE_DELETED: &str = "Página eliminada. Ctrl+Z la recupera.";
-pub const MOVE_PAGE_UP: &str = "Mover arriba";
-pub const MOVE_PAGE_DOWN: &str = "Mover abajo";
+pub fn pages() -> &'static str {
+    pick("Páginas", "Pages")
+}
+pub fn add_page() -> &'static str {
+    pick("Añadir página", "Add page")
+}
+pub fn delete_page() -> &'static str {
+    pick("Eliminar la página actual", "Delete the current page")
+}
+pub fn page_deleted() -> &'static str {
+    pick(
+        "Página eliminada. Ctrl+Z la recupera.",
+        "Page deleted. Ctrl+Z brings it back.",
+    )
+}
+pub fn move_page_up() -> &'static str {
+    pick("Mover arriba", "Move up")
+}
+pub fn move_page_down() -> &'static str {
+    pick("Mover abajo", "Move down")
+}
 
 /// Name of a copied page.
 pub fn page_copy_name(name: &str) -> String {
-    format!("{name} (copia)")
+    say!("{name} (copia)", "{name} (copy)")
 }
 
 /// Name given to a new page.
 pub fn page_name(number: usize) -> String {
-    format!("Página {number}")
+    say!("Página {number}", "Page {number}")
 }
-pub const LAYERS: &str = "Capas";
-pub const LOCKED: &str = "Bloqueada";
+pub fn layers() -> &'static str {
+    pick("Capas", "Layers")
+}
+pub fn locked() -> &'static str {
+    pick("Bloqueada", "Locked")
+}
 
 /// Read by screen readers.
-pub const NOTHING_SELECTED: &str = "Ninguna capa seleccionada";
+pub fn nothing_selected() -> &'static str {
+    pick("Ninguna capa seleccionada", "No layer selected")
+}
 /// Heading of the properties while no layer is selected.
-pub const CANVAS: &str = "Lienzo";
-pub const CANVAS_COLOR: &str = "Color del lienzo";
+pub fn canvas() -> &'static str {
+    pick("Lienzo", "Canvas")
+}
+pub fn canvas_color() -> &'static str {
+    pick("Color del lienzo", "Canvas color")
+}
 /// Canvas colors offered beside the field.
-pub const CANVAS_COLORS: [(&str, [u8; 3]); 6] = [
-    ("Blanco", [255, 255, 255]),
-    ("Gris claro", [245, 245, 245]),
-    ("Gris", [229, 229, 229]),
-    ("Gris oscuro", [68, 68, 68]),
-    ("Carbón", [30, 31, 36]),
-    ("Negro", [0, 0, 0]),
-];
-pub const NAME: &str = "Nombre";
-pub const KIND: &str = "Tipo";
+pub fn canvas_colors() -> [(&'static str, [u8; 3]); 6] {
+    [
+        (pick("Blanco", "White"), [255, 255, 255]),
+        (pick("Gris claro", "Light gray"), [245, 245, 245]),
+        (pick("Gris", "Gray"), [229, 229, 229]),
+        (pick("Gris oscuro", "Dark gray"), [68, 68, 68]),
+        (pick("Carbón", "Charcoal"), [30, 31, 36]),
+        (pick("Negro", "Black"), [0, 0, 0]),
+    ]
+}
+pub fn name() -> &'static str {
+    pick("Nombre", "Name")
+}
+pub fn kind() -> &'static str {
+    pick("Tipo", "Type")
+}
 pub const POSITION_X: &str = "X";
 pub const POSITION_Y: &str = "Y";
-pub const WIDTH: &str = "Ancho";
-pub const HEIGHT: &str = "Alto";
-pub const RADIUS: &str = "Radio";
-pub const FILL: &str = "Relleno";
-pub const NO_FILL: &str = "Sin relleno";
-pub const OPACITY: &str = "Opacidad";
-pub const CONTENT: &str = "Contenido";
-pub const VISIBLE: &str = "Visible";
-pub const YES: &str = "Sí";
-pub const NO: &str = "No";
+pub fn width() -> &'static str {
+    pick("Ancho", "Width")
+}
+pub fn height() -> &'static str {
+    pick("Alto", "Height")
+}
+pub fn radius() -> &'static str {
+    pick("Radio", "Radius")
+}
+pub fn fill() -> &'static str {
+    pick("Relleno", "Fill")
+}
+pub fn no_fill() -> &'static str {
+    pick("Sin relleno", "No fill")
+}
+pub fn opacity() -> &'static str {
+    pick("Opacidad", "Opacity")
+}
+pub fn content() -> &'static str {
+    pick("Contenido", "Content")
+}
+pub fn visible() -> &'static str {
+    pick("Visible", "Visible")
+}
+pub fn yes() -> &'static str {
+    pick("Sí", "Yes")
+}
+pub fn no() -> &'static str {
+    pick("No", "No")
+}
 
-pub const TIMELINE: &str = "Línea de tiempo";
-pub const NO_ANIMATIONS: &str = "Este documento todavía no tiene animaciones.";
-pub const PLAY: &str = "Reproducir";
+pub fn timeline() -> &'static str {
+    pick("Línea de tiempo", "Timeline")
+}
+pub fn no_animations() -> &'static str {
+    pick(
+        "Este documento todavía no tiene animaciones.",
+        "This document has no animations yet.",
+    )
+}
+pub fn play() -> &'static str {
+    pick("Reproducir", "Play")
+}
 /// Stable playback announcement while the clock is running.
-pub const PLAYING: &str = "Reproduciendo";
-pub const PAUSE: &str = "Pausar";
-pub const BASE_VALUES: &str = "Editar base";
-pub const TIME_BACK: &str = "Retroceder 100 ms";
-pub const TIME_FORWARD: &str = "Avanzar 100 ms";
-pub const DURATION: &str = "Duración";
-pub const DURATION_LESS: &str = "Acortar la duración 500 ms";
-pub const DURATION_MORE: &str = "Alargar la duración 500 ms";
-pub const ADD_KEY: &str = "Añadir clave";
-pub const REPLACE_KEY: &str = "Actualizar clave";
-pub const REMOVE_KEY: &str = "Quitar clave";
-pub const LINEAR: &str = "Lineal";
-pub const CONSTANT: &str = "Constante";
-pub const EASE_IN: &str = "Entrada suave";
-pub const EASE_OUT: &str = "Salida suave";
-pub const EASE_IN_OUT: &str = "Entrada/salida suave";
-pub const EASE_CUSTOM: &str = "Curva personalizada";
-pub const ANIMATION_SELECT: &str = "Selecciona una capa para crear claves.";
-pub const ANIMATION_EDIT_HINT: &str =
-    "Estás viendo un momento de la animación. Usa Editar base para dibujar o mover capas.";
-pub const MAIN_SEQUENCE: &str = "Principal";
-pub const ADD_SEQUENCE: &str = "Añadir secuencia";
-pub const REMOVE_SEQUENCE: &str = "Quitar secuencia";
-pub const PROTOTYPE_STATES: &str = "Estados interactivos";
-pub const CREATE_HOVER_STATE: &str = "Crear estado al pasar";
-pub const CREATE_CLICK_STATE: &str = "Crear estado al pulsar";
-pub const PREVIEW_INITIAL: &str = "Inicial";
-pub const PREVIEW_SELECT_NODE: &str = "Selecciona una capa en el panel para crear su interacción.";
-pub const PROTOTYPE_STATE_LIMIT: &str = "No se pueden crear más estados en esta página.";
-pub const PROTOTYPE_TRIGGER_EXISTS: &str =
-    "Esta capa ya tiene una interacción para ese disparador desde el estado inicial.";
-pub const PROTOTYPE_STATE_CREATED: &str = "Se añadió el estado interactivo.";
-pub const PROTOTYPE_STATE_REMOVED: &str = "Se quitó el estado interactivo.";
-pub const REMOVE_PROTOTYPE_STATE: &str = "Quitar estado activo";
-pub const IMPORT_DESCRIPTION: &str =
-    "Carga JSON estructurado de Figma. Revisa las pérdidas antes de abrirlo como documento.";
-pub const IMPORT_PICK_FILE: &str = "Elegir archivo JSON";
-pub const IMPORT_APPLY: &str = "Abrir como documento";
-pub const IMPORT_LOADING: &str = "Leyendo y validando el archivo…";
-pub const IMPORT_NO_RESULT: &str = "Selecciona un archivo JSON estructurado para empezar.";
-pub const IMPORT_REPORT: &str = "Informe de migración";
-pub const IMPORT_WARNINGS: &str = "Elementos que requieren revisión";
-pub const IMPORT_NO_WARNINGS: &str = "No se detectaron pérdidas en los elementos importados.";
+pub fn playing() -> &'static str {
+    pick("Reproduciendo", "Playing")
+}
+pub fn pause() -> &'static str {
+    pick("Pausar", "Pause")
+}
+pub fn base_values() -> &'static str {
+    pick("Editar base", "Edit base")
+}
+pub fn time_back() -> &'static str {
+    pick("Retroceder 100 ms", "Back 100 ms")
+}
+pub fn time_forward() -> &'static str {
+    pick("Avanzar 100 ms", "Forward 100 ms")
+}
+pub fn duration() -> &'static str {
+    pick("Duración", "Duration")
+}
+pub fn duration_less() -> &'static str {
+    pick(
+        "Acortar la duración 500 ms",
+        "Shorten the duration by 500 ms",
+    )
+}
+pub fn duration_more() -> &'static str {
+    pick(
+        "Alargar la duración 500 ms",
+        "Extend the duration by 500 ms",
+    )
+}
+pub fn add_key() -> &'static str {
+    pick("Añadir clave", "Add key")
+}
+pub fn replace_key() -> &'static str {
+    pick("Actualizar clave", "Update key")
+}
+pub fn remove_key() -> &'static str {
+    pick("Quitar clave", "Remove key")
+}
+pub fn linear() -> &'static str {
+    pick("Lineal", "Linear")
+}
+pub fn constant() -> &'static str {
+    pick("Constante", "Constant")
+}
+pub fn ease_in() -> &'static str {
+    pick("Entrada suave", "Ease in")
+}
+pub fn ease_out() -> &'static str {
+    pick("Salida suave", "Ease out")
+}
+pub fn ease_in_out() -> &'static str {
+    pick("Entrada/salida suave", "Ease in and out")
+}
+pub fn ease_custom() -> &'static str {
+    pick("Curva personalizada", "Custom curve")
+}
+pub fn animation_select() -> &'static str {
+    pick(
+        "Selecciona una capa para crear claves.",
+        "Select a layer to create keys.",
+    )
+}
+pub fn animation_edit_hint() -> &'static str {
+    pick(
+        "Estás viendo un momento de la animación. Usa Editar base para dibujar o mover capas.",
+        "You are seeing a moment of the animation. Use Edit base to draw or move layers.",
+    )
+}
+pub fn main_sequence() -> &'static str {
+    pick("Principal", "Main")
+}
+pub fn add_sequence() -> &'static str {
+    pick("Añadir secuencia", "Add sequence")
+}
+pub fn remove_sequence() -> &'static str {
+    pick("Quitar secuencia", "Remove sequence")
+}
+pub fn prototype_states() -> &'static str {
+    pick("Estados interactivos", "Interactive states")
+}
+pub fn create_hover_state() -> &'static str {
+    pick("Crear estado al pasar", "Create a hover state")
+}
+pub fn create_click_state() -> &'static str {
+    pick("Crear estado al pulsar", "Create a click state")
+}
+pub fn preview_initial() -> &'static str {
+    pick("Inicial", "Initial")
+}
+pub fn preview_select_node() -> &'static str {
+    pick(
+        "Selecciona una capa en el panel para crear su interacción.",
+        "Select a layer in the panel to create its interaction.",
+    )
+}
+pub fn prototype_state_limit() -> &'static str {
+    pick(
+        "No se pueden crear más estados en esta página.",
+        "No more states can be created on this page.",
+    )
+}
+pub fn prototype_trigger_exists() -> &'static str {
+    pick(
+        "Esta capa ya tiene una interacción para ese disparador desde el estado inicial.",
+        "This layer already has an interaction for that trigger from the initial state.",
+    )
+}
+pub fn prototype_state_created() -> &'static str {
+    pick(
+        "Se añadió el estado interactivo.",
+        "The interactive state was added.",
+    )
+}
+pub fn prototype_state_removed() -> &'static str {
+    pick(
+        "Se quitó el estado interactivo.",
+        "The interactive state was removed.",
+    )
+}
+pub fn remove_prototype_state() -> &'static str {
+    pick("Quitar estado activo", "Remove the active state")
+}
+pub fn import_description() -> &'static str {
+    pick(
+        "Carga JSON estructurado de Figma. Revisa las pérdidas antes de abrirlo como documento.",
+        "Load structured JSON from Figma. Review what is lost before opening it as a document.",
+    )
+}
+pub fn import_pick_file() -> &'static str {
+    pick("Elegir archivo JSON", "Choose a JSON file")
+}
+pub fn import_apply() -> &'static str {
+    pick("Abrir como documento", "Open as a document")
+}
+pub fn import_loading() -> &'static str {
+    pick(
+        "Leyendo y validando el archivo…",
+        "Reading and checking the file…",
+    )
+}
+pub fn import_no_result() -> &'static str {
+    pick(
+        "Selecciona un archivo JSON estructurado para empezar.",
+        "Select a structured JSON file to start.",
+    )
+}
+pub fn import_report() -> &'static str {
+    pick("Informe de migración", "Migration report")
+}
+pub fn import_warnings() -> &'static str {
+    pick("Elementos que requieren revisión", "Items to review")
+}
+pub fn import_no_warnings() -> &'static str {
+    pick(
+        "No se detectaron pérdidas en los elementos importados.",
+        "Nothing was lost in the imported items.",
+    )
+}
 pub fn import_more_warnings(count: usize) -> String {
-    format!("Se muestran los primeros 100 de {count} avisos.")
+    say!(
+        "Se muestran los primeros 100 de {count} avisos.",
+        "The first 100 of {count} warnings are shown."
+    )
 }
 
 pub fn import_omitted_warnings(count: usize) -> String {
-    format!("No se muestran los detalles de otros {count} avisos por el límite del informe.")
+    say!(
+        "No se muestran los detalles de otros {count} avisos por el límite del informe.",
+        "The details of {count} more warnings are not shown because of the limit of the report."
+    )
 }
 
 pub fn import_summary(nodes: usize, warnings: usize) -> String {
-    format!("{nodes} capas preparadas · {warnings} avisos")
+    say!(
+        "{nodes} capas preparadas · {warnings} avisos",
+        "{nodes} layers ready · {warnings} warnings"
+    )
 }
 
 pub fn import_applied(nodes: usize, warnings: usize) -> String {
-    format!("Documento importado: {nodes} capas · {warnings} avisos")
+    say!(
+        "Documento importado: {nodes} capas · {warnings} avisos",
+        "Document imported: {nodes} layers · {warnings} warnings"
+    )
 }
 
 pub fn import_failed(error: &dyn Display) -> String {
-    format!("No se pudo importar el archivo. Detalle: {error}")
+    say!(
+        "No se pudo importar el archivo. Detalle: {error}",
+        "The file could not be imported. Detail: {error}"
+    )
 }
 
 pub fn property_label(property: designer_core::Property) -> &'static str {
@@ -391,9 +720,9 @@ pub fn property_label(property: designer_core::Property) -> &'static str {
     match property {
         Property::X => POSITION_X,
         Property::Y => POSITION_Y,
-        Property::Width => WIDTH,
-        Property::Height => HEIGHT,
-        Property::Opacity => OPACITY,
+        Property::Width => width(),
+        Property::Height => height(),
+        Property::Opacity => opacity(),
     }
 }
 
@@ -407,253 +736,578 @@ pub fn of_duration(duration: u32) -> String {
 pub fn easing_label(easing: designer_core::Easing) -> &'static str {
     use designer_core::Easing;
     match easing {
-        Easing::Constant => CONSTANT,
-        Easing::Linear => LINEAR,
-        Easing::EaseIn => EASE_IN,
-        Easing::EaseOut => EASE_OUT,
-        Easing::EaseInOut => EASE_IN_OUT,
-        Easing::CubicBezier { .. } => EASE_CUSTOM,
+        Easing::Constant => constant(),
+        Easing::Linear => linear(),
+        Easing::EaseIn => ease_in(),
+        Easing::EaseOut => ease_out(),
+        Easing::EaseInOut => ease_in_out(),
+        Easing::CubicBezier { .. } => ease_custom(),
     }
 }
 
-pub const UNDO: &str = "Deshacer";
-pub const REDO: &str = "Rehacer";
-pub const DELETE_SELECTION: &str = "Eliminar capa seleccionada";
-pub const SAVE: &str = "Guardar";
+pub fn undo() -> &'static str {
+    pick("Deshacer", "Undo")
+}
+pub fn redo() -> &'static str {
+    pick("Rehacer", "Redo")
+}
+pub fn delete_selection() -> &'static str {
+    pick("Eliminar capa seleccionada", "Delete the selected layer")
+}
+pub fn save() -> &'static str {
+    pick("Guardar", "Save")
+}
 
-pub const CANVAS_PREPARING: &str = "Preparando el lienzo…";
-pub const CANVAS_UNAVAILABLE: &str = "No se puede mostrar el lienzo";
+pub fn canvas_preparing() -> &'static str {
+    pick("Preparando el lienzo…", "Preparing the canvas…")
+}
+pub fn canvas_unavailable() -> &'static str {
+    pick(
+        "No se puede mostrar el lienzo",
+        "The canvas cannot be shown",
+    )
+}
 
 /// Name of a document that has no file yet.
-pub const UNTITLED: &str = "Sin título";
-pub const SAVE_AS_KEYS: &str = "Ctrl+Mayús+S";
-pub const NOT_SAVED_YET: &str = "Todavía no se ha guardado en un archivo.";
-pub const NEW_DOCUMENT: &str = "Nuevo documento";
-pub const OPEN_DOCUMENT: &str = "Abrir un archivo .dsg…";
-pub const SAVE_AS: &str = "Guardar como…";
-pub const NO_RECENT_DOCUMENTS: &str = "Todavía no hay documentos recientes.";
-pub const UNSAVED_TITLE: &str = "Hay cambios sin guardar";
-pub const UNSAVED_DETAIL: &str = "Si continúas, los cambios de este documento se perderán.";
-pub const DISCARD: &str = "Descartar cambios";
-pub const KEEP_EDITING: &str = "Seguir editando";
-pub const RECOVERY_TITLE: &str = "Hay una sesión recuperable";
-pub const RECOVER: &str = "Recuperar";
-pub const RECOVERY_DISCARD: &str = "Descartar recuperación";
-pub const RECOVERY_KEEP: &str = "Dejar intacta";
+pub fn untitled() -> &'static str {
+    pick("Sin título", "Untitled")
+}
+pub fn save_as_keys() -> &'static str {
+    pick("Ctrl+Mayús+S", "Ctrl+Shift+S")
+}
+pub fn not_saved_yet() -> &'static str {
+    pick(
+        "Todavía no se ha guardado en un archivo.",
+        "It has not been saved to a file yet.",
+    )
+}
+pub fn new_document() -> &'static str {
+    pick("Nuevo documento", "New document")
+}
+pub fn open_document() -> &'static str {
+    pick("Abrir un archivo .dsg…", "Open a .dsg file…")
+}
+pub fn save_as() -> &'static str {
+    pick("Guardar como…", "Save as…")
+}
+pub fn no_recent_documents() -> &'static str {
+    pick(
+        "Todavía no hay documentos recientes.",
+        "There are no recent documents yet.",
+    )
+}
+pub fn unsaved_title() -> &'static str {
+    pick("Hay cambios sin guardar", "There are unsaved changes")
+}
+pub fn unsaved_detail() -> &'static str {
+    pick(
+        "Si continúas, los cambios de este documento se perderán.",
+        "If you continue, the changes in this document will be lost.",
+    )
+}
+pub fn discard() -> &'static str {
+    pick("Descartar cambios", "Discard changes")
+}
+pub fn keep_editing() -> &'static str {
+    pick("Seguir editando", "Keep editing")
+}
+pub fn recovery_title() -> &'static str {
+    pick("Hay una sesión recuperable", "A session can be recovered")
+}
+pub fn recover() -> &'static str {
+    pick("Recuperar", "Recover")
+}
+pub fn recovery_discard() -> &'static str {
+    pick("Descartar recuperación", "Discard the recovery")
+}
+pub fn recovery_keep() -> &'static str {
+    pick("Dejar intacta", "Leave it as it is")
+}
 
 pub fn recovery_detail(name: &str, path: Option<&Path>) -> String {
     match path {
-        Some(path) => format!(
+        Some(path) => say!(
             "Se encontró una copia sin guardar de «{name}», procedente de {}.",
+            "There is an unsaved copy of “{name}”, from {}.",
             path.display()
         ),
-        None => format!("Se encontró una copia sin guardar de «{name}»."),
+        None => say!(
+            "Se encontró una copia sin guardar de «{name}».",
+            "There is an unsaved copy of “{name}”."
+        ),
     }
 }
 
 pub fn recovery_invalid(detail: &dyn Display) -> String {
-    format!(
-        "No se pudo validar una copia de recuperación. No se borrará sin tu decisión. Detalle: {detail}"
+    say!(
+        "No se pudo validar una copia de recuperación. No se borrará sin tu decisión. Detalle: {detail}",
+        "A recovery copy could not be checked. It will not be deleted unless you decide so. Detail: {detail}"
     )
 }
 
 pub fn recovery_failed(detail: &dyn Display) -> String {
-    format!("No se pudo completar la recuperación. Detalle: {detail}")
+    say!(
+        "No se pudo completar la recuperación. Detalle: {detail}",
+        "The recovery could not be completed. Detail: {detail}"
+    )
 }
 
 pub fn recovery_save_failed(detail: &dyn Display) -> String {
-    format!("No se pudo guardar la copia de recuperación. Detalle: {detail}")
+    say!(
+        "No se pudo guardar la copia de recuperación. Detalle: {detail}",
+        "The recovery copy could not be saved. Detail: {detail}"
+    )
 }
 
 pub fn preferences_save_failed(detail: &dyn Display) -> String {
-    format!("No se pudieron guardar las preferencias. Detalle: {detail}")
+    say!(
+        "No se pudieron guardar las preferencias. Detalle: {detail}",
+        "The preferences could not be saved. Detail: {detail}"
+    )
 }
 
 /// Status after a successful save.
 pub fn saved(path: Option<&Path>) -> String {
     match path {
-        Some(path) => format!("Guardado en {}", path.display()),
-        None => "Guardado".to_owned(),
+        Some(path) => say!("Guardado en {}", "Saved in {}", path.display()),
+        None => pick("Guardado", "Saved").to_owned(),
     }
 }
 
 /// Status after a failed save. The technical reason is kept in English.
 pub fn save_failed(error: &designer_engine::dsg::DsgError) -> String {
     if matches!(error, designer_engine::dsg::DsgError::Locked { .. }) {
-        return DOCUMENT_LOCKED.to_owned();
+        return document_locked().to_owned();
     }
-    format!("No se pudo guardar; el archivo anterior no ha cambiado. Detalle: {error}")
+    say!(
+        "No se pudo guardar; el archivo anterior no ha cambiado. Detalle: {error}",
+        "It could not be saved; the previous file has not changed. Detail: {error}"
+    )
 }
 
 /// Status after a file could not be opened.
 pub fn open_failed(path: &Path, error: &designer_engine::dsg::DsgError) -> String {
     if matches!(error, designer_engine::dsg::DsgError::Locked { .. }) {
-        return DOCUMENT_LOCKED.to_owned();
+        return document_locked().to_owned();
     }
-    format!("No se pudo abrir {}. Detalle: {error}", path.display())
+    say!(
+        "No se pudo abrir {}. Detalle: {error}",
+        "{} could not be opened. Detail: {error}",
+        path.display()
+    )
 }
 
 /// Status after a change was rejected by the document model.
 pub fn change_failed(error: &dyn Display) -> String {
-    format!("No se pudo aplicar el cambio. Detalle: {error}")
+    say!(
+        "No se pudo aplicar el cambio. Detalle: {error}",
+        "The change could not be made. Detail: {error}"
+    )
 }
 
 /// Status after the system file dialog failed.
 pub fn dialog_failed(error: &dyn Display) -> String {
-    format!("No se pudo mostrar el diálogo de archivos. Detalle: {error}")
+    say!(
+        "No se pudo mostrar el diálogo de archivos. Detalle: {error}",
+        "The file dialog could not be shown. Detail: {error}"
+    )
 }
-pub const OPEN_SAMPLE: &str = "Abrir el documento de ejemplo";
+pub fn open_sample() -> &'static str {
+    pick("Abrir el documento de ejemplo", "Open the sample document")
+}
 
-pub const THEME: &str = "Tema";
-pub const THEME_DARK: &str = "Oscuro";
-pub const THEME_LIGHT: &str = "Claro";
-pub const GRAPHICS: &str = "Gráficos";
-pub const GRAPHICS_ADAPTER: &str = "Adaptador";
-pub const GRAPHICS_UNAVAILABLE: &str = "No disponible";
-pub const AGENTS: &str = "Agentes";
-pub const AGENT_PIPE: &str = "Pipe de la sesión abierta";
-pub const AGENT_CONNECT: &str = "Conectar al documento abierto";
-pub const AGENT_OPEN: &str = "Abrir una sesión independiente";
+pub fn theme() -> &'static str {
+    pick("Tema", "Theme")
+}
+pub fn theme_dark() -> &'static str {
+    pick("Oscuro", "Dark")
+}
+pub fn theme_light() -> &'static str {
+    pick("Claro", "Light")
+}
+pub fn graphics() -> &'static str {
+    pick("Gráficos", "Graphics")
+}
+pub fn graphics_adapter() -> &'static str {
+    pick("Adaptador", "Adapter")
+}
+pub fn graphics_unavailable() -> &'static str {
+    pick("No disponible", "Not available")
+}
+pub fn agents() -> &'static str {
+    pick("Agentes", "Agents")
+}
+pub fn agent_pipe() -> &'static str {
+    pick("Pipe de la sesión abierta", "Pipe of the open session")
+}
+pub fn agent_connect() -> &'static str {
+    pick(
+        "Conectar al documento abierto",
+        "Connect to the open document",
+    )
+}
+pub fn agent_open() -> &'static str {
+    pick("Abrir una sesión independiente", "Open a separate session")
+}
 pub const AGENT_CONNECT_COMMAND: &str = "designer-mcp --connect";
 pub const AGENT_OPEN_COMMAND: &str = "designer-mcp --open <archivo.dsg>";
-pub const MCP_UPDATED: &str = "El documento se actualizó desde un cliente MCP.";
+pub fn mcp_updated() -> &'static str {
+    pick(
+        "El documento se actualizó desde un cliente MCP.",
+        "The document was updated from an MCP client.",
+    )
+}
 
-pub const MCP_TAKEN: &str =
-    "Otra ventana de Designer usa la conexión con asistentes (MCP); esta no los atiende.";
+pub fn mcp_taken() -> &'static str {
+    pick(
+        "Otra ventana de Designer usa la conexión con asistentes (MCP); esta no los atiende.",
+        "Another Designer window uses the connection with assistants (MCP); this one does not serve them.",
+    )
+}
 
 pub fn preferences_load_failed(error: &impl std::fmt::Display) -> String {
-    format!(
-        "No se pudieron leer las preferencias guardadas; se usan los valores predeterminados. Detalle: {error}"
+    say!(
+        "No se pudieron leer las preferencias guardadas; se usan los valores predeterminados. Detalle: {error}",
+        "The saved preferences could not be read; the default ones are used. Detail: {error}"
     )
 }
 
 /// Keyboard shortcuts by group.
-pub const SHORTCUT_GROUPS: [(&str, &[(&str, &str)]); 2] = [
-    (
-        "Archivo y edición",
-        &[
-            ("Guardar", "Ctrl+S"),
-            ("Guardar como", "Ctrl+Mayús+S"),
-            ("Abrir un archivo", "Ctrl+O"),
-            ("Nuevo documento", "Ctrl+N"),
-            ("Deshacer", "Ctrl+Z"),
-            ("Rehacer", "Ctrl+Y"),
-            ("Seleccionar todo", "Ctrl+A"),
-            ("Sumar a la selección", "Mayús+clic"),
-            ("Elegir uno a uno, también en grupos", "Ctrl+clic"),
-            ("Duplicar", "Ctrl+D"),
-            ("Agrupar", "Ctrl+G"),
-            ("Desagrupar", "Ctrl+Mayús+G"),
-            ("Cambiar nombre", "F2"),
-            ("Borrar lo seleccionado", "Supr"),
-            ("Insertar imagen", "Ctrl+Mayús+K"),
-            ("Crear componente", "Ctrl+Alt+K"),
-            ("Auto layout", "Mayús+A"),
-            ("Cancelar o cerrar", "Esc"),
-        ],
-    ),
-    (
-        "Vista y teclado",
-        &[
-            ("Ajustar al contenido", "Ctrl+0"),
-            ("Zoom al 100 %", "Ctrl+1"),
-            ("Acercar", "Ctrl++"),
-            ("Alejar", "Ctrl+-"),
-            ("Cambiar el zoom", "Ctrl+rueda"),
-            ("Desplazar el lienzo", "Espacio+arrastre"),
-            ("Diseñar o animar", "Ctrl+T"),
-            ("Tema claro u oscuro", "Ctrl+Mayús+L"),
-            ("Mover el foco", "Tab"),
-            ("Activar el control", "Intro"),
-            ("Recorrer una lista", "Flechas"),
-            ("Contraer o ampliar capas", "← →"),
-        ],
-    ),
-];
+pub fn shortcut_groups() -> [(&'static str, Vec<(&'static str, &'static str)>); 2] {
+    [
+        (
+            pick("Archivo y edición", "File and editing"),
+            vec![
+                (pick("Guardar", "Save"), "Ctrl+S"),
+                (
+                    pick("Guardar como", "Save as"),
+                    pick("Ctrl+Mayús+S", "Ctrl+Shift+S"),
+                ),
+                (pick("Abrir un archivo", "Open a file"), "Ctrl+O"),
+                (pick("Nuevo documento", "New document"), "Ctrl+N"),
+                (pick("Deshacer", "Undo"), "Ctrl+Z"),
+                (pick("Rehacer", "Redo"), "Ctrl+Y"),
+                (pick("Seleccionar todo", "Select all"), "Ctrl+A"),
+                (
+                    pick("Sumar a la selección", "Add to the selection"),
+                    pick("Mayús+clic", "Shift+click"),
+                ),
+                (
+                    pick(
+                        "Elegir uno a uno, también en grupos",
+                        "Pick one by one, also in groups",
+                    ),
+                    pick("Ctrl+clic", "Ctrl+click"),
+                ),
+                (
+                    pick("Copiar, cortar y pegar", "Copy, cut and paste"),
+                    "Ctrl+C / X / V",
+                ),
+                (pick("Duplicar", "Duplicate"), "Ctrl+D"),
+                (
+                    pick(
+                        "Mantener proporción o eje al arrastrar",
+                        "Keep proportions or axis while dragging",
+                    ),
+                    pick("Mayús", "Shift"),
+                ),
+                (
+                    pick(
+                        "Cambiar el tamaño desde el centro",
+                        "Resize from the center",
+                    ),
+                    "Alt",
+                ),
+                (
+                    pick("Arrastrar sin alinear", "Drag without lining up"),
+                    "Ctrl",
+                ),
+                (pick("Agrupar", "Group"), "Ctrl+G"),
+                (
+                    pick("Desagrupar", "Ungroup"),
+                    pick("Ctrl+Mayús+G", "Ctrl+Shift+G"),
+                ),
+                (pick("Cambiar nombre", "Rename"), "F2"),
+                (
+                    pick("Borrar lo seleccionado", "Delete the selection"),
+                    pick("Supr", "Del"),
+                ),
+                (
+                    pick("Insertar imagen", "Insert image"),
+                    pick("Ctrl+Mayús+K", "Ctrl+Shift+K"),
+                ),
+                (pick("Crear componente", "Create component"), "Ctrl+Alt+K"),
+                ("Auto layout", pick("Mayús+A", "Shift+A")),
+                (pick("Cancelar o cerrar", "Cancel or close"), "Esc"),
+            ],
+        ),
+        (
+            pick("Vista y teclado", "View and keyboard"),
+            vec![
+                (pick("Ajustar al contenido", "Fit content"), "Ctrl+0"),
+                (pick("Zoom al 100 %", "Zoom to 100%"), "Ctrl+1"),
+                (pick("Acercar", "Zoom in"), "Ctrl++"),
+                (pick("Alejar", "Zoom out"), "Ctrl+-"),
+                (
+                    pick("Cambiar el zoom", "Change the zoom"),
+                    pick("Ctrl+rueda", "Ctrl+wheel"),
+                ),
+                (
+                    pick("Desplazar el lienzo", "Move the canvas"),
+                    pick("Espacio+arrastre", "Space+drag"),
+                ),
+                (pick("Diseñar o animar", "Design or animate"), "Ctrl+T"),
+                (
+                    pick("Tema claro u oscuro", "Light or dark theme"),
+                    pick("Ctrl+Mayús+L", "Ctrl+Shift+L"),
+                ),
+                (pick("Mover el foco", "Move the focus"), "Tab"),
+                (
+                    pick("Activar el control", "Activate the control"),
+                    pick("Intro", "Enter"),
+                ),
+                (
+                    pick("Recorrer una lista", "Go through a list"),
+                    pick("Flechas", "Arrows"),
+                ),
+                (
+                    pick("Contraer o ampliar capas", "Collapse or expand layers"),
+                    "← →",
+                ),
+            ],
+        ),
+    ]
+}
 
 /// Accessibility navigation group.
-pub const SECTIONS: &str = "Secciones";
+pub fn sections() -> &'static str {
+    pick("Secciones", "Sections")
+}
 /// Accessibility toolbar group.
-pub const TOOLS_ACTIONS: &str = "Herramientas y acciones";
+pub fn tools_actions() -> &'static str {
+    pick("Herramientas y acciones", "Tools and actions")
+}
 
 /// Document lock error.
-pub const DOCUMENT_LOCKED: &str =
-    "Otro proceso tiene abierto este documento. Cierra esa sesión antes de abrirlo o guardarlo.";
+pub fn document_locked() -> &'static str {
+    pick(
+        "Otro proceso tiene abierto este documento. Cierra esa sesión antes de abrirlo o guardarlo.",
+        "Another process has this document open. Close that session before opening or saving it.",
+    )
+}
+
+/// A distance on the canvas, with one decimal at most.
+pub fn measure(value: f64) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    rounded.to_string().replace('.', pick(",", "."))
+}
+
+/// A size on the canvas.
+pub fn size(width: f64, height: f64) -> String {
+    format!("{} × {}", measure(width), measure(height))
+}
 
 /// Inspector validation feedback.
-pub const INVALID_PROPERTY: &str = "Valor no válido. Se ha restaurado el valor anterior.";
-pub const CLIPS_CONTENT: &str = "Recortar contenido";
-pub const RESET_OVERRIDE: &str = "Restablecer propiedad";
-pub const ADD_FILL: &str = "Añadir relleno";
-pub const HIDE_LAYER: &str = "Ocultar capa";
-pub const SHOW_LAYER: &str = "Mostrar capa";
-pub const LOCK_LAYER: &str = "Bloquear capa";
-pub const UNLOCK_LAYER: &str = "Desbloquear capa";
-pub const FOLD_LAYER: &str = "Contraer";
-pub const UNFOLD_LAYER: &str = "Ampliar";
-pub const FOLD_ALL: &str = "Contraer todas";
-pub const UNFOLD_ALL: &str = "Ampliar todas";
-pub const SELECT_ALL: &str = "Seleccionar todo";
-pub const RENAME: &str = "Cambiar nombre";
-pub const DUPLICATE: &str = "Duplicar";
-pub const GROUP: &str = "Agrupar";
-pub const UNGROUP: &str = "Desagrupar";
+pub fn invalid_property() -> &'static str {
+    pick(
+        "Valor no válido. Se ha restaurado el valor anterior.",
+        "Not a valid value. The previous one is back.",
+    )
+}
+pub fn clips_content() -> &'static str {
+    pick("Recortar contenido", "Clip content")
+}
+pub fn reset_override() -> &'static str {
+    pick("Restablecer propiedad", "Reset property")
+}
+pub fn add_fill() -> &'static str {
+    pick("Añadir relleno", "Add fill")
+}
+pub fn hide_layer() -> &'static str {
+    pick("Ocultar capa", "Hide layer")
+}
+pub fn show_layer() -> &'static str {
+    pick("Mostrar capa", "Show layer")
+}
+pub fn lock_layer() -> &'static str {
+    pick("Bloquear capa", "Lock layer")
+}
+pub fn unlock_layer() -> &'static str {
+    pick("Desbloquear capa", "Unlock layer")
+}
+pub fn fold_layer() -> &'static str {
+    pick("Contraer", "Collapse")
+}
+pub fn unfold_layer() -> &'static str {
+    pick("Ampliar", "Expand")
+}
+pub fn fold_all() -> &'static str {
+    pick("Contraer todas", "Collapse all")
+}
+pub fn unfold_all() -> &'static str {
+    pick("Ampliar todas", "Expand all")
+}
+pub fn select_all() -> &'static str {
+    pick("Seleccionar todo", "Select all")
+}
+pub fn rename() -> &'static str {
+    pick("Cambiar nombre", "Rename")
+}
+pub fn duplicate() -> &'static str {
+    pick("Duplicar", "Duplicate")
+}
+pub fn copy() -> &'static str {
+    pick("Copiar", "Copy")
+}
+pub fn cut() -> &'static str {
+    pick("Cortar", "Cut")
+}
+pub fn paste() -> &'static str {
+    pick("Pegar", "Paste")
+}
+pub fn nothing_to_paste() -> &'static str {
+    pick(
+        "No hay capas copiadas para pegar",
+        "There are no copied layers to paste",
+    )
+}
+pub fn group() -> &'static str {
+    pick("Agrupar", "Group")
+}
+pub fn ungroup() -> &'static str {
+    pick("Desagrupar", "Ungroup")
+}
 /// Name of a new group.
-pub const GROUP_NAME: &str = "Grupo";
-pub const TO_FRONT: &str = "Traer al frente";
-pub const RAISE: &str = "Subir";
-pub const LOWER: &str = "Bajar";
-pub const TO_BACK: &str = "Enviar al fondo";
-pub const SHOW: &str = "Mostrar";
-pub const HIDE: &str = "Ocultar";
-pub const LOCK: &str = "Bloquear";
-pub const UNLOCK: &str = "Desbloquear";
-pub const MAKE_COMPONENT: &str = "Crear componente";
-pub const MENU_ADD_AUTO_LAYOUT: &str = "Añadir auto layout";
-pub const MENU_REMOVE_AUTO_LAYOUT: &str = "Quitar auto layout";
-pub const DELETE: &str = "Eliminar";
+pub fn group_name() -> &'static str {
+    pick("Grupo", "Group")
+}
+pub fn to_front() -> &'static str {
+    pick("Traer al frente", "Bring to front")
+}
+pub fn raise() -> &'static str {
+    pick("Subir", "Bring forward")
+}
+pub fn lower() -> &'static str {
+    pick("Bajar", "Send backward")
+}
+pub fn to_back() -> &'static str {
+    pick("Enviar al fondo", "Send to back")
+}
+pub fn show() -> &'static str {
+    pick("Mostrar", "Show")
+}
+pub fn hide() -> &'static str {
+    pick("Ocultar", "Hide")
+}
+pub fn lock() -> &'static str {
+    pick("Bloquear", "Lock")
+}
+pub fn unlock() -> &'static str {
+    pick("Desbloquear", "Unlock")
+}
+pub fn make_component() -> &'static str {
+    pick("Crear componente", "Create component")
+}
+pub fn menu_add_auto_layout() -> &'static str {
+    pick("Añadir auto layout", "Add auto layout")
+}
+pub fn menu_remove_auto_layout() -> &'static str {
+    pick("Quitar auto layout", "Remove auto layout")
+}
+pub fn delete() -> &'static str {
+    pick("Eliminar", "Delete")
+}
 /// What is being dragged in the tree when it is more than one layer.
 pub fn layers_moving(count: usize) -> String {
-    format!("{count} capas")
+    say!("{count} capas", "{count} layers")
 }
 /// Value of a property that differs between the selected layers.
-pub const MIXED: &str = "Varios";
-pub fn layers_selected(count: usize) -> String {
-    format!("{count} capas seleccionadas")
+pub fn mixed() -> &'static str {
+    pick("Varios", "Mixed")
 }
-pub const RAISE_LAYER: &str = "Subir capa";
-pub const LOWER_LAYER: &str = "Bajar capa";
+pub fn layers_selected(count: usize) -> String {
+    say!("{count} capas seleccionadas", "{count} layers selected")
+}
+pub fn raise_layer() -> &'static str {
+    pick("Subir capa", "Bring layer forward")
+}
+pub fn lower_layer() -> &'static str {
+    pick("Bajar capa", "Send layer backward")
+}
 
-pub const ZOOM_IN: &str = "Acercar";
-pub const ZOOM_OUT: &str = "Alejar";
-pub const ZOOM_FIT: &str = "Ajustar al contenido";
-pub const ZOOM_RESET: &str = "Zoom al 100 %";
+pub fn zoom_in() -> &'static str {
+    pick("Acercar", "Zoom in")
+}
+pub fn zoom_out() -> &'static str {
+    pick("Alejar", "Zoom out")
+}
+pub fn zoom_fit() -> &'static str {
+    pick("Ajustar al contenido", "Fit content")
+}
+pub fn zoom_reset() -> &'static str {
+    pick("Zoom al 100 %", "Zoom to 100%")
+}
 
 /// The zoom as a whole percentage, or a dash before the first frame.
 pub fn zoom_percent(zoom: Option<f64>) -> String {
     match zoom {
-        Some(zoom) => format!("{} %", (zoom * 100.0).round()),
+        Some(zoom) => say!("{} %", "{}%", (zoom * 100.0).round()),
         None => "—".to_owned(),
     }
 }
 
-pub const STROKE_COLOR: &str = "Trazo";
-pub const STROKE_WIDTH: &str = "Grosor";
-pub const ADD_STROKE: &str = "A\u{00f1}adir trazo";
-pub const REMOVE_STROKE: &str = "Quitar trazo";
-pub const CONVERT_PATH: &str = "Convertir en trazado";
+pub fn stroke_color() -> &'static str {
+    pick("Trazo", "Stroke")
+}
+pub fn stroke_width() -> &'static str {
+    pick("Grosor", "Thickness")
+}
+pub fn add_stroke() -> &'static str {
+    pick("A\u{00f1}adir trazo", "Add stroke")
+}
+pub fn remove_stroke() -> &'static str {
+    pick("Quitar trazo", "Remove stroke")
+}
+pub fn convert_path() -> &'static str {
+    pick("Convertir en trazado", "Convert to path")
+}
 
-pub const TEXT_COLOR: &str = "Color";
-pub const FONT_FAMILY: &str = "Fuente";
-pub const FONT_SIZE: &str = "Tamaño";
-pub const FONT_WEIGHT: &str = "Peso";
-pub const ITALIC: &str = "Cursiva";
-pub const LINE_HEIGHT: &str = "Interlineado";
-pub const LETTER_SPACING: &str = "Espaciado";
-pub const TEXT_ALIGN: &str = "Alineación";
-pub const TEXT_BOX: &str = "Cuadro";
-pub const IMAGE_SCALE: &str = "Ajuste";
-pub const FONT_NOT_INSTALLED: &str = "No instalada: se usa una fuente parecida";
+pub fn text_color() -> &'static str {
+    pick("Color", "Color")
+}
+pub fn font_family() -> &'static str {
+    pick("Fuente", "Font")
+}
+pub fn font_size() -> &'static str {
+    pick("Tamaño", "Size")
+}
+pub fn font_weight() -> &'static str {
+    pick("Peso", "Weight")
+}
+pub fn italic() -> &'static str {
+    pick("Cursiva", "Italic")
+}
+pub fn line_height() -> &'static str {
+    pick("Interlineado", "Line height")
+}
+pub fn letter_spacing() -> &'static str {
+    pick("Espaciado", "Spacing")
+}
+pub fn text_align() -> &'static str {
+    pick("Alineación", "Alignment")
+}
+pub fn text_box() -> &'static str {
+    pick("Cuadro", "Box")
+}
+pub fn image_scale() -> &'static str {
+    pick("Ajuste", "Scaling")
+}
+pub fn font_not_installed() -> &'static str {
+    pick(
+        "No instalada: se usa una fuente parecida",
+        "Not installed: a similar font is used",
+    )
+}
 
 /// Tooltip and accessible name of an inspector choice.
 pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
@@ -664,164 +1318,328 @@ pub(crate) fn choice_label(choice: crate::inspector::Choice) -> &'static str {
         TextAlign, TextSizing, VerticalConstraint,
     };
     match choice {
-        Choice::Align(TextAlign::Left) => "Alinear a la izquierda",
-        Choice::Align(TextAlign::Center) => "Centrar",
-        Choice::Align(TextAlign::Right) => "Alinear a la derecha",
-        Choice::Align(TextAlign::Justify) => "Justificar",
-        Choice::Sizing(TextSizing::AutoWidth) => "Ancho automático",
-        Choice::Sizing(TextSizing::AutoHeight) => "Alto automático",
-        Choice::Sizing(TextSizing::Fixed) => "Tamaño fijo",
-        Choice::Scale(ImageScaleMode::Fill) => "Rellenar",
-        Choice::Scale(ImageScaleMode::Fit) => "Ajustar",
-        Choice::Scale(ImageScaleMode::Stretch) => "Estirar",
-        Choice::Direction(LayoutDirection::Horizontal) => "Fila",
-        Choice::Direction(LayoutDirection::Vertical) => "Columna",
-        Choice::CrossAlign(LayoutAlign::Start) | Choice::Justify(LayoutJustify::Start) => "Inicio",
-        Choice::CrossAlign(LayoutAlign::Center) | Choice::Justify(LayoutJustify::Center) => {
-            "Centro"
+        Choice::Align(TextAlign::Left) => pick("Alinear a la izquierda", "Align left"),
+        Choice::Align(TextAlign::Center) => pick("Centrar", "Center"),
+        Choice::Align(TextAlign::Right) => pick("Alinear a la derecha", "Align right"),
+        Choice::Align(TextAlign::Justify) => pick("Justificar", "Justify"),
+        Choice::Sizing(TextSizing::AutoWidth) => pick("Ancho automático", "Automatic width"),
+        Choice::Sizing(TextSizing::AutoHeight) => pick("Alto automático", "Automatic height"),
+        Choice::Sizing(TextSizing::Fixed) => pick("Tamaño fijo", "Fixed size"),
+        Choice::Scale(ImageScaleMode::Fill) => pick("Rellenar", "Fill"),
+        Choice::Scale(ImageScaleMode::Fit) => pick("Ajustar", "Fit"),
+        Choice::Scale(ImageScaleMode::Stretch) => pick("Estirar", "Stretch"),
+        Choice::Direction(LayoutDirection::Horizontal) => pick("Fila", "Row"),
+        Choice::Direction(LayoutDirection::Vertical) => pick("Columna", "Column"),
+        Choice::CrossAlign(LayoutAlign::Start) | Choice::Justify(LayoutJustify::Start) => {
+            pick("Inicio", "Start")
         }
-        Choice::CrossAlign(LayoutAlign::End) | Choice::Justify(LayoutJustify::End) => "Final",
-        Choice::Justify(LayoutJustify::SpaceBetween) => "Repartir",
-        Choice::Width(SizeMode::Fixed) | Choice::Height(SizeMode::Fixed) => "Fijo",
-        Choice::Width(SizeMode::Hug) | Choice::Height(SizeMode::Hug) => "Ajustar",
-        Choice::Width(SizeMode::Fill) | Choice::Height(SizeMode::Fill) => "Rellenar",
-        Choice::Absolute(false) => "En el flujo",
-        Choice::Absolute(true) => "Absoluta",
-        Choice::Horizontal(HorizontalConstraint::Left) => "Izquierda",
-        Choice::Horizontal(HorizontalConstraint::Right) => "Derecha",
+        Choice::CrossAlign(LayoutAlign::Center) | Choice::Justify(LayoutJustify::Center) => {
+            pick("Centro", "Center")
+        }
+        Choice::CrossAlign(LayoutAlign::End) | Choice::Justify(LayoutJustify::End) => {
+            pick("Final", "End")
+        }
+        Choice::Justify(LayoutJustify::SpaceBetween) => pick("Repartir", "Spread"),
+        Choice::Width(SizeMode::Fixed) | Choice::Height(SizeMode::Fixed) => pick("Fijo", "Fixed"),
+        Choice::Width(SizeMode::Hug) | Choice::Height(SizeMode::Hug) => pick("Ajustar", "Fit"),
+        Choice::Width(SizeMode::Fill) | Choice::Height(SizeMode::Fill) => pick("Rellenar", "Fill"),
+        Choice::Absolute(false) => pick("En el flujo", "In the flow"),
+        Choice::Absolute(true) => pick("Absoluta", "Absolute"),
+        Choice::Horizontal(HorizontalConstraint::Left) => pick("Izquierda", "Left"),
+        Choice::Horizontal(HorizontalConstraint::Right) => pick("Derecha", "Right"),
         Choice::Horizontal(HorizontalConstraint::LeftRight)
-        | Choice::Vertical(VerticalConstraint::TopBottom) => "Ambos",
+        | Choice::Vertical(VerticalConstraint::TopBottom) => pick("Ambos", "Both"),
         Choice::Horizontal(HorizontalConstraint::Center)
-        | Choice::Vertical(VerticalConstraint::Center) => "Centro",
+        | Choice::Vertical(VerticalConstraint::Center) => pick("Centro", "Center"),
         Choice::Horizontal(HorizontalConstraint::Scale)
-        | Choice::Vertical(VerticalConstraint::Scale) => "Escalar",
-        Choice::Vertical(VerticalConstraint::Top) => "Arriba",
-        Choice::Vertical(VerticalConstraint::Bottom) => "Abajo",
+        | Choice::Vertical(VerticalConstraint::Scale) => pick("Escalar", "Scale"),
+        Choice::Vertical(VerticalConstraint::Top) => pick("Arriba", "Top"),
+        Choice::Vertical(VerticalConstraint::Bottom) => pick("Abajo", "Bottom"),
     }
 }
 
 /// Accessible name of a choice: the group it belongs to and its value,
-/// since values such as "Centro" repeat across groups.
+/// since values such as pick("Centro", "Center") repeat across groups.
 pub(crate) fn choice_accessible_label(choice: crate::inspector::Choice) -> String {
     use crate::inspector::Choice;
     let group = match choice {
         Choice::Align(_) | Choice::Sizing(_) | Choice::Scale(_) => {
             return choice_label(choice).into();
         }
-        Choice::Direction(_) => LAYOUT_DIRECTION,
-        Choice::CrossAlign(_) => LAYOUT_ALIGN,
-        Choice::Justify(_) => LAYOUT_JUSTIFY,
-        Choice::Width(_) => LAYOUT_WIDTH,
-        Choice::Height(_) => LAYOUT_HEIGHT,
-        Choice::Absolute(_) => LAYOUT_POSITION,
-        Choice::Horizontal(_) => "Restricción horizontal",
-        Choice::Vertical(_) => "Restricción vertical",
+        Choice::Direction(_) => layout_direction(),
+        Choice::CrossAlign(_) => layout_align(),
+        Choice::Justify(_) => layout_justify(),
+        Choice::Width(_) => layout_width(),
+        Choice::Height(_) => layout_height(),
+        Choice::Absolute(_) => layout_position(),
+        Choice::Horizontal(_) => pick("Restricción horizontal", "Horizontal constraint"),
+        Choice::Vertical(_) => pick("Restricción vertical", "Vertical constraint"),
     };
     format!("{group}: {}", choice_label(choice))
 }
 
-pub const COMPONENT: &str = "Componente";
-pub const CREATE_COMPONENT: &str = "Crear componente (Ctrl+Alt+K)";
-pub const MAIN_COMPONENT: &str = "Principal";
-pub const COMPONENT_SET: &str = "Conjunto de variantes";
-pub const INSERT_INSTANCE: &str = "Insertar instancia";
-pub const ADD_VARIANT: &str = "Añadir variante";
-pub const GO_TO_MAIN: &str = "Ir al componente principal";
-pub const RESET_OVERRIDES: &str = "Restablecer cambios";
-pub const DETACH_INSTANCE: &str = "Separar instancia";
-pub const INSIDE_INSTANCE: &str = "Parte de una instancia";
-pub const MAIN_MISSING: &str = "Principal no encontrado";
-pub const VARIANTS: &str = "Propiedades";
+pub fn component() -> &'static str {
+    pick("Componente", "Component")
+}
+pub fn create_component() -> &'static str {
+    pick(
+        "Crear componente (Ctrl+Alt+K)",
+        "Create component (Ctrl+Alt+K)",
+    )
+}
+pub fn main_component() -> &'static str {
+    pick("Principal", "Main")
+}
+pub fn component_set() -> &'static str {
+    pick("Conjunto de variantes", "Variant set")
+}
+pub fn insert_instance() -> &'static str {
+    pick("Insertar instancia", "Insert instance")
+}
+pub fn add_variant() -> &'static str {
+    pick("Añadir variante", "Add variant")
+}
+pub fn go_to_main() -> &'static str {
+    pick("Ir al componente principal", "Go to the main component")
+}
+pub fn reset_overrides() -> &'static str {
+    pick("Restablecer cambios", "Reset changes")
+}
+pub fn detach_instance() -> &'static str {
+    pick("Separar instancia", "Detach instance")
+}
+pub fn inside_instance() -> &'static str {
+    pick("Parte de una instancia", "Part of an instance")
+}
+pub fn main_missing() -> &'static str {
+    pick("Principal no encontrado", "Main component not found")
+}
+pub fn variants() -> &'static str {
+    pick("Propiedades", "Properties")
+}
 
-pub const COMPONENTS: &str = "Componentes y estilos";
-pub const SHOW_COMPONENTS: &str = "Mostrar componentes y estilos";
-pub const HIDE_COMPONENTS: &str = "Ocultar componentes y estilos";
-pub const LIBRARY_EMPTY: &str = "Lo que cambias una vez y se actualiza en todo el documento.";
-pub const LIBRARY_EMPTY_HINT: &str = "Para repetir una pieza, selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K). Para repetir un color, guárdalo desde la paleta.";
-pub const LIBRARY_COMPONENTS: &str = "Componentes";
-pub const LIBRARY_NO_COMPONENTS: &str = "Un componente es una pieza que repites, como un botón: al cambiar el original cambian sus copias.";
-pub const LIBRARY_COLORS: &str = "Colores guardados";
-pub const LIBRARY_NO_COLORS: &str =
-    "Guarda un color desde la paleta: al cambiarlo aquí, cambia en todas las capas que lo usan.";
-pub const LIBRARY_TEXTS: &str = "Textos guardados";
-pub const LIBRARY_NO_TEXTS: &str =
-    "Guarda la fuente y el tamaño de un texto para que varios los compartan.";
-pub const LIBRARY_MISSING: &str = "Dependencias perdidas";
-pub const LIBRARY_MISSING_HINT: &str =
-    "Estas instancias siguen a un componente que ya no existe; conservan su último contenido.";
-pub const LIBRARY_OVERRIDES: &str = "Instancias con cambios";
-pub const GO_TO_LAYER: &str = "Mostrar en el lienzo";
-pub const DELETE_STYLE: &str = "Eliminar estilo";
-pub const UPDATE_TEXT_STYLE: &str = "Tomar el estilo del texto seleccionado";
-pub const FILL_STYLE: &str = "Color guardado";
-pub const STROKE_STYLE: &str = "Trazo guardado";
-pub const TEXT_STYLE: &str = "Texto guardado";
-pub const CREATE_STYLE: &str = "Guardar para usarlo en otras capas";
-pub const UNLINK_STYLE: &str = "Dejar de seguirlo";
-pub const OPEN_PALETTE: &str = "Abrir la paleta";
-pub const PAGE_COLORS: &str = "Colores de la página";
-pub const SAVED_COLORS: &str = "Colores guardados";
-pub const SAVE_COLOR: &str = "Guardar este color";
-pub const COLOR_OPACITY: &str = "Opacidad del color";
-pub const FILL_SOLID: &str = "Color liso";
-pub const GRADIENT_ADD: &str = "Añadir un color";
-pub const GRADIENT_ADD_HERE: &str =
-    "Pulsa para añadir un color; arrastra los que hay para moverlos";
-pub const GRADIENT_REMOVE: &str = "Quitar este color";
-pub const GRADIENT_ANGLE: &str = "Girar el degradado (Mayús: de 15 en 15 grados)";
-pub const ARRANGE: &str = "Alinear y repartir";
-pub const ARRANGE_GAP: &str = "Separación";
-pub const ARRANGE_GAP_HINT: &str = "Espacio entre las capas de una fila o columna";
-pub const ALIGN_LEFT: &str = "Alinear a la izquierda";
-pub const ALIGN_CENTER_X: &str = "Centrar en horizontal";
-pub const ALIGN_RIGHT: &str = "Alinear a la derecha";
-pub const ALIGN_TOP: &str = "Alinear arriba";
-pub const ALIGN_CENTER_Y: &str = "Centrar en vertical";
-pub const ALIGN_BOTTOM: &str = "Alinear abajo";
-pub const LINE_UP_ROW: &str = "Poner en fila, centradas";
-pub const LINE_UP_COLUMN: &str = "Poner en columna, centradas";
-pub const SPREAD_X: &str = "Repartir a lo ancho con el mismo espacio";
-pub const SPREAD_Y: &str = "Repartir a lo alto con el mismo espacio";
-pub const FONT_LAYER_GONE: &str = "el texto ya no existe";
+pub fn components() -> &'static str {
+    pick("Componentes y estilos", "Components and styles")
+}
+pub fn show_components() -> &'static str {
+    pick(
+        "Mostrar componentes y estilos",
+        "Show components and styles",
+    )
+}
+pub fn hide_components() -> &'static str {
+    pick(
+        "Ocultar componentes y estilos",
+        "Hide components and styles",
+    )
+}
+pub fn library_empty() -> &'static str {
+    pick(
+        "Lo que cambias una vez y se actualiza en todo el documento.",
+        "What you change once and is updated in the whole document.",
+    )
+}
+pub fn library_empty_hint() -> &'static str {
+    pick(
+        "Para repetir una pieza, selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K). Para repetir un color, guárdalo desde la paleta.",
+        "To repeat a piece, select a frame and press “Create component” (Ctrl+Alt+K). To repeat a color, save it from the palette.",
+    )
+}
+pub fn library_components() -> &'static str {
+    pick("Componentes", "Components")
+}
+pub fn library_no_components() -> &'static str {
+    pick(
+        "Un componente es una pieza que repites, como un botón: al cambiar el original cambian sus copias.",
+        "A component is a piece that you repeat, such as a button: when the original changes, so do its copies.",
+    )
+}
+pub fn library_colors() -> &'static str {
+    pick("Colores guardados", "Saved colors")
+}
+pub fn library_no_colors() -> &'static str {
+    pick(
+        "Guarda un color desde la paleta: al cambiarlo aquí, cambia en todas las capas que lo usan.",
+        "Save a color from the palette: changing it here changes it in every layer that uses it.",
+    )
+}
+pub fn library_texts() -> &'static str {
+    pick("Textos guardados", "Saved texts")
+}
+pub fn library_no_texts() -> &'static str {
+    pick(
+        "Guarda la fuente y el tamaño de un texto para que varios los compartan.",
+        "Save the font and size of a text so that several can share them.",
+    )
+}
+pub fn library_missing() -> &'static str {
+    pick("Dependencias perdidas", "Missing components")
+}
+pub fn library_missing_hint() -> &'static str {
+    pick(
+        "Estas instancias siguen a un componente que ya no existe; conservan su último contenido.",
+        "These instances follow a component that no longer exists; they keep their last content.",
+    )
+}
+pub fn library_overrides() -> &'static str {
+    pick("Instancias con cambios", "Instances with changes")
+}
+pub fn go_to_layer() -> &'static str {
+    pick("Mostrar en el lienzo", "Show on the canvas")
+}
+pub fn delete_style() -> &'static str {
+    pick("Eliminar estilo", "Delete style")
+}
+pub fn update_text_style() -> &'static str {
+    pick(
+        "Tomar el estilo del texto seleccionado",
+        "Take the style of the selected text",
+    )
+}
+pub fn fill_style() -> &'static str {
+    pick("Color guardado", "Saved color")
+}
+pub fn stroke_style() -> &'static str {
+    pick("Trazo guardado", "Saved stroke")
+}
+pub fn text_style() -> &'static str {
+    pick("Texto guardado", "Saved text")
+}
+pub fn create_style() -> &'static str {
+    pick(
+        "Guardar para usarlo en otras capas",
+        "Save it to use it in other layers",
+    )
+}
+pub fn unlink_style() -> &'static str {
+    pick("Dejar de seguirlo", "Stop following it")
+}
+pub fn open_palette() -> &'static str {
+    pick("Abrir la paleta", "Open the palette")
+}
+pub fn page_colors() -> &'static str {
+    pick("Colores de la página", "Colors on the page")
+}
+pub fn saved_colors() -> &'static str {
+    pick("Colores guardados", "Saved colors")
+}
+pub fn save_color() -> &'static str {
+    pick("Guardar este color", "Save this color")
+}
+pub fn color_opacity() -> &'static str {
+    pick("Opacidad del color", "Color opacity")
+}
+pub fn fill_solid() -> &'static str {
+    pick("Color liso", "Solid color")
+}
+pub fn gradient_add() -> &'static str {
+    pick("Añadir un color", "Add a color")
+}
+pub fn gradient_add_here() -> &'static str {
+    pick(
+        "Pulsa para añadir un color; arrastra los que hay para moverlos",
+        "Click to add a color; drag the ones there to move them",
+    )
+}
+pub fn gradient_remove() -> &'static str {
+    pick("Quitar este color", "Remove this color")
+}
+pub fn gradient_angle() -> &'static str {
+    pick(
+        "Girar el degradado (Mayús: de 15 en 15 grados)",
+        "Turn the gradient (Shift: in steps of 15 degrees)",
+    )
+}
+pub fn arrange() -> &'static str {
+    pick("Alinear y repartir", "Align and distribute")
+}
+pub fn arrange_gap() -> &'static str {
+    pick("Separación", "Gap")
+}
+pub fn arrange_gap_hint() -> &'static str {
+    pick(
+        "Espacio entre las capas de una fila o columna",
+        "Space between the layers of a row or column",
+    )
+}
+pub fn align_left() -> &'static str {
+    pick("Alinear a la izquierda", "Align left")
+}
+pub fn align_center_x() -> &'static str {
+    pick("Centrar en horizontal", "Center horizontally")
+}
+pub fn align_right() -> &'static str {
+    pick("Alinear a la derecha", "Align right")
+}
+pub fn align_top() -> &'static str {
+    pick("Alinear arriba", "Align top")
+}
+pub fn align_center_y() -> &'static str {
+    pick("Centrar en vertical", "Center vertically")
+}
+pub fn align_bottom() -> &'static str {
+    pick("Alinear abajo", "Align bottom")
+}
+pub fn line_up_row() -> &'static str {
+    pick("Poner en fila, centradas", "Put in a row, centered")
+}
+pub fn line_up_column() -> &'static str {
+    pick("Poner en columna, centradas", "Put in a column, centered")
+}
+pub fn spread_x() -> &'static str {
+    pick(
+        "Repartir a lo ancho con el mismo espacio",
+        "Distribute across with equal space",
+    )
+}
+pub fn spread_y() -> &'static str {
+    pick(
+        "Repartir a lo alto con el mismo espacio",
+        "Distribute down with equal space",
+    )
+}
+pub fn font_layer_gone() -> &'static str {
+    pick("el texto ya no existe", "the text no longer exists")
+}
 
 /// The name of a kind of gradient.
 pub fn gradient_name(kind: designer_core::GradientKind) -> &'static str {
     use designer_core::GradientKind;
     match kind {
-        GradientKind::Linear => "Degradado lineal",
-        GradientKind::Radial => "Degradado radial",
-        GradientKind::Angular => "Degradado angular",
-        GradientKind::Free => "Degradado personalizado",
+        GradientKind::Linear => pick("Degradado lineal", "Linear gradient"),
+        GradientKind::Radial => pick("Degradado radial", "Radial gradient"),
+        GradientKind::Angular => pick("Degradado angular", "Angular gradient"),
+        GradientKind::Free => pick("Degradado personalizado", "Custom gradient"),
     }
 }
 
 /// Which color of a gradient is being edited.
 pub fn gradient_color(number: usize, count: usize) -> String {
-    format!("Color {number} de {count}")
+    say!("Color {number} de {count}", "Color {number} of {count}")
 }
 
 /// A component's page and how many instances use it.
 pub fn library_place(page: &str, instances: usize) -> String {
     match instances {
-        1 => format!("{page} · 1 instancia"),
-        n => format!("{page} · {n} instancias"),
+        1 => say!("{page} · 1 instancia", "{page} · 1 instance"),
+        n => say!("{page} · {n} instancias", "{page} · {n} instances"),
     }
 }
 
 /// How many layers use a style.
 pub fn style_usage(layers: usize) -> String {
     match layers {
-        0 => "Sin uso".to_owned(),
-        1 => "1 capa".to_owned(),
-        n => format!("{n} capas"),
+        0 => pick("Sin uso", "Not used").to_owned(),
+        1 => pick("1 capa", "1 layer").to_owned(),
+        n => say!("{n} capas", "{n} layers"),
     }
 }
 
 /// How many properties an instance overrides.
 pub fn override_count(count: usize) -> String {
     match count {
-        1 => "1 cambio".to_owned(),
-        n => format!("{n} cambios"),
+        1 => pick("1 cambio", "1 change").to_owned(),
+        n => say!("{n} cambios", "{n} changes"),
     }
 }
 
@@ -832,59 +1650,123 @@ pub fn new_style_name(kind: &str, number: usize) -> String {
 
 /// Which main component an instance follows.
 pub fn instance_of(main: &str) -> String {
-    format!("Instancia de «{main}»")
+    say!("Instancia de «{main}»", "Instance of “{main}”")
 }
 
-pub const AUTO_LAYOUT: &str = "Auto layout";
-pub const ADD_AUTO_LAYOUT: &str = "Añadir auto layout (Mayús+A)";
-pub const REMOVE_AUTO_LAYOUT: &str = "Quitar auto layout (Mayús+A)";
-pub const LAYOUT_DIRECTION: &str = "Dirección";
-pub const LAYOUT_ALIGN: &str = "Alinear";
-pub const LAYOUT_JUSTIFY: &str = "Distribuir";
-pub const LAYOUT_WIDTH: &str = "Ancho";
-pub const LAYOUT_HEIGHT: &str = "Alto";
-pub const LAYOUT_POSITION: &str = "Posición";
-pub const CONSTRAINT_H: &str = "Restr. horiz.";
-pub const CONSTRAINT_V: &str = "Restr. vert.";
-pub const GAP: &str = "Espacio";
-pub const PADDING: &str = "Margen int.";
+pub fn auto_layout() -> &'static str {
+    pick("Auto layout", "Auto layout")
+}
+pub fn add_auto_layout() -> &'static str {
+    pick("Añadir auto layout (Mayús+A)", "Add auto layout (Shift+A)")
+}
+pub fn remove_auto_layout() -> &'static str {
+    pick(
+        "Quitar auto layout (Mayús+A)",
+        "Remove auto layout (Shift+A)",
+    )
+}
+pub fn layout_direction() -> &'static str {
+    pick("Dirección", "Direction")
+}
+pub fn layout_align() -> &'static str {
+    pick("Alinear", "Align")
+}
+pub fn layout_justify() -> &'static str {
+    pick("Distribuir", "Distribute")
+}
+pub fn layout_width() -> &'static str {
+    pick("Ancho", "Width")
+}
+pub fn layout_height() -> &'static str {
+    pick("Alto", "Height")
+}
+pub fn layout_position() -> &'static str {
+    pick("Posición", "Position")
+}
+pub fn constraint_h() -> &'static str {
+    pick("Restr. horiz.", "Horiz. constr.")
+}
+pub fn constraint_v() -> &'static str {
+    pick("Restr. vert.", "Vert. constr.")
+}
+pub fn gap() -> &'static str {
+    pick("Espacio", "Gap")
+}
+pub fn padding() -> &'static str {
+    pick("Margen int.", "Padding")
+}
 
-pub const FONT_CATALOG: &str = "Buscar fuentes (equipo y Google Fonts)";
-pub const FONTS_LOCAL: &str = "En este equipo";
+pub fn font_catalog() -> &'static str {
+    pick(
+        "Buscar fuentes (equipo y Google Fonts)",
+        "Search fonts (this computer and Google Fonts)",
+    )
+}
+pub fn fonts_local() -> &'static str {
+    pick("En este equipo", "On this computer")
+}
 pub const FONTS_ONLINE: &str = "Google Fonts";
-pub const CATALOG_LOADING: &str = "Cargando el catálogo…";
-pub const NO_FONTS_FOUND: &str = "Ninguna familia coincide.";
+pub fn catalog_loading() -> &'static str {
+    pick("Cargando el catálogo…", "Loading the catalog…")
+}
+pub fn no_fonts_found() -> &'static str {
+    pick("Ninguna familia coincide.", "No family matches.")
+}
 
 /// The catalog could not be loaded and there is no cached copy.
 pub fn catalog_failed(error: &str) -> String {
-    format!("No se pudo cargar el catálogo: {error}")
+    say!(
+        "No se pudo cargar el catálogo: {error}",
+        "The catalog could not be loaded: {error}"
+    )
 }
 
 /// A catalog family is being downloaded.
 pub fn font_downloading(family: &str) -> String {
-    format!("Descargando «{family}»…")
+    say!("Descargando «{family}»…", "Downloading “{family}”…")
 }
 
 /// A catalog family was embedded in the document.
 pub fn font_embedded(family: &str) -> String {
-    format!("«{family}» se incrustó en el documento")
+    say!(
+        "«{family}» se incrustó en el documento",
+        "“{family}” was embedded in the document"
+    )
 }
 
 /// A catalog family could not be added.
 pub fn font_failed(family: &str, error: &str) -> String {
-    format!("No se pudo añadir «{family}»: {error}")
+    say!(
+        "No se pudo añadir «{family}»: {error}",
+        "“{family}” could not be added: {error}"
+    )
 }
 
-pub const ORIGINAL_SIZE: &str = "Tamaño original";
-pub const INSERT_IMAGE: &str = "Insertar imagen (Ctrl+Mayús+K)";
+pub fn original_size() -> &'static str {
+    pick("Tamaño original", "Original size")
+}
+pub fn insert_image() -> &'static str {
+    pick(
+        "Insertar imagen (Ctrl+Mayús+K)",
+        "Insert image (Ctrl+Shift+K)",
+    )
+}
 /// Confirm button of the insert image dialog.
-pub const INSERT_IMAGE_CONFIRM: &str = "Insertar";
-pub const NOT_AN_IMAGE: &str = "Solo se pueden insertar imágenes PNG o JPEG.";
+pub fn insert_image_confirm() -> &'static str {
+    pick("Insertar", "Insert")
+}
+pub fn not_an_image() -> &'static str {
+    pick(
+        "Solo se pueden insertar imágenes PNG o JPEG.",
+        "Only PNG or JPEG images can be inserted.",
+    )
+}
 
 /// Status message after an image could not be read.
 pub fn image_failed(path: &std::path::Path, error: &dyn std::fmt::Display) -> String {
-    format!(
+    say!(
         "No se pudo insertar {}: {error}",
+        "{} could not be inserted: {error}",
         path.file_name().map_or_else(
             || path.display().to_string(),
             |n| n.to_string_lossy().into()
@@ -892,15 +1774,40 @@ pub fn image_failed(path: &std::path::Path, error: &dyn std::fmt::Display) -> St
     )
 }
 
-pub const PEN_DISCARDED: &str = "Borrador de trazado descartado";
-pub const PATH_HINT: &str = "Arrastra puntos o controles. Supr elimina el punto; Esc sale.";
-pub const PATH_TOPOLOGY: &str = "No se pueden eliminar puntos de un trazado con morph.";
+pub fn pen_discarded() -> &'static str {
+    pick("Borrador de trazado descartado", "Path draft discarded")
+}
+pub fn path_hint() -> &'static str {
+    pick(
+        "Arrastra puntos o controles. Supr elimina el punto; Esc sale.",
+        "Drag points or handles. Del removes the point; Esc leaves.",
+    )
+}
+pub fn path_topology() -> &'static str {
+    pick(
+        "No se pueden eliminar puntos de un trazado con morph.",
+        "Points cannot be removed from a path with a morph.",
+    )
+}
 
-pub(crate) const SHAPE_CHANNEL: &str = "Forma";
-pub(crate) const SET_SHAPE: &str = "Fijar forma aquí";
-pub(crate) const SHAPE_HINT: &str =
-    "En una clave de forma, doble clic o Intro sobre el trazado edita esa clave.";
-pub(crate) const CONSTANT_HINT: &str = "La interpolación constante no permite arrastrar controles.";
+pub(crate) fn shape_channel() -> &'static str {
+    pick("Forma", "Shape")
+}
+pub(crate) fn set_shape() -> &'static str {
+    pick("Fijar forma aquí", "Set the shape here")
+}
+pub(crate) fn shape_hint() -> &'static str {
+    pick(
+        "En una clave de forma, doble clic o Intro sobre el trazado edita esa clave.",
+        "On a shape key, double-click or Enter on the path edits that key.",
+    )
+}
+pub(crate) fn constant_hint() -> &'static str {
+    pick(
+        "La interpolación constante no permite arrastrar controles.",
+        "With constant interpolation the handles cannot be dragged.",
+    )
+}
 pub(crate) const EASING_FIELDS: [&str; 4] = ["x1", "y1", "x2", "y2"];
 
 #[cfg(test)]

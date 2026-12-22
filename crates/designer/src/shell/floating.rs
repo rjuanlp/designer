@@ -367,7 +367,7 @@ impl Shell {
                 gpui::CursorStyle::OpenHand
             })
             .when(!lifted, |this| {
-                this.tooltip(tooltip(strings::TOOLBAR_HANDLE, palette))
+                this.tooltip(tooltip(strings::toolbar_handle(), palette))
             })
             .child(dots)
             .on_mouse_down(
@@ -438,7 +438,7 @@ impl Shell {
                 icon_button(
                     "insert-image",
                     Icon::InsertImage,
-                    strings::INSERT_IMAGE,
+                    strings::insert_image(),
                     palette,
                     false,
                 )
@@ -476,7 +476,7 @@ impl Shell {
             .child(command(
                 "zoom-out",
                 Icon::ZoomOut,
-                strings::ZOOM_OUT,
+                strings::zoom_out(),
                 true,
                 palette,
                 cx.listener(|this, _, window, cx| this.zoom_out(&ZoomOut, window, cx)),
@@ -491,7 +491,7 @@ impl Shell {
                 .justify_center()
                 .px(px(0.0))
                 .w(px(metrics::ZOOM_LABEL_WIDTH))
-                .tooltip(tooltip(strings::ZOOM_RESET, palette))
+                .tooltip(tooltip(strings::zoom_reset(), palette))
                 .on_click(
                     cx.listener(|this, _, window, cx| this.zoom_reset(&ZoomReset, window, cx)),
                 ),
@@ -499,7 +499,7 @@ impl Shell {
             .child(command(
                 "zoom-in",
                 Icon::ZoomIn,
-                strings::ZOOM_IN,
+                strings::zoom_in(),
                 true,
                 palette,
                 cx.listener(|this, _, window, cx| this.zoom_in(&ZoomIn, window, cx)),
@@ -507,7 +507,7 @@ impl Shell {
             .child(command(
                 "zoom-fit",
                 Icon::ZoomFit,
-                strings::ZOOM_FIT,
+                strings::zoom_fit(),
                 true,
                 palette,
                 cx.listener(|this, _, window, cx| this.zoom_fit(&ZoomFit, window, cx)),

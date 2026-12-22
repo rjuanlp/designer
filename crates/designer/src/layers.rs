@@ -215,7 +215,7 @@ pub(crate) fn group(page: &Page, chosen: &HashSet<NodeId>) -> Option<Operation> 
     (!in_set).then(|| Operation::GroupNodes {
         page: page.id,
         nodes: nodes.iter().map(|node| node.id).collect(),
-        name: crate::strings::GROUP_NAME.into(),
+        name: crate::strings::group_name().into(),
     })
 }
 

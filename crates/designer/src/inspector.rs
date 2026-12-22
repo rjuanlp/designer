@@ -229,25 +229,28 @@ pub(crate) fn number(value: f64) -> String {
     format!("{}", if rounded == 0.0 { 0.0 } else { rounded })
 }
 
-/// Named CSS weights, as offered in the weight field.
-pub(crate) const WEIGHT_NAMES: [(u16, &str); 9] = [
-    (100, "Delgada"),
-    (200, "Extrafina"),
-    (300, "Fina"),
-    (400, "Normal"),
-    (500, "Media"),
-    (600, "Seminegrita"),
-    (700, "Negrita"),
-    (800, "Extranegrita"),
-    (900, "Negra"),
+/// Named CSS weights, in Spanish and English.
+const WEIGHT_NAMES: [(u16, &str, &str); 9] = [
+    (100, "Delgada", "Thin"),
+    (200, "Extrafina", "Extra Light"),
+    (300, "Fina", "Light"),
+    (400, "Normal", "Regular"),
+    (500, "Media", "Medium"),
+    (600, "Seminegrita", "Semi Bold"),
+    (700, "Negrita", "Bold"),
+    (800, "Extranegrita", "Extra Bold"),
+    (900, "Negra", "Black"),
 ];
 
 /// "400 Normal" for named weights, the bare number otherwise.
 pub(crate) fn weight_label(weight: u16) -> String {
-    WEIGHT_NAMES
-        .iter()
-        .find(|(w, _)| *w == weight)
-        .map_or_else(|| weight.to_string(), |(w, name)| format!("{w} {name}"))
+    let name = WEIGHT_NAMES.iter().find(|(w, ..)| *w == weight);
+    name.map_or_else(
+        || weight.to_string(),
+        |(w, spanish, english)| {
+            format!("{w} {}", designer_engine::language::pick(spanish, english))
+        },
+    )
 }
 
 /// A weight typed as a number ("600"), a name ("negrita") or both.
@@ -261,8 +264,10 @@ pub(crate) fn parse_weight(input: &str) -> Option<u16> {
     let lower = input.to_lowercase();
     WEIGHT_NAMES
         .iter()
-        .find(|(_, name)| name.to_lowercase() == lower)
-        .map(|(w, _)| *w)
+        .find(|(_, spanish, english)| {
+            spanish.to_lowercase() == lower || english.to_lowercase() == lower
+        })
+        .map(|(w, ..)| *w)
 }
 
 /// "Auto", "120%" or "24".

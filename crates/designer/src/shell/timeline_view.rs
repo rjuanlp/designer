@@ -247,7 +247,7 @@ impl Shell {
                 if let Some(easing) = curve::parse(self.current_easing(), index, value) {
                     self.commit_easing(easing, cx);
                 } else {
-                    self.status = Some(strings::INVALID_PROPERTY.into());
+                    self.status = Some(strings::invalid_property().into());
                     cx.notify();
                 }
             }
@@ -465,7 +465,7 @@ impl Shell {
                                     if let Some(next) = curve::parse(easing, index, &value) {
                                         this.commit_easing(next, cx);
                                     } else {
-                                        this.status = Some(strings::INVALID_PROPERTY.into());
+                                        this.status = Some(strings::invalid_property().into());
                                         cx.notify();
                                     }
                                     curve::values(this.current_easing())
@@ -573,7 +573,7 @@ impl Shell {
             .gap(px(metrics::SPACE_S))
             .child(plot)
             .map(|this| match easing {
-                Easing::Constant => this.child(muted(strings::CONSTANT_HINT, palette)),
+                Easing::Constant => this.child(muted(strings::constant_hint(), palette)),
                 _ => this.when(editable, |this| this.child(values)),
             })
     }
@@ -627,7 +627,7 @@ impl Shell {
             page: self.page,
             parent,
             sequence,
-            name: format!("Secuencia {}", sequence.0),
+            name: strings::sequence_name(sequence.0),
             offset_ms,
             duration_ms,
         };
@@ -948,9 +948,9 @@ impl Shell {
             })
             .unwrap_or_default();
         let empty = if self.selection.is_none() && !has_tracks(&page.animation) {
-            Some(strings::ANIMATION_SELECT)
+            Some(strings::animation_select())
         } else if lines.is_empty() {
-            Some(strings::NO_ANIMATIONS)
+            Some(strings::no_animations())
         } else {
             None
         };
@@ -1042,9 +1042,9 @@ impl Shell {
         let playing = self.animation.is_playing();
         let global = self.animation.time_ms;
         let (icon, label) = if playing {
-            (Icon::Pause, strings::PAUSE)
+            (Icon::Pause, strings::pause())
         } else {
-            (Icon::Play, strings::PLAY)
+            (Icon::Play, strings::play())
         };
         let play = if has_tracks(&page.animation) {
             icon_button("animation-play", icon, label, palette, true)
@@ -1065,7 +1065,7 @@ impl Shell {
                     icon_button(
                         "time-back",
                         Icon::ChevronLeft,
-                        strings::TIME_BACK,
+                        strings::time_back(),
                         palette,
                         false,
                     )
@@ -1077,7 +1077,7 @@ impl Shell {
                     icon_button(
                         "time-forward",
                         Icon::ChevronRight,
-                        strings::TIME_FORWARD,
+                        strings::time_forward(),
                         palette,
                         false,
                     )
@@ -1103,7 +1103,7 @@ impl Shell {
                 icon_button(
                     "animation-base",
                     Icon::Pencil,
-                    strings::BASE_VALUES,
+                    strings::base_values(),
                     palette,
                     !self.animation.preview,
                 )
@@ -1143,7 +1143,7 @@ impl Shell {
         let active = selected && self.animation.channel == channel;
         let label = match channel {
             Channel::Property(property) => strings::property_label(property),
-            Channel::Shape => strings::SHAPE_CHANNEL,
+            Channel::Shape => strings::shape_channel(),
         };
         let at = |time: u32| time as f32 / duration.max(1) as f32;
         let span = line.keys.first().zip(line.keys.last());
@@ -1261,7 +1261,7 @@ impl Shell {
         let mut rows = vec![];
         append_sequence_rows(&page.animation.sequences, 0, &mut rows);
         let choices: Vec<(Option<SequenceId>, String)> =
-            std::iter::once((None, strings::MAIN_SEQUENCE.to_owned()))
+            std::iter::once((None, strings::main_sequence().to_owned()))
                 .chain(
                     rows.into_iter().map(|(id, name, depth)| {
                         (Some(id), format!("{}{name}", "· ".repeat(depth)))
@@ -1295,7 +1295,7 @@ impl Shell {
             .child(command(
                 "sequence-add",
                 Icon::SequenceAdd,
-                strings::ADD_SEQUENCE,
+                strings::add_sequence(),
                 can_add,
                 palette,
                 cx.listener(|this, _, _, cx| this.add_sequence(cx)),
@@ -1303,7 +1303,7 @@ impl Shell {
             .child(command(
                 "sequence-remove",
                 Icon::SequenceRemove,
-                strings::REMOVE_SEQUENCE,
+                strings::remove_sequence(),
                 active.is_some(),
                 palette,
                 cx.listener(|this, _, _, cx| this.remove_sequence(cx)),
@@ -1346,11 +1346,11 @@ impl Shell {
             .flex_none()
             .items_center()
             .text_size(px(metrics::TEXT_S))
-            .child(muted(strings::DURATION, palette).pr(px(metrics::SPACE_XS)))
+            .child(muted(strings::duration(), palette).pr(px(metrics::SPACE_XS)))
             .child(resize(
                 "duration-less",
                 Icon::Minus,
-                strings::DURATION_LESS,
+                strings::duration_less(),
                 smaller_duration(duration),
                 cx,
             ))
@@ -1358,7 +1358,7 @@ impl Shell {
             .child(resize(
                 "duration-more",
                 Icon::Plus,
-                strings::DURATION_MORE,
+                strings::duration_more(),
                 larger_duration(duration, longest),
                 cx,
             ));
@@ -1376,11 +1376,11 @@ impl Shell {
                 "key-write",
                 Icon::Key,
                 if shape {
-                    strings::SET_SHAPE
+                    strings::set_shape()
                 } else if has_key {
-                    strings::REPLACE_KEY
+                    strings::replace_key()
                 } else {
-                    strings::ADD_KEY
+                    strings::add_key()
                 },
                 editable,
                 palette,
@@ -1389,7 +1389,7 @@ impl Shell {
             .child(command(
                 "key-remove",
                 Icon::KeyOff,
-                strings::REMOVE_KEY,
+                strings::remove_key(),
                 editable && has_key,
                 palette,
                 cx.listener(|this, _, _, cx| this.remove_channel_key(cx)),
@@ -1457,7 +1457,7 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .child(
-                        muted(strings::CURVE, palette)
+                        muted(strings::curve(), palette)
                             .text_size(px(metrics::TEXT_S))
                             .font_weight(gpui::FontWeight::SEMIBOLD),
                     )
@@ -1465,7 +1465,7 @@ impl Shell {
                         control("key-easing", palette, false)
                             .bg(rgb(palette.well))
                             .child(strings::easing_label(easing))
-                            .tooltip(tooltip(strings::CHANGE_EASING, palette))
+                            .tooltip(tooltip(strings::change_easing(), palette))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.commit_easing(this.current_easing().next(), cx);
                             }))
@@ -1478,7 +1478,7 @@ impl Shell {
             .when(
                 self.animation.channel == Channel::Shape && self.key_at_playhead(),
                 |this| {
-                    this.child(muted(strings::SHAPE_HINT, palette).text_size(px(metrics::TEXT_S)))
+                    this.child(muted(strings::shape_hint(), palette).text_size(px(metrics::TEXT_S)))
                 },
             )
     }

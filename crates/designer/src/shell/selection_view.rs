@@ -84,6 +84,9 @@ impl MenuItem {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Command {
     Rename,
+    Copy,
+    Cut,
+    Paste,
     Duplicate,
     Group,
     Ungroup,
@@ -210,16 +213,15 @@ impl Shell {
                     whole
                 }
             })
-            .and_then(|id| page.node(id))
-            .map(|node| (node.id, node.bounds));
+            .filter(|id| page.node(*id).is_some());
         let add = additive(modifiers);
-        let moves = hit
-            .filter(|(id, _)| !add && (selected.contains(id) || !layers::is_backdrop(page, *id)));
-        let Some((node, original)) = moves else {
+        let moves =
+            hit.filter(|id| !add && (selected.contains(id) || !layers::is_backdrop(page, *id)));
+        let Some(node) = moves else {
             self.selection_box = Some(SelectionBox {
                 start: point,
                 base: if add { selected } else { Vec::new() },
-                pressed: hit.map(|(id, _)| id),
+                pressed: hit,
                 area: None,
             });
             if !add {
@@ -231,11 +233,7 @@ impl Shell {
             self.selection = Some(node);
             self.reveal_layer(node);
         }
-        Some(Drag::Move {
-            node,
-            start: point,
-            original,
-        })
+        Some(Drag::Move { node, start: point })
     }
 
     /// Follow the pointer with the selection box. Returns whether there is
@@ -703,9 +701,9 @@ impl Shell {
         let id = node.id;
         let folded = self.folded.contains(&id);
         let (icon, label) = if folded {
-            (Icon::ChevronRight, strings::UNFOLD_LAYER)
+            (Icon::ChevronRight, strings::unfold_layer())
         } else {
-            (Icon::ChevronDown, strings::FOLD_LAYER)
+            (Icon::ChevronDown, strings::fold_layer())
         };
         let hover = palette.hover;
         place
@@ -772,8 +770,13 @@ impl Shell {
         if operations.is_empty() {
             return;
         }
+        self.add_layers(&operations, cx);
+    }
+
+    /// Apply operations that add layers, and select those.
+    pub(super) fn add_layers(&mut self, operations: &[Operation], cx: &mut Context<Self>) {
         let first_new = self.session.document().next_node_id;
-        match self.session.apply(&operations) {
+        match self.session.apply(operations) {
             Ok(affected) => {
                 self.status = None;
                 self.set_selected(
@@ -866,7 +869,7 @@ impl Shell {
     }
 
     /// Whether the keyboard acts on the selected layers.
-    fn commands_reach(&self) -> bool {
+    pub(super) fn commands_reach(&self) -> bool {
         !self.covered() && !self.editing_text() && self.path_edit.is_none()
     }
 
@@ -974,7 +977,7 @@ impl Shell {
             return Vec::new();
         };
         let Some(node) = self.selection.and_then(|id| page.node(id)) else {
-            return vec![vec![Command::SelectAll, Command::Fit]];
+            return vec![vec![Command::Paste], vec![Command::SelectAll, Command::Fit]];
         };
         let one = !self.many_selected();
         let whole = !layers::roots(&page.nodes, &self.selected_set()).is_empty();
@@ -984,6 +987,10 @@ impl Shell {
         if one && own {
             edit.push(Command::Rename);
         }
+        if whole {
+            edit.extend([Command::Copy, Command::Cut]);
+        }
+        edit.push(Command::Paste);
         if whole {
             edit.push(Command::Duplicate);
         }
@@ -1031,32 +1038,35 @@ impl Shell {
             .and_then(|id| self.current_page()?.node(id))
             .is_some_and(|node| node.layout.auto.is_some());
         match command {
-            Command::Rename => (Icon::Pencil, strings::RENAME, "F2"),
-            Command::Duplicate => (Icon::Duplicate, strings::DUPLICATE, "Ctrl+D"),
-            Command::Group => (Icon::Group, strings::GROUP, "Ctrl+G"),
-            Command::Ungroup => (Icon::Ungroup, strings::UNGROUP, "Ctrl+Mayús+G"),
-            Command::Order(Order::Front) => (Icon::ToFront, strings::TO_FRONT, ""),
-            Command::Order(Order::Raise) => (Icon::ArrowUp, strings::RAISE, ""),
-            Command::Order(Order::Lower) => (Icon::ArrowDown, strings::LOWER, ""),
-            Command::Order(Order::Back) => (Icon::ToBack, strings::TO_BACK, ""),
-            Command::Visible(true) => (Icon::Eye, strings::SHOW, ""),
-            Command::Visible(false) => (Icon::EyeOff, strings::HIDE, ""),
-            Command::Locked(true) => (Icon::Lock, strings::LOCK, ""),
-            Command::Locked(false) => (Icon::Unlock, strings::UNLOCK, ""),
-            Command::Fold(true) => (Icon::ChevronUp, strings::FOLD_LAYER, ""),
-            Command::Fold(false) => (Icon::ChevronDown, strings::UNFOLD_LAYER, ""),
-            Command::FoldAll => (Icon::FoldAll, strings::FOLD_ALL, ""),
-            Command::UnfoldAll => (Icon::UnfoldAll, strings::UNFOLD_ALL, ""),
-            Command::SelectAll => (Icon::Shapes, strings::SELECT_ALL, "Ctrl+A"),
-            Command::Fit => (Icon::ZoomFit, strings::ZOOM_FIT, "Ctrl+0"),
+            Command::Rename => (Icon::Pencil, strings::rename(), "F2"),
+            Command::Copy => (Icon::Copy, strings::copy(), "Ctrl+C"),
+            Command::Cut => (Icon::Cut, strings::cut(), "Ctrl+X"),
+            Command::Paste => (Icon::Paste, strings::paste(), "Ctrl+V"),
+            Command::Duplicate => (Icon::Duplicate, strings::duplicate(), "Ctrl+D"),
+            Command::Group => (Icon::Group, strings::group(), "Ctrl+G"),
+            Command::Ungroup => (Icon::Ungroup, strings::ungroup(), "Ctrl+Mayús+G"),
+            Command::Order(Order::Front) => (Icon::ToFront, strings::to_front(), ""),
+            Command::Order(Order::Raise) => (Icon::ArrowUp, strings::raise(), ""),
+            Command::Order(Order::Lower) => (Icon::ArrowDown, strings::lower(), ""),
+            Command::Order(Order::Back) => (Icon::ToBack, strings::to_back(), ""),
+            Command::Visible(true) => (Icon::Eye, strings::show(), ""),
+            Command::Visible(false) => (Icon::EyeOff, strings::hide(), ""),
+            Command::Locked(true) => (Icon::Lock, strings::lock(), ""),
+            Command::Locked(false) => (Icon::Unlock, strings::unlock(), ""),
+            Command::Fold(true) => (Icon::ChevronUp, strings::fold_layer(), ""),
+            Command::Fold(false) => (Icon::ChevronDown, strings::unfold_layer(), ""),
+            Command::FoldAll => (Icon::FoldAll, strings::fold_all(), ""),
+            Command::UnfoldAll => (Icon::UnfoldAll, strings::unfold_all(), ""),
+            Command::SelectAll => (Icon::Shapes, strings::select_all(), "Ctrl+A"),
+            Command::Fit => (Icon::ZoomFit, strings::zoom_fit(), "Ctrl+0"),
             Command::AutoLayout if auto => (
                 Icon::AutoLayout,
-                strings::MENU_REMOVE_AUTO_LAYOUT,
+                strings::menu_remove_auto_layout(),
                 "Mayús+A",
             ),
-            Command::AutoLayout => (Icon::AutoLayout, strings::MENU_ADD_AUTO_LAYOUT, "Mayús+A"),
-            Command::Component => (Icon::Component, strings::MAKE_COMPONENT, "Ctrl+Alt+K"),
-            Command::Delete => (Icon::Trash, strings::DELETE, "Supr"),
+            Command::AutoLayout => (Icon::AutoLayout, strings::menu_add_auto_layout(), "Mayús+A"),
+            Command::Component => (Icon::Component, strings::make_component(), "Ctrl+Alt+K"),
+            Command::Delete => (Icon::Trash, strings::delete(), "Supr"),
         }
     }
 
@@ -1067,6 +1077,12 @@ impl Shell {
         match command {
             Command::SelectAll => return self.select_all(&SelectAll, window, cx),
             Command::Fit => return self.zoom_fit(&ZoomFit, window, cx),
+            Command::Copy => {
+                self.copy_layers(cx);
+                return;
+            }
+            Command::Cut => return self.cut_layers(cx),
+            Command::Paste => return self.paste_layers(cx),
             Command::Duplicate => return self.duplicate(&DuplicateSelection, window, cx),
             Command::Group => return self.group_layers(cx),
             Command::Ungroup => return self.ungroup_layers(cx),
@@ -1107,7 +1123,7 @@ impl Shell {
             .map(|group| {
                 let item = |command| {
                     let (icon, label, keys) = self.command_look(command);
-                    MenuItem::new(icon, label, keys, move |this, window, cx| {
+                    MenuItem::new(icon, label, strings::keys(keys), move |this, window, cx| {
                         this.run_command(command, window, cx);
                     })
                 };

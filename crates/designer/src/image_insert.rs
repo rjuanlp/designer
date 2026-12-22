@@ -91,7 +91,7 @@ pub(crate) fn layer_name(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().chars().take(100).collect::<String>())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Imagen".into())
+        .unwrap_or_else(|| crate::strings::image_name().into())
 }
 
 #[cfg(test)]

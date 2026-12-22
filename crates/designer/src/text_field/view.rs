@@ -42,7 +42,7 @@ impl FieldView {
         .detach();
         // Typing over the notice that several layers differ replaces it.
         cx.on_focus(&focus, window, |this: &mut Self, _, cx| {
-            if this.state.text == crate::strings::MIXED {
+            if this.state.text == crate::strings::mixed() {
                 this.select_all(cx);
             }
         })
@@ -148,7 +148,7 @@ impl Render for FieldView {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     let entering = !this.focus.is_focused(window);
                     window.focus(&this.focus);
-                    if entering && this.state.text == crate::strings::MIXED {
+                    if entering && this.state.text == crate::strings::mixed() {
                         this.state.select_all();
                     } else {
                         let index = this.index(event.position);

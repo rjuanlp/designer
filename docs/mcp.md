@@ -39,6 +39,9 @@ within the current parent, clamps to the last sibling and never reparents.
 `duplicate_node` (`page`, `node`, optional `dx` and `dy`) copies a node with its
 descendants and animation right above it. Copies of a main component are plain
 frames, and prototype interactions are not copied.
+`insert_node` (`page`, optional `parent`, `node`) adds a complete node with its
+descendants in one step. Every node gets a new identifier, whatever the given
+one, and links to components or styles that the document lacks are undone.
 `move_node` (`page`, `node`, optional `parent` and `index`) puts a node inside
 another frame or group, or on the page without `parent`, keeping its position on
 the page; `index` is the place in paint order once the node has left its old one.

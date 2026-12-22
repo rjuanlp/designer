@@ -5,7 +5,7 @@ use accesskit::{
     Role as A11yRole, TreeId, TreeInfo, TreeUpdate,
 };
 use designer_core::{Node, NodeId, Page};
-use designer_engine::preferences::Accent;
+use designer_engine::{language::Language, preferences::Accent};
 pub(crate) const A11Y_NAV_GROUP: u64 = 100;
 pub(crate) const A11Y_CONTENT_GROUP: u64 = 101;
 pub(crate) const A11Y_STATUS_NODE: u64 = 102;
@@ -85,6 +85,11 @@ pub(crate) const A11Y_IMPORT_PICK: u64 = 3040;
 
 /// Stable import apply identity.
 pub(crate) const A11Y_IMPORT_APPLY: u64 = 3041;
+
+/// Stable identity of the first language; the others follow.
+pub(crate) const A11Y_LANGUAGE_BASE: u64 = 3051;
+/// Identity of the last language.
+pub(crate) const A11Y_LANGUAGE_LAST: u64 = A11Y_LANGUAGE_BASE + Language::ALL.len() as u64 - 1;
 
 /// Stable theme identity.
 pub(crate) const A11Y_THEME: u64 = 3050;
@@ -291,7 +296,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         navigation_children.push(A11yNodeId(id));
         nodes.push((A11yNodeId(id), node));
     }
-    navigation.set_label(strings::SECTIONS);
+    navigation.set_label(strings::sections());
     navigation.set_children(navigation_children);
     nodes.push((A11yNodeId(A11Y_NAV_GROUP), navigation));
 
@@ -318,9 +323,13 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         }
 
         for (offset, label, enabled) in [
-            (A11Y_UNDO, strings::UNDO, can_undo),
-            (A11Y_REDO, strings::REDO, can_redo),
-            (A11Y_DELETE, strings::DELETE_SELECTION, selection.is_some()),
+            (A11Y_UNDO, strings::undo(), can_undo),
+            (A11Y_REDO, strings::redo(), can_redo),
+            (
+                A11Y_DELETE,
+                strings::delete_selection(),
+                selection.is_some(),
+            ),
         ] {
             let id = offset;
             let mut node = A11yNode::new(A11yRole::Button);
@@ -335,13 +344,13 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             nodes.push((A11yNodeId(id), node));
         }
         for (id, label) in [
-            (A11Y_ZOOM_OUT, strings::ZOOM_OUT.to_owned()),
+            (A11Y_ZOOM_OUT, strings::zoom_out().to_owned()),
             (
                 A11Y_ZOOM_RESET,
-                format!("{}: {}", strings::ZOOM_RESET, strings::zoom_percent(zoom)),
+                format!("{}: {}", strings::zoom_reset(), strings::zoom_percent(zoom)),
             ),
-            (A11Y_ZOOM_IN, strings::ZOOM_IN.to_owned()),
-            (A11Y_ZOOM_FIT, strings::ZOOM_FIT.to_owned()),
+            (A11Y_ZOOM_IN, strings::zoom_in().to_owned()),
+            (A11Y_ZOOM_FIT, strings::zoom_fit().to_owned()),
         ] {
             let mut node = A11yNode::new(A11yRole::Button);
             node.set_label(label);
@@ -350,7 +359,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             toolbar_children.push(A11yNodeId(id));
             nodes.push((A11yNodeId(id), node));
         }
-        toolbar.set_label(strings::TOOLS_ACTIONS);
+        toolbar.set_label(strings::tools_actions());
         toolbar.set_children(toolbar_children);
         content_children.push(toolbar_id);
         nodes.push((toolbar_id, toolbar));
@@ -386,7 +395,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             }
         }
         let mut layers = A11yNode::new(A11yRole::List);
-        layers.set_label(strings::LAYERS);
+        layers.set_label(strings::layers());
         layers.set_children(layer_children);
         content_children.push(A11yNodeId(A11Y_LAYER_LIST));
         nodes.push((A11yNodeId(A11Y_LAYER_LIST), layers));
@@ -398,10 +407,10 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 controls.push((A11Y_TASK_BASE + index as u64, mode.task(), true, None));
             }
             controls.extend([
-                (A11Y_NEW, strings::NEW_DOCUMENT, true, None),
-                (A11Y_OPEN, strings::OPEN_DOCUMENT, true, None),
-                (A11Y_IMPORT, strings::OPEN_IMPORT, true, None),
-                (A11Y_SAMPLE, strings::OPEN_SAMPLE, true, None),
+                (A11Y_NEW, strings::new_document(), true, None),
+                (A11Y_OPEN, strings::open_document(), true, None),
+                (A11Y_IMPORT, strings::open_import(), true, None),
+                (A11Y_SAMPLE, strings::open_sample(), true, None),
             ]);
             for (index, name) in recent.into_iter().enumerate() {
                 let id = A11yNodeId(A11Y_RECENT_BASE + index as u64);
@@ -417,21 +426,26 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             let timeline = screen == Screen::Animate;
             if let Some(page) = page.filter(|page| crate::layers::nested(&page.nodes)) {
                 let label = if crate::layers::any_open(&page.nodes, &folded) {
-                    strings::FOLD_ALL
+                    strings::fold_all()
                 } else {
-                    strings::UNFOLD_ALL
+                    strings::unfold_all()
                 };
                 controls.push((A11Y_FOLD_ALL, label, true, None));
             }
-            controls.push((A11Y_COMPONENTS, strings::COMPONENTS, true, Some(components)));
-            controls.push((A11Y_TIMELINE, strings::TIMELINE, true, Some(timeline)));
+            controls.push((
+                A11Y_COMPONENTS,
+                strings::components(),
+                true,
+                Some(components),
+            ));
+            controls.push((A11Y_TIMELINE, strings::timeline(), true, Some(timeline)));
             if timeline {
                 controls.push((
                     A11Y_PLAY,
                     if playing {
-                        strings::PAUSE
+                        strings::pause()
                     } else {
-                        strings::PLAY
+                        strings::play()
                     },
                     can_play,
                     Some(playing),
@@ -455,7 +469,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 {
                     controls.push((
                         6005,
-                        strings::SHAPE_CHANNEL,
+                        strings::shape_channel(),
                         true,
                         Some(channel == crate::timeline::Channel::Shape),
                     ));
@@ -482,14 +496,14 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                     (
                         6010,
                         if channel == crate::timeline::Channel::Shape {
-                            strings::SET_SHAPE
+                            strings::set_shape()
                         } else {
-                            strings::ADD_KEY
+                            strings::add_key()
                         },
                         editable,
                         None,
                     ),
-                    (6011, strings::REMOVE_KEY, editable && has_key, None),
+                    (6011, strings::remove_key(), editable && has_key, None),
                     (6012, strings::easing_label(easing), editable, None),
                 ]);
                 if let Some(values) = crate::easing_editor::values(easing) {
@@ -510,7 +524,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 }
                 let mut time = A11yNode::new(A11yRole::Label);
                 time.set_value(if playing {
-                    strings::PLAYING.to_owned()
+                    strings::playing().to_owned()
                 } else {
                     strings::milliseconds(time_ms)
                 });
@@ -522,7 +536,10 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             canvas.set_label(format!(
                 "{}: {}",
                 NarrowPanel::Canvas.label(),
-                selected.map_or_else(|| strings::NOTHING_SELECTED.to_owned(), |n| n.name.clone())
+                selected.map_or_else(
+                    || strings::nothing_selected().to_owned(),
+                    |n| n.name.clone()
+                )
             ));
             nodes.push((A11yNodeId(A11Y_CANVAS), canvas));
             content_children.push(A11yNodeId(A11Y_CANVAS));
@@ -530,7 +547,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 // Editable properties are exposed as fields further below;
                 // only the read-only ones are labels.
                 for (index, (label, value)) in
-                    [(strings::KIND, strings::kind_label(&n.kind).to_owned())]
+                    [(strings::kind(), strings::kind_label(&n.kind).to_owned())]
                         .into_iter()
                         .enumerate()
                 {
@@ -545,7 +562,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             if let Some(n) = selected {
                 let extra = match &n.kind {
                     designer_core::NodeKind::Text { content, .. } => {
-                        Some((strings::CONTENT, content.clone()))
+                        Some((strings::content(), content.clone()))
                     }
                     _ => None,
                 };
@@ -559,7 +576,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             }
             if narrow {
                 let mut tabs = A11yNode::new(A11yRole::TabList);
-                tabs.set_label(strings::SECTIONS);
+                tabs.set_label(strings::sections());
                 let mut children = Vec::new();
                 for (index, item) in NarrowPanel::ALL.into_iter().enumerate() {
                     let id = A11yNodeId(A11Y_PANEL_BASE + index as u64);
@@ -582,17 +599,17 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                     p.prototype.states.len() < designer_core::MAX_PROTOTYPE_STATES
                 });
             controls.extend([
-                (A11Y_HOVER, strings::CREATE_HOVER_STATE, can_create, None),
-                (A11Y_CLICK, strings::CREATE_CLICK_STATE, can_create, None),
+                (A11Y_HOVER, strings::create_hover_state(), can_create, None),
+                (A11Y_CLICK, strings::create_click_state(), can_create, None),
                 (
                     A11Y_REMOVE_STATE,
-                    strings::REMOVE_PROTOTYPE_STATE,
+                    strings::remove_prototype_state(),
                     prototype_state != designer_core::INITIAL_STATE,
                     None,
                 ),
             ]);
             let mut list = A11yNode::new(A11yRole::List);
-            list.set_label(strings::PROTOTYPE_STATES);
+            list.set_label(strings::prototype_states());
             let mut children = Vec::new();
             if let Some(page) = page {
                 for state in &page.prototype.states {
@@ -615,8 +632,8 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         }
         (Some(Dialog::Import), _) => {
             controls.extend([
-                (A11Y_IMPORT_PICK, strings::IMPORT_PICK_FILE, true, None),
-                (A11Y_IMPORT_APPLY, strings::IMPORT_APPLY, can_import, None),
+                (A11Y_IMPORT_PICK, strings::import_pick_file(), true, None),
+                (A11Y_IMPORT_APPLY, strings::import_apply(), can_import, None),
             ]);
             let mut node = A11yNode::new(A11yRole::Label);
             node.set_value(import_summary);
@@ -624,7 +641,15 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             content_children.push(A11yNodeId(A11Y_IMPORT_SUMMARY));
         }
         (Some(Dialog::Settings), _) => {
-            controls.push((A11Y_THEME, strings::THEME_DARK, true, Some(dark)));
+            controls.push((A11Y_THEME, strings::theme_dark(), true, Some(dark)));
+            for (index, language) in Language::ALL.into_iter().enumerate() {
+                controls.push((
+                    A11Y_LANGUAGE_BASE + index as u64,
+                    strings::language_label(language),
+                    true,
+                    Some(language == designer_engine::language::current()),
+                ));
+            }
             for (index, item) in Accent::ALL.into_iter().enumerate() {
                 controls.push((
                     A11Y_ACCENT_BASE + index as u64,
@@ -636,12 +661,12 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         }
     }
     if dialog.is_some() {
-        controls.push((A11Y_CLOSE, strings::CLOSE_WINDOW, can_close, None));
+        controls.push((A11Y_CLOSE, strings::close_window(), can_close, None));
     } else {
         controls.extend([
-            (A11Y_DOCUMENTS, strings::OPEN_DOCUMENTS, true, None),
-            (A11Y_SAVE, strings::SAVE, true, None),
-            (A11Y_SAVE_AS, strings::SAVE_AS, true, None),
+            (A11Y_DOCUMENTS, strings::open_documents(), true, None),
+            (A11Y_SAVE, strings::save(), true, None),
+            (A11Y_SAVE_AS, strings::save_as(), true, None),
             (A11Y_SETTINGS, Dialog::Settings.title(), true, None),
         ]);
     }
@@ -683,11 +708,11 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 // a layer's siblings walks the tree, so only do it there.
                 let selected = selection == Some(n.id);
                 for (index, label, enabled, toggled) in [
-                    (0, strings::VISIBLE, !n.locked, Some(n.visible)),
-                    (1, strings::LOCKED, true, Some(n.locked)),
+                    (0, strings::visible(), !n.locked, Some(n.visible)),
+                    (1, strings::locked(), true, Some(n.locked)),
                     (
                         2,
-                        strings::RAISE_LAYER,
+                        strings::raise_layer(),
                         selected
                             && !n.locked
                             && crate::inspector::reorder(&page.nodes, n.id, true).is_some(),
@@ -695,7 +720,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                     ),
                     (
                         3,
-                        strings::LOWER_LAYER,
+                        strings::lower_layer(),
                         selected
                             && !n.locked
                             && crate::inspector::reorder(&page.nodes, n.id, false).is_some(),
@@ -798,7 +823,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                     let id = A11Y_RESET_BASE + field as u64;
                     nodes.push(accessible_button(
                         id,
-                        strings::RESET_OVERRIDE,
+                        strings::reset_override(),
                         enabled,
                         None,
                     ));
@@ -809,7 +834,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             if Field::Fill.available(n) {
                 nodes.push(accessible_button(
                     A11Y_NO_FILL,
-                    strings::NO_FILL,
+                    strings::no_fill(),
                     !n.locked,
                     Some(effective.fill.is_none()),
                 ));
@@ -833,7 +858,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             {
                 nodes.push(accessible_button(
                     A11Y_AUTO_LAYOUT,
-                    strings::AUTO_LAYOUT,
+                    strings::auto_layout(),
                     !n.locked,
                     Some(n.layout.auto.is_some()),
                 ));
@@ -842,7 +867,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             if matches!(n.kind, designer_core::NodeKind::Image { .. }) {
                 nodes.push(accessible_button(
                     A11Y_ORIGINAL_SIZE,
-                    strings::ORIGINAL_SIZE,
+                    strings::original_size(),
                     !n.locked,
                     None,
                 ));
@@ -852,9 +877,9 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 nodes.push(accessible_button(
                     A11Y_STROKE,
                     if n.stroke.is_some() {
-                        strings::REMOVE_STROKE
+                        strings::remove_stroke()
                     } else {
-                        strings::ADD_STROKE
+                        strings::add_stroke()
                     },
                     !n.locked,
                     None,
@@ -1064,7 +1089,7 @@ mod tests {
             ),
             (
                 window(Dialog::Settings),
-                vec![A11Y_THEME, A11Y_ACCENT_BASE, A11Y_CLOSE],
+                vec![A11Y_THEME, A11Y_LANGUAGE_BASE, A11Y_ACCENT_BASE, A11Y_CLOSE],
             ),
         ];
         for (state, ids) in expected {
@@ -1111,12 +1136,12 @@ mod tests {
         let mut state = snapshot(Screen::Design);
         state.page = Some(&doc.pages[0]);
         for (folded, label) in [
-            (Default::default(), strings::FOLD_ALL),
+            (Default::default(), strings::fold_all()),
             (
                 crate::layers::parents(&doc.pages[0].nodes)
                     .into_iter()
                     .collect(),
-                strings::UNFOLD_ALL,
+                strings::unfold_all(),
             ),
         ] {
             let mut state = state.clone();
@@ -1133,7 +1158,7 @@ mod tests {
             .find(|(id, _)| id.0 == A11Y_EDIT_BASE + crate::inspector::Field::Width as u64)
             .unwrap()
             .1;
-        assert_eq!(width.label(), Some(strings::WIDTH));
+        assert_eq!(width.label(), Some(strings::width()));
         assert_eq!(
             width.value(),
             Some(crate::inspector::number(doc.pages[0].nodes[0].bounds.width).as_str())
@@ -1147,7 +1172,7 @@ mod tests {
                 .1
                 .value()
                 .unwrap()
-                .starts_with(strings::KIND)
+                .starts_with(strings::kind())
         );
         assert!(
             !tree
@@ -1229,6 +1254,8 @@ mod tests {
             A11Y_OPEN,
             A11Y_SAVE_AS,
             A11Y_SAMPLE,
+            A11Y_LANGUAGE_BASE,
+            A11Y_LANGUAGE_BASE + 1,
             A11Y_COMPONENTS,
             A11Y_FOLD_ALL,
             A11Y_TIMELINE,

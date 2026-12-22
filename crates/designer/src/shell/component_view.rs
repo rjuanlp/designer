@@ -116,7 +116,7 @@ impl Shell {
     /// Select a main component, switching page if needed.
     pub(super) fn go_to_main(&mut self, main: NodeId, cx: &mut Context<Self>) {
         let Some((page, _)) = find_main(self.session.document(), main) else {
-            self.status = Some(strings::MAIN_MISSING.into());
+            self.status = Some(strings::main_missing().into());
             cx.notify();
             return;
         };
@@ -149,11 +149,11 @@ impl Shell {
         match &node.component {
             None if matches!(node.kind, NodeKind::Frame { .. }) => {
                 rows.push((
-                    SharedString::from(strings::COMPONENT),
+                    SharedString::from(strings::component()),
                     actions(vec![command(
                         "create-component",
                         Icon::Component,
-                        strings::CREATE_COMPONENT,
+                        strings::create_component(),
                         enabled,
                         palette,
                         cx.listener(move |this, _, _, cx| this.create_component(id, cx)),
@@ -162,13 +162,13 @@ impl Shell {
             }
             Some(ComponentRole::Main { .. }) => {
                 rows.push((
-                    SharedString::from(strings::COMPONENT),
+                    SharedString::from(strings::component()),
                     actions(vec![
-                        div().child(strings::MAIN_COMPONENT).into_any_element(),
+                        div().child(strings::main_component()).into_any_element(),
                         command(
                             "insert-instance",
                             Icon::InstanceAdd,
-                            strings::INSERT_INSTANCE,
+                            strings::insert_instance(),
                             true,
                             palette,
                             cx.listener(move |this, _, _, cx| this.insert_instance(id, cx)),
@@ -176,7 +176,7 @@ impl Shell {
                         command(
                             "add-variant",
                             Icon::VariantAdd,
-                            strings::ADD_VARIANT,
+                            strings::add_variant(),
                             enabled,
                             palette,
                             cx.listener(move |this, _, _, cx| this.add_variant(id, cx)),
@@ -186,26 +186,26 @@ impl Shell {
             }
             Some(ComponentRole::Set) => {
                 rows.push((
-                    SharedString::from(strings::COMPONENT),
-                    div().child(strings::COMPONENT_SET).into_any_element(),
+                    SharedString::from(strings::component()),
+                    div().child(strings::component_set()).into_any_element(),
                 ));
             }
             Some(ComponentRole::Instance { main, overridden }) => {
                 let main = *main;
                 let found = find_main(self.session.document(), main);
                 let name = found.map_or_else(
-                    || strings::MAIN_MISSING.to_owned(),
+                    || strings::main_missing().to_owned(),
                     |(_, n)| strings::instance_of(&n.name),
                 );
                 let overrides = !overridden.is_empty() || has_overrides(&node.children);
                 rows.push((
-                    SharedString::from(strings::COMPONENT),
+                    SharedString::from(strings::component()),
                     actions(vec![
                         div().child(name).into_any_element(),
                         command(
                             "go-to-main",
                             Icon::GoToMain,
-                            strings::GO_TO_MAIN,
+                            strings::go_to_main(),
                             found.is_some(),
                             palette,
                             cx.listener(move |this, _, _, cx| this.go_to_main(main, cx)),
@@ -213,7 +213,7 @@ impl Shell {
                         command(
                             "reset-overrides",
                             Icon::Reset,
-                            strings::RESET_OVERRIDES,
+                            strings::reset_overrides(),
                             enabled && overrides,
                             palette,
                             cx.listener(move |this, _, _, cx| this.reset_overrides(id, cx)),
@@ -221,7 +221,7 @@ impl Shell {
                         command(
                             "detach-instance",
                             Icon::Detach,
-                            strings::DETACH_INSTANCE,
+                            strings::detach_instance(),
                             enabled,
                             palette,
                             cx.listener(move |this, _, _, cx| this.detach_instance(id, cx)),
@@ -268,13 +268,13 @@ impl Shell {
             Some(ComponentRole::Copy { overridden, .. }) => {
                 let overrides = !overridden.is_empty() || has_overrides(&node.children);
                 rows.push((
-                    SharedString::from(strings::COMPONENT),
+                    SharedString::from(strings::component()),
                     actions(vec![
-                        div().child(strings::INSIDE_INSTANCE).into_any_element(),
+                        div().child(strings::inside_instance()).into_any_element(),
                         command(
                             "reset-overrides",
                             Icon::Reset,
-                            strings::RESET_OVERRIDES,
+                            strings::reset_overrides(),
                             enabled && overrides,
                             palette,
                             cx.listener(move |this, _, _, cx| this.reset_overrides(id, cx)),
@@ -410,7 +410,10 @@ impl Shell {
         let style = document.styles.next_id();
         let add = match (slot, &node.kind) {
             (StyleSlot::Text, NodeKind::Text { style: text, .. }) => Operation::AddTextStyle {
-                name: strings::new_style_name("Texto", document.styles.texts.len() + 1),
+                name: strings::new_style_name(
+                    strings::new_text_style(),
+                    document.styles.texts.len() + 1,
+                ),
                 style: text.clone(),
             },
             (StyleSlot::Fill, _) => match node.fill {
@@ -459,17 +462,17 @@ impl Shell {
         let slots = [
             (
                 StyleSlot::Fill,
-                strings::FILL_STYLE,
+                strings::fill_style(),
                 node.styles.get(StyleSlot::Fill).is_some(),
             ),
             (
                 StyleSlot::Stroke,
-                strings::STROKE_STYLE,
+                strings::stroke_style(),
                 node.styles.get(StyleSlot::Stroke).is_some(),
             ),
             (
                 StyleSlot::Text,
-                strings::TEXT_STYLE,
+                strings::text_style(),
                 matches!(node.kind, NodeKind::Text { .. }),
             ),
         ];
@@ -496,7 +499,7 @@ impl Shell {
                 items.push(command(
                     SharedString::from(format!("unlink-{slot:?}")),
                     Icon::Detach,
-                    strings::UNLINK_STYLE,
+                    strings::unlink_style(),
                     enabled,
                     palette,
                     cx.listener(move |this, _, _, cx| this.style_ops(vec![link(None)], cx)),
@@ -554,7 +557,7 @@ impl Shell {
                 items.push(command(
                     SharedString::from(format!("create-style-{slot:?}")),
                     Icon::Plus,
-                    strings::CREATE_STYLE,
+                    strings::create_style(),
                     enabled,
                     palette,
                     cx.listener(move |this, _, _, cx| this.create_style(id, slot, cx)),

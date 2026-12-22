@@ -2,6 +2,7 @@
 
 mod arrange_view;
 mod benchmark_run;
+mod clipboard_view;
 mod color_view;
 mod component_view;
 mod dialogs;
@@ -19,6 +20,7 @@ mod splash;
 mod text_view;
 mod thumbnails;
 mod timeline_view;
+mod transform_view;
 
 use std::{
     cell::RefCell,
@@ -42,6 +44,7 @@ use designer_engine::{
     bridge::{SessionReply, SessionRequest, execute_session_request},
     dsg,
     import::{self, ImportReport, ImportResult},
+    language::Language,
     preferences::{Accent, ToolbarPlace},
     recovery::{AutosaveClock, Orphan, RecoveryStore},
 };
@@ -101,6 +104,12 @@ actions!(
         NewDocument,
         /// Delete the selected layer.
         DeleteSelection,
+        /// Copy the selected layers to the clipboard.
+        Copy,
+        /// Move the selected layers to the clipboard.
+        Cut,
+        /// Add the layers of the clipboard.
+        Paste,
         /// Zoom the canvas in.
         ZoomIn,
         /// Zoom the canvas out.
@@ -168,8 +177,13 @@ enum Drag {
         node: NodeId,
         /// Where the drag started.
         start: (f64, f64),
-        /// Bounds of the node when the drag started.
-        original: Rect,
+    },
+    /// Resizing the selected layers.
+    Resize {
+        /// The part of the selection being dragged.
+        handle: crate::transform::Handle,
+        /// Where the drag started.
+        start: (f64, f64),
     },
 }
 
@@ -213,66 +227,48 @@ fn drawn_rect(start: (f64, f64), end: (f64, f64)) -> Rect {
     Rect::new(left, top, right - left, bottom - top)
 }
 
-/// The operations a drag stands for at pointer position `point`, if any.
+/// The operation that a drag with a drawing tool from `start` stands for at
+/// pointer position `point`, if any.
 ///
 /// While the pointer is still down (`finished` is false) a drag that has not
-/// moved produces nothing. A finished create drag that never moved produces
-/// a shape of [`CLICK_SIZE`] at the click.
-fn drag_operations(
-    drag: Drag,
+/// moved produces nothing. A finished drag that never moved produces a shape
+/// of [`CLICK_SIZE`] at the click.
+fn drawn_operations(
+    start: (f64, f64),
     point: (f64, f64),
     finished: bool,
     tool: Tool,
     page: PageId,
     next_node_id: u64,
 ) -> Option<Vec<Operation>> {
-    match drag {
-        Drag::Create { start } => {
-            let (kind, fill) = match tool {
-                Tool::Frame => (
-                    NodeKind::Frame {
-                        clips_content: true,
-                    },
-                    FRAME_FILL,
-                ),
-                Tool::Rectangle => (NodeKind::Rectangle { corner_radius: 0.0 }, SHAPE_FILL),
-                Tool::Ellipse => (NodeKind::Ellipse, SHAPE_FILL),
-                Tool::Move | Tool::Text | Tool::Pen => return None,
-            };
-            let mut bounds = drawn_rect(start, point);
-            if bounds.width < 1.0 && bounds.height < 1.0 {
-                if !finished {
-                    return None;
-                }
-                bounds = Rect::new(bounds.x, bounds.y, CLICK_SIZE, CLICK_SIZE);
-            }
-            bounds.width = bounds.width.max(1.0);
-            bounds.height = bounds.height.max(1.0);
-            Some(vec![Operation::AddNode {
-                page,
-                parent: None,
-                name: format!("{} {next_node_id}", strings::kind_label(&kind)),
-                kind,
-                bounds,
-                fill: Some(fill),
-            }])
+    let (kind, fill) = match tool {
+        Tool::Frame => (
+            NodeKind::Frame {
+                clips_content: true,
+            },
+            FRAME_FILL,
+        ),
+        Tool::Rectangle => (NodeKind::Rectangle { corner_radius: 0.0 }, SHAPE_FILL),
+        Tool::Ellipse => (NodeKind::Ellipse, SHAPE_FILL),
+        Tool::Move | Tool::Text | Tool::Pen => return None,
+    };
+    let mut bounds = drawn_rect(start, point);
+    if bounds.width < 1.0 && bounds.height < 1.0 {
+        if !finished {
+            return None;
         }
-        Drag::Move {
-            node,
-            start,
-            original,
-        } => {
-            let dx = (point.0 - start.0).round();
-            let dy = (point.1 - start.1).round();
-            (dx != 0.0 || dy != 0.0).then(|| {
-                vec![Operation::SetBounds {
-                    page,
-                    node,
-                    bounds: original.translated(dx, dy),
-                }]
-            })
-        }
+        bounds = Rect::new(bounds.x, bounds.y, CLICK_SIZE, CLICK_SIZE);
     }
+    bounds.width = bounds.width.max(1.0);
+    bounds.height = bounds.height.max(1.0);
+    Some(vec![Operation::AddNode {
+        page,
+        parent: None,
+        name: format!("{} {next_node_id}", strings::kind_label(&kind)),
+        kind,
+        bounds,
+        fill: Some(fill),
+    }])
 }
 
 /// Add the `.dsg` extension unless the path already has it.
@@ -389,6 +385,10 @@ pub struct Shell {
     selection: Option<NodeId>,
     others: selection_view::Others,
     selection_box: Option<selection_view::SelectionBox>,
+    /// What the drag of layers in progress lines up with.
+    dragged: transform_view::Dragged,
+    /// The handle of the selection under the pointer.
+    hovered_handle: Option<crate::transform::Handle>,
     row_drag: Option<selection_view::RowDrag>,
     /// Layers whose content is hidden in the tree.
     folded: std::collections::HashSet<NodeId>,
@@ -452,6 +452,7 @@ impl Shell {
             preferences.preferences.theme != designer_engine::preferences::Theme::Light
         };
         let accent = preferences.preferences.accent;
+        designer_engine::language::set(preferences.preferences.language);
         let screen = options
             .screen
             .unwrap_or(if preferences.preferences.timeline_open {
@@ -478,7 +479,7 @@ impl Shell {
             ),
             Some(path) => Session::open(path).unwrap_or_else(|error| {
                 status = Some(strings::open_failed(path, &error).into());
-                Session::new(Document::empty(strings::UNTITLED))
+                Session::new(Document::empty(strings::untitled()))
             }),
             None if options.plain() => {
                 // Skip documents that moved or that another window has open.
@@ -488,7 +489,7 @@ impl Shell {
                     .iter()
                     .find_map(|path| Session::open(path).ok());
                 home = last.is_none();
-                last.unwrap_or_else(|| Session::new(Document::empty(strings::UNTITLED)))
+                last.unwrap_or_else(|| Session::new(Document::empty(strings::untitled())))
             }
             None => Session::new(sample_document()),
         };
@@ -522,7 +523,7 @@ impl Shell {
         let (bridge_sender, mut bridge_receiver) =
             tokio::sync::mpsc::unbounded_channel::<crate::bridge::PendingRequest>();
         if crate::bridge::start_pipe_server(bridge_sender).is_err() {
-            status = Some(strings::MCP_TAKEN.into());
+            status = Some(strings::mcp_taken().into());
         }
         cx.spawn(async move |this, cx| {
             while let Some(request) = bridge_receiver.recv().await {
@@ -635,6 +636,8 @@ impl Shell {
             selection,
             others: Default::default(),
             selection_box: None,
+            dragged: transform_view::Dragged::default(),
+            hovered_handle: None,
             row_drag: None,
             folded: Default::default(),
             pages_scroll: gpui::ScrollHandle::new(),
@@ -863,7 +866,7 @@ impl Shell {
                         self.import_report = None;
                         self.pending_import = None;
                     }
-                    self.status = Some(strings::MCP_UPDATED.into());
+                    self.status = Some(strings::mcp_updated().into());
                     self.leave_home();
                     self.settle(cx);
                     if self.dialog == Some(Dialog::Documents) {
@@ -981,6 +984,11 @@ impl Shell {
                 self.toggle_theme(&ToggleTheme, window, cx);
                 return;
             }
+            A11Y_LANGUAGE_BASE..=A11Y_LANGUAGE_LAST => {
+                let language = Language::ALL[(target - A11Y_LANGUAGE_BASE) as usize];
+                self.set_language(language, window, cx);
+                return;
+            }
             A11Y_PANEL_BASE..=A11Y_PANEL_LAST => {
                 self.select_panel(NarrowPanel::ALL[(target - A11Y_PANEL_BASE) as usize], cx);
                 return;
@@ -1078,7 +1086,7 @@ impl Shell {
                 .map(|r| &r.report)
                 .or(self.import_report.as_ref())
                 .map_or_else(
-                    || strings::IMPORT_NO_RESULT.to_owned(),
+                    || strings::import_no_result().to_owned(),
                     |r| strings::import_summary(r.imported_nodes, import_warning_count(r)),
                 ),
             focus: self.a11y_focus,
@@ -1330,7 +1338,7 @@ impl Shell {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(strings::INSERT_IMAGE_CONFIRM.into()),
+            prompt: Some(strings::insert_image_confirm().into()),
         });
         cx.spawn(async move |this, cx| {
             let result = chosen.await;
@@ -1363,7 +1371,7 @@ impl Shell {
         let mut images = Vec::new();
         for path in &paths {
             if !image_insert::is_image_path(path) {
-                status = Some(strings::NOT_AN_IMAGE.to_owned());
+                status = Some(strings::not_an_image().to_owned());
                 continue;
             }
             match designer_engine::images::import_image_file(path) {
@@ -1415,7 +1423,7 @@ impl Shell {
                         return;
                     };
                     this.update(cx, |this, cx| {
-                        this.status = Some(strings::IMPORT_LOADING.into());
+                        this.status = Some(strings::import_loading().into());
                         this.import_preview = None;
                         this.import_report = None;
                         cx.notify();
@@ -1476,7 +1484,7 @@ impl Shell {
         match pending {
             Pending::New => {
                 self.status = None;
-                self.replace_session(Session::new(Document::empty(strings::UNTITLED)), cx);
+                self.replace_session(Session::new(Document::empty(strings::untitled())), cx);
             }
             Pending::Task(mode) => self.start_task(mode, cx),
             Pending::Recent(index) => {
@@ -1522,9 +1530,9 @@ impl Shell {
         self.prompt_pending = true;
         let answer = window.prompt(
             PromptLevel::Warning,
-            strings::UNSAVED_TITLE,
-            Some(strings::UNSAVED_DETAIL),
-            &[strings::DISCARD, strings::KEEP_EDITING],
+            strings::unsaved_title(),
+            Some(strings::unsaved_detail()),
+            &[strings::discard(), strings::keep_editing()],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -1686,22 +1694,17 @@ impl Shell {
     }
 
     fn pointer_operations(&self, point: (f64, f64), finished: bool) -> Option<Vec<Operation>> {
-        drag_operations(
-            self.drag?,
-            point,
-            finished,
-            self.tool,
-            self.page,
-            self.session.document().next_node_id,
-        )
-        .map(|operations| match (self.drag, &operations[..]) {
-            (Some(Drag::Move { node, original, .. }), [Operation::SetBounds { bounds, .. }]) => {
-                self.move_operations(bounds.x - original.x, bounds.y - original.y, node)
-            }
-            _ => operations,
-        })
-        // Locked layers and layers inside an instance stay put.
-        .filter(|operations| !operations.is_empty())
+        match self.drag? {
+            Drag::Create { start } => drawn_operations(
+                start,
+                point,
+                finished,
+                self.tool,
+                self.page,
+                self.session.document().next_node_id,
+            ),
+            _ => self.dragged_operations(point),
+        }
     }
 
     fn reset_prototype_preview(&mut self) {
@@ -1723,7 +1726,7 @@ impl Shell {
 
     fn create_prototype_state(&mut self, trigger: PrototypeTrigger, cx: &mut Context<Self>) {
         let Some(node_id) = self.selection else {
-            self.status = Some(strings::PREVIEW_SELECT_NODE.into());
+            self.status = Some(strings::preview_select_node().into());
             cx.notify();
             return;
         };
@@ -1732,12 +1735,12 @@ impl Shell {
         };
         let Some(node) = page.node(node_id) else {
             self.selection = None;
-            self.status = Some(strings::PREVIEW_SELECT_NODE.into());
+            self.status = Some(strings::preview_select_node().into());
             cx.notify();
             return;
         };
         if page.prototype.states.len() >= MAX_PROTOTYPE_STATES {
-            self.status = Some(strings::PROTOTYPE_STATE_LIMIT.into());
+            self.status = Some(strings::prototype_state_limit().into());
             cx.notify();
             return;
         }
@@ -1750,7 +1753,7 @@ impl Shell {
             .unwrap_or(INITIAL_STATE.0)
             .checked_add(1)
         else {
-            self.status = Some(strings::PROTOTYPE_STATE_LIMIT.into());
+            self.status = Some(strings::prototype_state_limit().into());
             cx.notify();
             return;
         };
@@ -1759,7 +1762,7 @@ impl Shell {
             .transition(node_id, INITIAL_STATE, trigger)
             .is_some()
         {
-            self.status = Some(strings::PROTOTYPE_TRIGGER_EXISTS.into());
+            self.status = Some(strings::prototype_trigger_exists().into());
             cx.notify();
             return;
         }
@@ -1779,10 +1782,7 @@ impl Shell {
         });
         let opacity = plain.is_none().then_some((node.opacity * 0.72).max(0.12));
         let mut prototype = page.prototype.clone();
-        let name = match trigger {
-            PrototypeTrigger::Hover => format!("Al pasar {id}"),
-            PrototypeTrigger::HoverLeave | PrototypeTrigger::Click => format!("Al pulsar {id}"),
-        };
+        let name = strings::state_name(trigger, id);
         prototype.states.push(PrototypeState {
             id: state,
             name,
@@ -1827,7 +1827,7 @@ impl Shell {
             prototype,
         }]) {
             Ok(_) => {
-                self.status = Some(strings::PROTOTYPE_STATE_CREATED.into());
+                self.status = Some(strings::prototype_state_created().into());
                 self.reset_prototype_preview();
                 self.redraw(cx);
             }
@@ -1858,7 +1858,7 @@ impl Shell {
             prototype,
         }]) {
             Ok(_) => {
-                self.status = Some(strings::PROTOTYPE_STATE_REMOVED.into());
+                self.status = Some(strings::prototype_state_removed().into());
                 self.reset_prototype_preview();
                 self.redraw(cx);
             }
@@ -1900,7 +1900,7 @@ impl Shell {
             {
                 return;
             }
-            self.status = Some(strings::ANIMATION_EDIT_HINT.into());
+            self.status = Some(strings::animation_edit_hint().into());
             cx.notify();
             return;
         }
@@ -1927,7 +1927,9 @@ impl Shell {
             }
         }
         self.drag = match self.tool {
-            Tool::Move => self.press_layers(point, &event.modifiers, event.click_count >= 2),
+            Tool::Move => self
+                .press_handle(event)
+                .or_else(|| self.press_layers(point, &event.modifiers, event.click_count >= 2)),
             Tool::Frame | Tool::Rectangle | Tool::Ellipse => Some(Drag::Create { start: point }),
             Tool::Text => {
                 self.text_press = Some(point);
@@ -1935,6 +1937,7 @@ impl Shell {
             }
             Tool::Pen => None,
         };
+        self.begin_drag();
         self.redraw(cx);
     }
 
@@ -1965,9 +1968,13 @@ impl Shell {
         {
             return;
         }
+        if self.hover_handle(event) {
+            cx.notify();
+        }
         if self.move_selection_box(event, cx) || self.drag.is_none() || !event.dragging() {
             return;
         }
+        self.dragged.modifiers = event.modifiers;
         let Some(point) = self.pointer(event.position) else {
             return;
         };
@@ -1985,6 +1992,7 @@ impl Shell {
         if self.drag.is_none() {
             return;
         }
+        self.find_guides(point);
         let operations = self.pointer_operations(point, false);
         let moved = |operation: &Operation| match operation {
             Operation::SetBounds { node, .. } => Some(*node),
@@ -2061,6 +2069,7 @@ impl Shell {
         let Some(drag) = self.drag else {
             return;
         };
+        self.dragged.modifiers = event.modifiers;
         let operations = self
             .pointer(event.position)
             .and_then(|point| self.pointer_operations(point, true));
@@ -2132,6 +2141,7 @@ impl Shell {
             designer_engine::preferences::Theme::Light
         };
         preferences.accent = self.accent;
+        preferences.language = designer_engine::language::current();
         preferences.toolbar = self.toolbar;
         preferences.timeline_open = self.screen == Screen::Animate;
         preferences.components_open = self.components_open;
@@ -2260,9 +2270,9 @@ impl Shell {
         let answer = if let Err(error) = &orphan.document {
             window.prompt(
                 PromptLevel::Warning,
-                strings::RECOVERY_TITLE,
+                strings::recovery_title(),
                 Some(&strings::recovery_invalid(error)),
-                &[strings::RECOVERY_DISCARD, strings::RECOVERY_KEEP],
+                &[strings::recovery_discard(), strings::recovery_keep()],
                 cx,
             )
         } else {
@@ -2284,12 +2294,12 @@ impl Shell {
                 .and_then(|info| info.original_path.as_deref());
             window.prompt(
                 PromptLevel::Warning,
-                strings::RECOVERY_TITLE,
+                strings::recovery_title(),
                 Some(&strings::recovery_detail(&document_name, original_path)),
                 &[
-                    strings::RECOVER,
-                    strings::RECOVERY_DISCARD,
-                    strings::RECOVERY_KEEP,
+                    strings::recover(),
+                    strings::recovery_discard(),
+                    strings::recovery_keep(),
                 ],
                 cx,
             )
@@ -2363,6 +2373,14 @@ impl Shell {
             self.recolor(false);
             self.dark = dark;
         }
+        cx.notify();
+    }
+    fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
+        self.a11y_focus = A11yNodeId(A11Y_LANGUAGE_BASE + language as u64);
+        designer_engine::language::set(language);
+        // It was written in the language before.
+        self.status = None;
+        self.save_preferences(window);
         cx.notify();
     }
     fn set_accent(&mut self, accent: Accent, cx: &mut Context<Self>) {
@@ -2946,7 +2964,7 @@ impl Shell {
                     .justify_between()
                     .border_y_1()
                     .border_color(rgb(palette.border))
-                    .child(section_title(strings::LAYERS, palette))
+                    .child(section_title(strings::layers(), palette))
                     .child(self.layer_order_controls(palette, cx)),
             )
             .child(
@@ -3039,6 +3057,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         self.canvas_view(palette, cx)
+            .children(self.measures(origin, palette))
             .children(self.floating(origin, size, palette, cx))
     }
 
@@ -3047,6 +3066,7 @@ impl Shell {
             .relative()
             .size_full()
             .overflow_hidden()
+            .when_some(self.canvas_cursor(), |this, cursor| this.cursor(cursor))
             // Only while typing: a text field turns off Esc, Supr and the
             // letter shortcuts of the canvas.
             .when(self.editing_text(), |this| {
@@ -3084,13 +3104,15 @@ impl Shell {
         };
         if let Some(error) = self.canvas.borrow().error() {
             return panel.child(centered(vec![
-                div().child(strings::CANVAS_UNAVAILABLE).into_any_element(),
+                div()
+                    .child(strings::canvas_unavailable())
+                    .into_any_element(),
                 muted(error.to_owned(), palette).into_any_element(),
             ]));
         }
         if self.canvas.borrow().preparing() {
             return panel.child(centered(vec![
-                muted(strings::CANVAS_PREPARING, palette).into_any_element(),
+                muted(strings::canvas_preparing(), palette).into_any_element(),
             ]));
         }
         let Some(page) = (if self.screen == Screen::Preview {
@@ -3116,6 +3138,7 @@ impl Shell {
         let mut overlay = self.path_overlay(selection);
         if selection == self.selection {
             self.selection_overlay(&mut overlay);
+            self.transform_overlay(&mut overlay);
         }
         self.text_overlay(&mut overlay);
         let text_input = self
@@ -3418,6 +3441,9 @@ impl Render for Shell {
             .on_action(cx.listener(Self::delete_selection))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::duplicate))
+            .on_action(cx.listener(Self::copy_action))
+            .on_action(cx.listener(Self::cut_action))
+            .on_action(cx.listener(Self::paste_action))
             .on_action(cx.listener(Self::group_action))
             .on_action(cx.listener(Self::ungroup_action))
             .on_action(cx.listener(Self::rename_action))
@@ -3553,11 +3579,9 @@ mod tests {
 
     #[test]
     fn a_create_drag_becomes_one_named_node_in_whole_units() {
-        let drag = Drag::Create {
-            start: (10.4, 20.6),
-        };
+        let drag = (10.4, 20.6);
         // Dragging up and to the left still gives a positive size.
-        let operations = drag_operations(drag, (-29.6, 0.4), false, Tool::Ellipse, PAGE, 7)
+        let operations = drawn_operations(drag, (-29.6, 0.4), false, Tool::Ellipse, PAGE, 7)
             .expect("a drag that moved");
         assert_eq!(
             operations,
@@ -3572,7 +3596,7 @@ mod tests {
         );
         // A straight line still gets a visible thickness.
         let Some(Operation::AddNode { bounds, .. }) =
-            drag_operations(drag, (60.4, 20.6), true, Tool::Frame, PAGE, 7)
+            drawn_operations(drag, (60.4, 20.6), true, Tool::Frame, PAGE, 7)
                 .and_then(|operations| operations.into_iter().next())
         else {
             panic!("expected a node");
@@ -3582,13 +3606,13 @@ mod tests {
 
     #[test]
     fn a_click_creates_a_default_shape_only_when_released() {
-        let drag = Drag::Create { start: (5.0, 5.0) };
+        let drag = (5.0, 5.0);
         assert_eq!(
-            drag_operations(drag, (5.2, 5.1), false, Tool::Rectangle, PAGE, 1),
+            drawn_operations(drag, (5.2, 5.1), false, Tool::Rectangle, PAGE, 1),
             None
         );
         let Some(Operation::AddNode { bounds, .. }) =
-            drag_operations(drag, (5.2, 5.1), true, Tool::Rectangle, PAGE, 1)
+            drawn_operations(drag, (5.2, 5.1), true, Tool::Rectangle, PAGE, 1)
                 .and_then(|operations| operations.into_iter().next())
         else {
             panic!("expected a node");
@@ -3597,40 +3621,19 @@ mod tests {
         // Tools that cannot create anything yet never produce operations.
         for tool in [Tool::Move, Tool::Text, Tool::Pen] {
             assert_eq!(
-                drag_operations(drag, (90.0, 90.0), true, tool, PAGE, 1),
+                drawn_operations(drag, (90.0, 90.0), true, tool, PAGE, 1),
                 None
             );
         }
     }
 
     #[test]
-    fn a_move_drag_offsets_the_original_bounds_and_ignores_no_movement() {
-        let drag = Drag::Move {
-            node: NodeId(3),
-            start: (100.0, 100.0),
-            original: Rect::new(1.0, 2.0, 30.0, 40.0),
-        };
-        assert_eq!(
-            drag_operations(drag, (100.3, 99.8), true, Tool::Move, PAGE, 9),
-            None
-        );
-        assert_eq!(
-            drag_operations(drag, (112.4, 95.0), true, Tool::Move, PAGE, 9),
-            Some(vec![Operation::SetBounds {
-                page: PAGE,
-                node: NodeId(3),
-                bounds: Rect::new(13.0, -3.0, 30.0, 40.0),
-            }])
-        );
-    }
-
-    #[test]
     fn drawn_shapes_are_accepted_by_the_document_and_can_be_undone() {
-        let mut session = Session::new(Document::empty(strings::UNTITLED));
+        let mut session = Session::new(Document::empty(strings::untitled()));
         let next = session.document().next_node_id;
-        let drag = Drag::Create { start: (0.0, 0.0) };
+        let drag = (0.0, 0.0);
         let operations =
-            drag_operations(drag, (80.0, 40.0), true, Tool::Rectangle, PAGE, next).expect("ops");
+            drawn_operations(drag, (80.0, 40.0), true, Tool::Rectangle, PAGE, next).expect("ops");
         let created = session.apply(&operations).expect("valid");
         assert_eq!(created, [NodeId(next)]);
         assert_eq!(session.document().pages[0].nodes[0].name, "Rectángulo 1");

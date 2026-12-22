@@ -23,6 +23,10 @@ pub struct CanvasOverlay {
     pub selection: Option<NodeId>,
     /// The other nodes selected with it.
     pub others: Vec<NodeId>,
+    /// Rectangle with handles at its corners, in page coordinates.
+    pub handles: Option<Rect>,
+    /// Lines that show what is lined up, in page coordinates.
+    pub guides: Vec<((f64, f64), (f64, f64))>,
     /// The selection box being drawn, in page coordinates.
     pub selection_box: Option<Rect>,
     /// Editable anchors with incoming and outgoing handles.
@@ -51,6 +55,10 @@ pub mod overlay_tokens {
     pub const HANDLE_WIDTH: f64 = 1.0;
     /// Selection outline color, in sRGB.
     pub const SELECTION: [u8; 3] = [64, 156, 255];
+    /// Lines that show what is lined up, in sRGB.
+    pub const GUIDE: [u8; 3] = [255, 64, 129];
+    /// Side of a resize handle in screen pixels.
+    pub const RESIZE: f64 = 8.0;
     /// Selection outline width.
     pub const SELECTION_WIDTH: f64 = 2.0;
 }
@@ -780,6 +788,37 @@ pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay
             peniko::Color::from_rgb8(r, g, b),
             None,
             &screen_rect(bounds),
+        );
+    }
+    if let Some(area) = overlay.handles {
+        let area = screen_rect(area);
+        let ink = peniko::Color::from_rgb8(r, g, b);
+        if !overlay.others.is_empty() {
+            let line = Stroke::new(overlay_tokens::HANDLE_WIDTH);
+            scene.stroke(&line, Affine::IDENTITY, ink, None, &area);
+        }
+        for (x, y) in [
+            (area.x0, area.y0),
+            (area.x1, area.y0),
+            (area.x0, area.y1),
+            (area.x1, area.y1),
+        ] {
+            let half = overlay_tokens::RESIZE / 2.0;
+            let square = vello::kurbo::Rect::new(x - half, y - half, x + half, y + half);
+            let white = peniko::Color::WHITE;
+            scene.fill(Fill::NonZero, Affine::IDENTITY, white, None, &square);
+            let line = Stroke::new(overlay_tokens::HANDLE_WIDTH * 1.5);
+            scene.stroke(&line, Affine::IDENTITY, ink, None, &square);
+        }
+    }
+    let [guide_r, guide_g, guide_b] = overlay_tokens::GUIDE;
+    for (from, to) in &overlay.guides {
+        scene.stroke(
+            &Stroke::new(overlay_tokens::HANDLE_WIDTH),
+            Affine::IDENTITY,
+            peniko::Color::from_rgb8(guide_r, guide_g, guide_b),
+            None,
+            &vello::kurbo::Line::new(view.to_screen(from.0, from.1), view.to_screen(to.0, to.1)),
         );
     }
     if let Some(area) = overlay.selection_box {

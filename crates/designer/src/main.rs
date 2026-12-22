@@ -41,6 +41,8 @@ mod text_measurer;
 mod theme;
 #[cfg(any(windows, test))]
 mod timeline;
+#[cfg(any(windows, test))]
+mod transform;
 
 #[cfg(windows)]
 mod accessibility;
@@ -328,6 +330,9 @@ mod app {
                     KeyBinding::new("ctrl-alt-k", shell::CreateComponent, context),
                     KeyBinding::new("ctrl-a", shell::SelectAll, context),
                     KeyBinding::new("ctrl-d", shell::DuplicateSelection, context),
+                    KeyBinding::new("ctrl-c", shell::Copy, context),
+                    KeyBinding::new("ctrl-x", shell::Cut, context),
+                    KeyBinding::new("ctrl-v", shell::Paste, context),
                     KeyBinding::new("ctrl-g", shell::GroupSelection, context),
                     KeyBinding::new("ctrl-shift-g", shell::UngroupSelection, context),
                     KeyBinding::new("f2", shell::RenameLayer, context),
@@ -342,6 +347,9 @@ mod app {
                         "shift-a",
                         "ctrl-a",
                         "ctrl-d",
+                        "ctrl-c",
+                        "ctrl-x",
+                        "ctrl-v",
                     ]
                     .map(|key| KeyBinding::new(key, gpui::NoAction, Some("TextField"))),
                 );

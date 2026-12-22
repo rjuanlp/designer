@@ -12,7 +12,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::dsg::write_atomic;
+use crate::{dsg::write_atomic, language::Language};
 
 /// File name inside the data directory.
 pub const FILE_NAME: &str = "preferences.json";
@@ -168,6 +168,9 @@ pub struct Preferences {
     /// Color family.
     #[serde(default)]
     pub accent: Accent,
+    /// Language of the interface.
+    #[serde(default)]
+    pub language: Language,
     /// Position of the floating tool bar.
     #[serde(default)]
     pub toolbar: ToolbarPlace,
@@ -194,6 +197,7 @@ impl Default for Preferences {
             version: VERSION,
             theme: Theme::Dark,
             accent: Accent::Plum,
+            language: Language::Spanish,
             toolbar: ToolbarPlace::default(),
             timeline_open: false,
             components_open: false,

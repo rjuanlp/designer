@@ -380,7 +380,7 @@ fn figma_import_preserves_style_and_clamps() {
             .report
             .warnings
             .iter()
-            .any(|w| w.detail.contains("clamped"))
+            .any(|w| w.detail.contains("se limitó a"))
     );
 }
 impl TextMeasurer for Measure {

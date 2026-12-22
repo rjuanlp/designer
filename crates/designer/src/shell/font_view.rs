@@ -124,8 +124,8 @@ impl Shell {
             let page = self.session.document().page(page);
             let page = page
                 .filter(|page| page.node(id).is_some())
-                .ok_or_else(|| strings::FONT_LAYER_GONE.to_owned())?;
-            operations.push(family(page, id).map_err(|()| strings::INVALID_PROPERTY.to_owned())?);
+                .ok_or_else(|| strings::font_layer_gone().to_owned())?;
+            operations.push(family(page, id).map_err(|()| strings::invalid_property().to_owned())?);
         }
         self.session
             .apply(&operations)
@@ -197,7 +197,7 @@ impl Shell {
                     .collect()
             })
             .unwrap_or_default();
-        list = list.child(muted(strings::FONTS_LOCAL, palette));
+        list = list.child(muted(strings::fonts_local(), palette));
         for (index, family) in local.into_iter().enumerate() {
             let chosen = family.clone();
             list = list.child(row(("font-local", index), family, String::new()).on_click(
@@ -207,7 +207,7 @@ impl Shell {
         list = list.child(muted(strings::FONTS_ONLINE, palette));
         match &self.catalog {
             Catalog::Idle | Catalog::Loading => {
-                list = list.child(muted(strings::CATALOG_LOADING, palette));
+                list = list.child(muted(strings::catalog_loading(), palette));
             }
             Catalog::Failed(error) => {
                 list = list.child(muted(strings::catalog_failed(error), palette));
@@ -215,7 +215,7 @@ impl Shell {
             Catalog::Ready(families) => {
                 let found = font_catalog::search(families, &query, CATALOG_ROWS);
                 if found.is_empty() {
-                    list = list.child(muted(strings::NO_FONTS_FOUND, palette));
+                    list = list.child(muted(strings::no_fonts_found(), palette));
                 }
                 for (index, family) in found.into_iter().enumerate() {
                     let chosen = family.clone();

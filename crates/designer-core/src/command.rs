@@ -346,6 +346,19 @@ pub enum Operation {
         #[serde(default)]
         dy: f64,
     },
+    /// Add a whole tree of nodes as the topmost child of `parent`, or of the
+    /// page. Every node gets a new identifier. Main components become plain
+    /// frames; instances of components and links to styles that this document
+    /// does not have become plain content. Images must be registered before.
+    InsertNode {
+        /// Target page.
+        page: PageId,
+        /// Parent node, or `None` for a top-level node.
+        #[serde(default)]
+        parent: Option<NodeId>,
+        /// The tree. Its bounds are relative to the parent's origin.
+        node: Box<Node>,
+    },
     /// Delete a node, its descendants and their animation tracks.
     DeleteNode {
         /// Target page.
@@ -784,6 +797,23 @@ pub(crate) fn strip_mains(node: &mut Node) {
     node.children.iter_mut().for_each(strip_mains);
 }
 
+/// Nodes in a tree.
+fn count(node: &Node) -> u64 {
+    1 + node.children.iter().map(count).sum::<u64>()
+}
+
+/// Check the texts of a tree that comes from outside.
+fn check_tree(node: &Node) -> Result<(), CommandError> {
+    check_text(&node.name, Some(&node.kind))?;
+    node.children.iter().try_for_each(check_tree)
+}
+
+/// Turn an instance and what it holds into plain layers.
+fn unlink(node: &mut Node) {
+    node.component = None;
+    node.children.iter_mut().for_each(unlink);
+}
+
 /// Put `new` right above `id` among its siblings.
 fn insert_after(nodes: &mut Vec<Node>, id: NodeId, new: Node) {
     if let Some(index) = nodes.iter().position(|node| node.id == id) {
@@ -958,6 +988,26 @@ fn converted_path(node: &Node) -> Result<PathData, CommandError> {
 }
 
 impl Document {
+    /// Undo the links of a tree to components and styles that are not here.
+    fn settle_links(&self, node: &mut Node) {
+        if let Some(ComponentRole::Instance { main, .. }) = &node.component {
+            let known = self.pages.iter().any(|page| {
+                let main = page.node(*main).and_then(|node| node.component.as_ref());
+                matches!(main, Some(ComponentRole::Main { .. }))
+            });
+            if !known {
+                unlink(node);
+            }
+        }
+        let colors = |id: &crate::StyleId| self.styles.colors.contains_key(id);
+        node.styles.fill = node.styles.fill.filter(colors);
+        node.styles.stroke = node.styles.stroke.filter(colors);
+        node.styles.text = (node.styles.text).filter(|id| self.styles.texts.contains_key(id));
+        for child in &mut node.children {
+            self.settle_links(child);
+        }
+    }
+
     fn apply(
         &mut self,
         operation: &Operation,
@@ -1175,6 +1225,29 @@ impl Document {
                 insert_after(&mut page.nodes, *node, copy);
                 page.animation.copy_nodes(&ids, (*dx, *dy));
                 self.next_node_id = next;
+            }
+            Operation::InsertNode { page, parent, node } => {
+                check_tree(node)?;
+                let mut next = self.next_node_id;
+                next.checked_add(count(node))
+                    .ok_or(CommandError::OutOfIdentifiers)?;
+                let mut copy = crate::components::duplicate(node, &mut next);
+                strip_mains(&mut copy);
+                self.settle_links(&mut copy);
+                let id = copy.id;
+                let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
+                match parent {
+                    Some(parent) => {
+                        let target = page.node_mut(*parent).ok_or(UnknownNode(*parent))?;
+                        if !matches!(target.kind, NodeKind::Frame { .. } | NodeKind::Group) {
+                            return Err(CommandError::WrongNodeKind(*parent));
+                        }
+                        target.children.push(copy);
+                    }
+                    None => page.nodes.push(copy),
+                }
+                self.next_node_id = next;
+                affected.push(id);
             }
             Operation::DeleteNode { page, node } => {
                 let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
@@ -1590,6 +1663,11 @@ impl Document {
                 parent: Some(parent),
                 ..
             }
+            | Operation::InsertNode {
+                page,
+                parent: Some(parent),
+                ..
+            }
             | Operation::AddInstance {
                 page,
                 parent: Some(parent),
@@ -1988,7 +2066,8 @@ impl Document {
 
     /// Move nodes of a draft made by [`Self::transact`] to other places,
     /// without the work of a transaction. Only for showing a drag: it does
-    /// nothing and returns false unless each operation just moves a node
+    /// nothing and returns false unless each operation just moves a node, or
+    /// resizes one that holds nothing, and
     /// that no layout, group or component depends on, so the result is what
     /// the transaction would give.
     pub fn shift(&mut self, operations: &[Operation]) -> bool {
@@ -2013,7 +2092,9 @@ impl Document {
             bounds.is_valid()
                 && !node.locked
                 && node.component.is_none()
-                && (node.bounds.width, node.bounds.height) == (bounds.width, bounds.height)
+                && ((node.bounds.width, node.bounds.height) == (bounds.width, bounds.height)
+                    || (node.children.is_empty()
+                        && !matches!(node.kind, NodeKind::Text { .. } | NodeKind::Group)))
         });
         if !shifts {
             return false;
@@ -2094,6 +2175,7 @@ impl Operation {
         "reorder_page",
         "set_page_background",
         "set_gradient",
+        "insert_node",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
     pub fn discriminator(&self) -> &'static str {
@@ -2101,6 +2183,7 @@ impl Operation {
             Self::AddPage { .. } => "add_page",
             Self::DeletePage { .. } => "delete_page",
             Self::DuplicateNode { .. } => "duplicate_node",
+            Self::InsertNode { .. } => "insert_node",
             Self::MoveNode { .. } => "move_node",
             Self::GroupNodes { .. } => "group_nodes",
             Self::UngroupNode { .. } => "ungroup_node",

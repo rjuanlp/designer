@@ -160,7 +160,7 @@ impl Shell {
                     .child(icon_image(Icon::ChevronDown, band.text).size(px(metrics::ICON_SMALL)))
                     // Nor should it show over the window it opens.
                     .when(self.dialog.is_none(), |this| {
-                        this.tooltip(tooltip(strings::OPEN_DOCUMENTS, palette))
+                        this.tooltip(tooltip(strings::open_documents(), palette))
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_dialog(Dialog::Documents, window, cx);
@@ -183,7 +183,7 @@ impl Shell {
                     .child(icon_image(Icon::ChevronDown, band.text).size(px(metrics::ICON_SMALL)))
                     // It would cover the open menu.
                     .when(!self.file_menu, |this| {
-                        this.tooltip(tooltip(strings::FILE_MENU, palette))
+                        this.tooltip(tooltip(strings::file_menu(), palette))
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.file_menu = !this.file_menu;
@@ -203,7 +203,7 @@ impl Shell {
             .child(command(
                 "undo",
                 Icon::Undo,
-                strings::UNDO,
+                strings::undo(),
                 self.session.can_undo(),
                 &band,
                 cx.listener(|this, _, window, cx| this.undo(&Undo, window, cx)),
@@ -211,7 +211,7 @@ impl Shell {
             .child(command(
                 "redo",
                 Icon::Redo,
-                strings::REDO,
+                strings::redo(),
                 self.session.can_redo(),
                 &band,
                 cx.listener(|this, _, window, cx| this.redo(&Redo, window, cx)),
@@ -311,7 +311,7 @@ impl Shell {
         }
         let location = match self.session.path() {
             Some(path) => path.display().to_string(),
-            None => strings::NOT_SAVED_YET.to_owned(),
+            None => strings::not_saved_yet().to_owned(),
         };
         let unsaved = self.session.is_dirty() || self.session.path().is_none();
         let item = |id: &'static str, icon: Icon, label: &'static str, keys: &'static str| {
@@ -336,7 +336,7 @@ impl Shell {
             .bg(rgb(palette.raised))
             .shadow(vec![raised_shadow(palette, 1.5)])
             .child(if unsaved {
-                item("save", Icon::Save, strings::SAVE, "Ctrl+S")
+                item("save", Icon::Save, strings::save(), "Ctrl+S")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.file_menu = false;
                         this.save(&Save, window, cx);
@@ -345,15 +345,15 @@ impl Shell {
             } else {
                 div()
                     .opacity(0.45)
-                    .child(item("save", Icon::Save, strings::SAVE, "Ctrl+S").tab_stop(false))
+                    .child(item("save", Icon::Save, strings::save(), "Ctrl+S").tab_stop(false))
                     .into_any_element()
             })
             .child(
                 item(
                     "save-as",
                     Icon::SaveAs,
-                    strings::SAVE_AS,
-                    strings::SAVE_AS_KEYS,
+                    strings::save_as(),
+                    strings::save_as_keys(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.file_menu = false;

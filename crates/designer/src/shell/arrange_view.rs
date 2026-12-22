@@ -67,7 +67,7 @@ impl Shell {
                 );
             }
             None => {
-                self.status = Some(strings::INVALID_PROPERTY.into());
+                self.status = Some(strings::invalid_property().into());
                 cx.notify();
             }
         }
@@ -123,12 +123,20 @@ impl Shell {
         }
         let row = || div().flex().items_center().gap(px(2.0));
         let aligns = [
-            (Align::Left, Icon::LayersLeft, strings::ALIGN_LEFT),
-            (Align::CenterX, Icon::LayersCenterX, strings::ALIGN_CENTER_X),
-            (Align::Right, Icon::LayersRight, strings::ALIGN_RIGHT),
-            (Align::Top, Icon::LayersTop, strings::ALIGN_TOP),
-            (Align::CenterY, Icon::LayersCenterY, strings::ALIGN_CENTER_Y),
-            (Align::Bottom, Icon::LayersBottom, strings::ALIGN_BOTTOM),
+            (Align::Left, Icon::LayersLeft, strings::align_left()),
+            (
+                Align::CenterX,
+                Icon::LayersCenterX,
+                strings::align_center_x(),
+            ),
+            (Align::Right, Icon::LayersRight, strings::align_right()),
+            (Align::Top, Icon::LayersTop, strings::align_top()),
+            (
+                Align::CenterY,
+                Icon::LayersCenterY,
+                strings::align_center_y(),
+            ),
+            (Align::Bottom, Icon::LayersBottom, strings::align_bottom()),
         ];
         let aligns = row()
             .justify_between()
@@ -147,8 +155,8 @@ impl Shell {
         let mut rows = vec![aligns.into_any_element()];
         if many {
             let lines = [
-                (Axis::Row, Icon::LineRow, strings::LINE_UP_ROW),
-                (Axis::Column, Icon::LineColumn, strings::LINE_UP_COLUMN),
+                (Axis::Row, Icon::LineRow, strings::line_up_row()),
+                (Axis::Column, Icon::LineColumn, strings::line_up_column()),
             ]
             .map(|(axis, icon, label)| {
                 command(
@@ -164,8 +172,8 @@ impl Shell {
                 )
             });
             let spreads = [
-                (Axis::Row, Icon::SpreadX, strings::SPREAD_X),
-                (Axis::Column, Icon::SpreadY, strings::SPREAD_Y),
+                (Axis::Row, Icon::SpreadX, strings::spread_x()),
+                (Axis::Column, Icon::SpreadY, strings::spread_y()),
             ]
             .map(|(axis, icon, label)| {
                 command(
@@ -192,9 +200,9 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(metrics::SPACE_S))
-                    .tooltip(tooltip(strings::ARRANGE_GAP_HINT, palette))
+                    .tooltip(tooltip(strings::arrange_gap_hint(), palette))
                     .child(
-                        muted(strings::ARRANGE_GAP, palette)
+                        muted(strings::arrange_gap(), palette)
                             .flex_1()
                             .text_size(px(metrics::TEXT_S)),
                     )
@@ -203,7 +211,7 @@ impl Shell {
             }));
         }
         Some(inspector_view::section(
-            strings::ARRANGE,
+            strings::arrange(),
             None,
             rows,
             palette,

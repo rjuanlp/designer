@@ -671,7 +671,7 @@ impl Shell {
     }
 
     fn refuse_value(&mut self, cx: &mut Context<Self>) {
-        self.status = Some(strings::INVALID_PROPERTY.into());
+        self.status = Some(strings::invalid_property().into());
         cx.notify();
     }
 
@@ -917,7 +917,7 @@ impl Shell {
             Paint::Gradient(gradient) => Some(gradient.kind),
         };
         let kinds = [
-            (None, Icon::FillSolid, strings::FILL_SOLID),
+            (None, Icon::FillSolid, strings::fill_solid()),
             (
                 Some(GradientKind::Linear),
                 Icon::GradientLinear,
@@ -1109,7 +1109,7 @@ impl Shell {
             .relative()
             .h(px(height))
             .cursor(gpui::CursorStyle::Crosshair)
-            .tooltip(tooltip(strings::GRADIENT_ADD_HERE, palette))
+            .tooltip(tooltip(strings::gradient_add_here(), palette))
             .child(framed(palette).child(paint_sample(
                 gradient.first_color(),
                 Some(sample),
@@ -1143,7 +1143,7 @@ impl Shell {
             .child(command(
                 "gradient-add",
                 Icon::Plus,
-                strings::GRADIENT_ADD,
+                strings::gradient_add(),
                 count < MAX_GRADIENT_STOPS,
                 palette,
                 cx.listener(|this, _, _, cx| this.add_gradient_color(cx)),
@@ -1151,7 +1151,7 @@ impl Shell {
             .child(command(
                 "gradient-remove",
                 Icon::Trash,
-                strings::GRADIENT_REMOVE,
+                strings::gradient_remove(),
                 count > 2,
                 palette,
                 cx.listener(|this, _, _, cx| this.remove_gradient_color(cx)),
@@ -1188,7 +1188,7 @@ impl Shell {
             .border_color(rgb(palette.border))
             .bg(rgb(palette.well))
             .cursor_pointer()
-            .tooltip(tooltip(strings::GRADIENT_ANGLE, palette))
+            .tooltip(tooltip(strings::gradient_angle(), palette))
             .child(Self::part_area(picker, Part::Angle))
             .child(
                 div()
@@ -1291,7 +1291,7 @@ impl Shell {
                     .relative()
                     .h(px(BAR))
                     .cursor(gpui::CursorStyle::Crosshair)
-                    .tooltip(tooltip(strings::COLOR_OPACITY, palette))
+                    .tooltip(tooltip(strings::color_opacity(), palette))
                     .child(framed(palette).child(paint_sample(color, Some(fade), CELL, palette)))
                     .child(Self::part_area(picker, Part::Alpha))
                     .child(mark(f64::from(color.a) / 255.0, 0.5, opaque))
@@ -1371,7 +1371,7 @@ impl Shell {
         let mut groups = vec![group(None, None, plain("base-color", base.to_vec(), cx))];
         if !picker.used.is_empty() {
             let items = plain("used-color", picker.used.clone(), cx);
-            groups.push(group(Some(strings::PAGE_COLORS), None, items));
+            groups.push(group(Some(strings::page_colors()), None, items));
         }
         if !matches!(picker.target, PickTarget::Style(_)) {
             let saved = self.session.document().styles.colors.iter();
@@ -1392,12 +1392,12 @@ impl Shell {
             let save = command(
                 "save-color",
                 Icon::Plus,
-                strings::SAVE_COLOR,
+                strings::save_color(),
                 true,
                 palette,
                 cx.listener(|this, _, _, cx| this.save_color(cx)),
             );
-            groups.push(group(Some(strings::SAVED_COLORS), Some(save), items));
+            groups.push(group(Some(strings::saved_colors()), Some(save), items));
         }
         groups
     }

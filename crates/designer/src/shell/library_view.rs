@@ -120,7 +120,7 @@ impl Shell {
                 StyleField::Color => match crate::inspector::parse_color(text) {
                     Some(c) => color = c,
                     None => {
-                        self.status = Some(strings::INVALID_PROPERTY.into());
+                        self.status = Some(strings::invalid_property().into());
                         cx.notify();
                         return style.color.hex();
                     }
@@ -191,9 +191,9 @@ impl Shell {
         let open = self.components_open;
         let height = self.panel_size(panels::Panel::Components, window);
         let label = if open {
-            strings::HIDE_COMPONENTS
+            strings::hide_components()
         } else {
-            strings::SHOW_COMPONENTS
+            strings::show_components()
         };
         let components = div()
             .relative()
@@ -225,7 +225,7 @@ impl Shell {
                         div()
                             .flex_1()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(strings::COMPONENTS),
+                            .child(strings::components()),
                     )
                     .child(icon_image(
                         if open {
@@ -307,13 +307,13 @@ impl Shell {
             .pb(px(metrics::SPACE_M));
         if mains.is_empty() && document.styles.is_empty() && instances.is_empty() {
             return frame
-                .child(div().child(strings::LIBRARY_EMPTY))
-                .child(muted(strings::LIBRARY_EMPTY_HINT, palette));
+                .child(div().child(strings::library_empty()))
+                .child(muted(strings::library_empty_hint(), palette));
         }
 
-        frame = frame.child(heading(strings::LIBRARY_COMPONENTS));
+        frame = frame.child(heading(strings::library_components()));
         if mains.is_empty() {
-            frame = frame.child(muted(strings::LIBRARY_NO_COMPONENTS, palette));
+            frame = frame.child(muted(strings::library_no_components(), palette));
         }
         for (index, (page, main)) in mains.iter().enumerate() {
             let (page, id) = (*page, main.id);
@@ -335,7 +335,7 @@ impl Shell {
                     .child(command(
                         ("library-go", index as u64),
                         Icon::GoToMain,
-                        strings::GO_TO_LAYER,
+                        strings::go_to_layer(),
                         true,
                         palette,
                         cx.listener(move |this, _, _, cx| this.reveal(page, id, cx)),
@@ -343,7 +343,7 @@ impl Shell {
                     .child(command(
                         ("library-instance", index as u64),
                         Icon::InstanceAdd,
-                        strings::INSERT_INSTANCE,
+                        strings::insert_instance(),
                         true,
                         palette,
                         cx.listener(move |this, _, _, cx| this.insert_instance(id, cx)),
@@ -351,9 +351,9 @@ impl Shell {
             );
         }
 
-        frame = frame.child(heading(strings::LIBRARY_COLORS));
+        frame = frame.child(heading(strings::library_colors()));
         if document.styles.colors.is_empty() {
-            frame = frame.child(muted(strings::LIBRARY_NO_COLORS, palette));
+            frame = frame.child(muted(strings::library_no_colors(), palette));
         }
         let field = |id: StyleId, kind: StyleField| {
             self.style_fields
@@ -372,7 +372,7 @@ impl Shell {
                             .occlude()
                             .cursor_pointer()
                             .hover(|style| style.border_color(rgb(palette.accent)))
-                            .tooltip(tooltip(strings::OPEN_PALETTE, palette))
+                            .tooltip(tooltip(strings::open_palette(), palette))
                             .on_click(cx.listener(
                                 move |this, event: &gpui::ClickEvent, window, cx| {
                                     let target = color_view::PickTarget::Style(id);
@@ -392,7 +392,7 @@ impl Shell {
                     .child(command(
                         ("delete-style", id.0),
                         Icon::Trash,
-                        strings::DELETE_STYLE,
+                        strings::delete_style(),
                         true,
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -402,9 +402,9 @@ impl Shell {
             );
         }
 
-        frame = frame.child(heading(strings::LIBRARY_TEXTS));
+        frame = frame.child(heading(strings::library_texts()));
         if document.styles.texts.is_empty() {
-            frame = frame.child(muted(strings::LIBRARY_NO_TEXTS, palette));
+            frame = frame.child(muted(strings::library_no_texts(), palette));
         }
         let selected_text = self
             .selection
@@ -438,7 +438,7 @@ impl Shell {
                     .child(command(
                         ("text-style-update", id.0),
                         Icon::Pencil,
-                        strings::UPDATE_TEXT_STYLE,
+                        strings::update_text_style(),
                         from_selection.is_some(),
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -457,7 +457,7 @@ impl Shell {
                     .child(command(
                         ("delete-style", id.0),
                         Icon::Trash,
-                        strings::DELETE_STYLE,
+                        strings::delete_style(),
                         true,
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -473,8 +473,8 @@ impl Shell {
             .collect();
         if !missing.is_empty() {
             frame = frame
-                .child(heading(strings::LIBRARY_MISSING))
-                .child(muted(strings::LIBRARY_MISSING_HINT, palette));
+                .child(heading(strings::library_missing()))
+                .child(muted(strings::library_missing_hint(), palette));
             for (index, info) in missing.into_iter().enumerate() {
                 let (page, id) = (info.page, info.id);
                 frame = frame.child(
@@ -484,7 +484,7 @@ impl Shell {
                         .child(command(
                             ("missing-go", index as u64),
                             Icon::GoToMain,
-                            strings::GO_TO_LAYER,
+                            strings::go_to_layer(),
                             true,
                             palette,
                             cx.listener(move |this, _, _, cx| this.reveal(page, id, cx)),
@@ -492,7 +492,7 @@ impl Shell {
                         .child(command(
                             ("missing-detach", index as u64),
                             Icon::Detach,
-                            strings::DETACH_INSTANCE,
+                            strings::detach_instance(),
                             true,
                             palette,
                             cx.listener(move |this, _, _, cx| {
@@ -508,7 +508,7 @@ impl Shell {
 
         let changed: Vec<&InstanceInfo> = instances.iter().filter(|i| i.overrides > 0).collect();
         if !changed.is_empty() {
-            frame = frame.child(heading(strings::LIBRARY_OVERRIDES));
+            frame = frame.child(heading(strings::library_overrides()));
             for (index, info) in changed.into_iter().enumerate() {
                 let (page, id) = (info.page, info.id);
                 frame = frame.child(
@@ -518,7 +518,7 @@ impl Shell {
                         .child(command(
                             ("override-go", index as u64),
                             Icon::GoToMain,
-                            strings::GO_TO_LAYER,
+                            strings::go_to_layer(),
                             true,
                             palette,
                             cx.listener(move |this, _, _, cx| this.reveal(page, id, cx)),
@@ -526,7 +526,7 @@ impl Shell {
                         .child(command(
                             ("override-reset", index as u64),
                             Icon::Reset,
-                            strings::RESET_OVERRIDES,
+                            strings::reset_overrides(),
                             true,
                             palette,
                             cx.listener(move |this, _, _, cx| {

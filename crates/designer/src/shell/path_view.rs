@@ -18,7 +18,7 @@ impl Shell {
             && self
                 .status
                 .as_ref()
-                .is_some_and(|status| AsRef::<str>::as_ref(status) == strings::PATH_HINT)
+                .is_some_and(|status| AsRef::<str>::as_ref(status) == strings::path_hint())
         {
             self.status = None;
         }
@@ -26,7 +26,7 @@ impl Shell {
     pub(super) fn discard_paths(&mut self) {
         self.leave_path_edit();
         if !self.pen.anchors.is_empty() {
-            self.status = Some(strings::PEN_DISCARDED.into());
+            self.status = Some(strings::pen_discarded().into());
         }
         self.pen = Draft::default();
         self.preview = None;
@@ -62,7 +62,7 @@ impl Shell {
             origin: (bounds.x - node.bounds.x, bounds.y - node.bounds.y),
         });
         self.drag = None;
-        self.status = Some(strings::PATH_HINT.into());
+        self.status = Some(strings::path_hint().into());
     }
     fn commit_pen(&mut self, cx: &mut Context<Self>) {
         let ops = self.session.document().page(self.page).and_then(|p| {
@@ -115,7 +115,7 @@ impl Shell {
                     .selection
                     .is_some_and(|node| self.shape_key_at_playhead(node)))
         {
-            self.status = Some(strings::ANIMATION_EDIT_HINT.into());
+            self.status = Some(strings::animation_edit_hint().into());
             return;
         }
         if self.tool == Tool::Pen {
@@ -138,7 +138,7 @@ impl Shell {
             return true;
         };
         if crate::path_edit::has_morph(page, edit.node) {
-            self.status = Some(strings::PATH_TOPOLOGY.into());
+            self.status = Some(strings::path_topology().into());
         } else if edit.draft.anchors.len() > 2
             && let Some(i) = edit.selected.take()
         {

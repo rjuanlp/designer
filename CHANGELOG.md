@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Fix the access violation when closing with unsaved changes and discarding
+  them.
+- Resize layers on the canvas by their corners and edges, several at once.
+  Shift keeps the proportions and Alt resizes from the center.
+- Line up layers with the ones beside them and their frame while dragging, with
+  the distance between them. Ctrl turns it off and Shift keeps to one axis.
+- Copy, cut and paste layers (Ctrl+C, Ctrl+X, Ctrl+V), also between pages,
+  documents and windows, with their images and fonts. Animation is not copied.
+  New MCP operation `insert_node`.
+- Choose Spanish or English for the interface in the settings. Import warnings
+  follow it too.
+
 ## 0.1.0-preview.3 — 2026-12-22
 
 - Redesign the interface around three modes, Diseñar, Animar and Prototipar,

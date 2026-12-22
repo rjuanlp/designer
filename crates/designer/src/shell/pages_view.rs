@@ -75,7 +75,7 @@ impl Shell {
         match self.session.apply(&[Operation::DeletePage { page }]) {
             Ok(_) => {
                 self.select_page(next, cx);
-                self.status = Some(strings::PAGE_DELETED.into());
+                self.status = Some(strings::page_deleted().into());
             }
             Err(error) => self.status = Some(strings::change_failed(&error).into()),
         }
@@ -223,14 +223,14 @@ impl Shell {
                     .pr(px(metrics::SPACE_XS))
                     .border_b_1()
                     .border_color(rgb(palette.border))
-                    .child(section_title(strings::PAGES, palette))
+                    .child(section_title(strings::pages(), palette))
                     .child(
                         div()
                             .flex()
                             .child(command(
                                 "page-add",
                                 Icon::Plus,
-                                strings::ADD_PAGE,
+                                strings::add_page(),
                                 true,
                                 palette,
                                 cx.listener(|this, _, _, cx| this.add_page(cx)),
@@ -238,7 +238,7 @@ impl Shell {
                             .child(command(
                                 "page-delete",
                                 Icon::Trash,
-                                strings::DELETE_PAGE,
+                                strings::delete_page(),
                                 several,
                                 palette,
                                 cx.listener(|this, _, _, cx| this.delete_page(cx)),
@@ -364,7 +364,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (page, at) = self.page_menu?;
-        let new = MenuItem::new(Icon::Plus, strings::ADD_PAGE, "", |this, _, cx| {
+        let new = MenuItem::new(Icon::Plus, strings::add_page(), "", |this, _, cx| {
             this.add_page(cx);
         });
         let index = page.and_then(|page| self.page_index(page));
@@ -376,7 +376,7 @@ impl Shell {
         if index > 0 {
             order.push(MenuItem::new(
                 Icon::ArrowUp,
-                strings::MOVE_PAGE_UP,
+                strings::move_page_up(),
                 "",
                 move |this, _, cx| this.move_page(id, index - 1, cx),
             ));
@@ -384,7 +384,7 @@ impl Shell {
         if index + 1 < count {
             order.push(MenuItem::new(
                 Icon::ArrowDown,
-                strings::MOVE_PAGE_DOWN,
+                strings::move_page_down(),
                 "",
                 move |this, _, cx| this.move_page(id, index + 1, cx),
             ));
@@ -393,7 +393,7 @@ impl Shell {
         if count > 1 {
             delete.push(MenuItem::new(
                 Icon::Trash,
-                strings::DELETE,
+                strings::delete(),
                 "",
                 |this, _, cx| this.delete_page(cx),
             ));
@@ -402,7 +402,7 @@ impl Shell {
             vec![
                 MenuItem::new(
                     Icon::Pencil,
-                    strings::RENAME,
+                    strings::rename(),
                     "",
                     move |this, window, cx| {
                         this.rename_page(id, window, cx);
@@ -410,7 +410,7 @@ impl Shell {
                 ),
                 MenuItem::new(
                     Icon::Duplicate,
-                    strings::DUPLICATE,
+                    strings::duplicate(),
                     "",
                     move |this, _, cx| this.duplicate_page(id, cx),
                 ),
@@ -419,7 +419,7 @@ impl Shell {
             order,
             vec![MenuItem::new(
                 Icon::FillAdd,
-                strings::CANVAS_COLOR,
+                strings::canvas_color(),
                 "",
                 |this, window, cx| this.edit_canvas_color(window, cx),
             )],
