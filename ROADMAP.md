@@ -15,6 +15,25 @@ effects, drag reordering in auto layout, interactions from any state, tests on o
 binary .fig compatibility is planned. [Features](replica/features.csv) has the
 status in detail.
 
+## What makes it an alpha
+
+Agreed with the project owner on 2026-12-22. Until then releases are previews.
+An alpha is for real work: someone else can make a design from start to finish,
+take it out of the program and not lose it. None of this is done yet.
+
+1. Export to PNG, and to SVG if possible.
+2. Shadows and rotation, also when importing from Figma.
+3. A promise that files saved in the alpha open in every later version, with
+   real files of each version kept as tests.
+4. Tried on at least three more computers, with different graphics cards and
+   display scales.
+5. Three to five designers make a whole screen without help, with no unexpected
+   exits and no lost work.
+
+They are done in that order, and then comes `0.1.0-alpha.1`. Blur, masks,
+several fills, combining shapes, replacing GPUI and signing the executable can
+wait for the beta, which has everything planned and only gets fixes.
+
 ## Long-term goals
 
 Wanted by the project owner; not scheduled and nothing of it is built.
