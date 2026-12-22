@@ -13,9 +13,6 @@ pub(crate) const A11Y_TOOLBAR_GROUP: u64 = 104;
 pub(crate) const A11Y_NAV_BASE: u64 = 1_000;
 pub(crate) const A11Y_TOOL_BASE: u64 = 2_000;
 pub(crate) const A11Y_LAYER_BASE: u64 = 1 << 32;
-/// Stable note identity.
-pub(crate) const A11Y_NOTE: u64 = 105;
-
 /// Stable time identity.
 pub(crate) const A11Y_TIME: u64 = 120;
 
@@ -63,6 +60,9 @@ pub(crate) const A11Y_SAMPLE: u64 = 3013;
 
 /// Stable timeline identity.
 pub(crate) const A11Y_TIMELINE: u64 = 3020;
+
+/// Stable components panel identity.
+pub(crate) const A11Y_COMPONENTS: u64 = 3022;
 
 /// Stable play identity.
 pub(crate) const A11Y_PLAY: u64 = 3021;
@@ -126,6 +126,7 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) bounds: A11yRect,
     pub(crate) focus: A11yNodeId,
     pub(crate) dark: bool,
+    pub(crate) components: bool,
     pub(crate) timeline: bool,
     pub(crate) timeline_state: Option<(
         crate::timeline::Channel,
@@ -160,6 +161,7 @@ impl A11ySnapshot<'_> {
             bounds,
             focus,
             dark,
+            components,
             timeline,
             timeline_state,
             playing,
@@ -184,6 +186,7 @@ impl A11ySnapshot<'_> {
             bounds,
             focus,
             dark,
+            components,
             timeline,
             timeline_state,
             playing,
@@ -212,6 +215,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         bounds,
         focus,
         dark,
+        components,
         timeline,
         timeline_state,
         playing,
@@ -340,6 +344,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             (A11Y_SAMPLE, strings::OPEN_SAMPLE, true, None),
         ]),
         Screen::Design => {
+            controls.push((A11Y_COMPONENTS, strings::COMPONENTS, true, Some(components)));
             controls.push((A11Y_TIMELINE, strings::TIMELINE, true, Some(timeline)));
             if timeline {
                 controls.push((
@@ -540,7 +545,6 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             content_children.push(A11yNodeId(A11Y_IMPORT_SUMMARY));
         }
         Screen::Preferences => controls.push((A11Y_THEME, strings::THEME_DARK, true, Some(dark))),
-        Screen::Components => {}
     }
     for (raw, label, enabled, toggled) in controls {
         let id = A11yNodeId(raw);
@@ -561,12 +565,6 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         }
         nodes.push((id, node));
         content_children.push(id);
-    }
-    if screen == Screen::Components {
-        let mut note = A11yNode::new(A11yRole::Label);
-        note.set_value(strings::LIBRARY_DESCRIPTION);
-        content_children.push(A11yNodeId(A11Y_NOTE));
-        nodes.push((A11yNodeId(A11Y_NOTE), note));
     }
     if let Some(status) = status {
         let mut status_node = A11yNode::new(A11yRole::Status);
@@ -940,6 +938,7 @@ mod tests {
                     A11Y_ZOOM_RESET,
                     A11Y_ZOOM_IN,
                     A11Y_ZOOM_FIT,
+                    A11Y_COMPONENTS,
                     A11Y_TIMELINE,
                     A11Y_PLAY,
                 ],
@@ -950,7 +949,6 @@ mod tests {
             ),
             (Screen::Import, vec![A11Y_IMPORT_PICK, A11Y_IMPORT_APPLY]),
             (Screen::Preferences, vec![A11Y_THEME]),
-            (Screen::Components, vec![]),
         ];
         for (screen, ids) in expected {
             let tree = build_accessibility_tree(snapshot(screen));
@@ -970,6 +968,7 @@ mod tests {
         for (screen, id) in [
             (Screen::Design, A11Y_TOOL_BASE),
             (Screen::Design, A11Y_TIMELINE),
+            (Screen::Design, A11Y_COMPONENTS),
             (Screen::Preferences, A11Y_THEME),
         ] {
             let tree = build_accessibility_tree(snapshot(screen));
@@ -1086,7 +1085,6 @@ mod tests {
             A11Y_STATUS_NODE,
             A11Y_LAYER_LIST,
             A11Y_TOOLBAR_GROUP,
-            A11Y_NOTE,
             A11Y_TIME,
             A11Y_CANVAS,
             A11Y_PANELS,
@@ -1099,6 +1097,7 @@ mod tests {
             A11Y_OPEN,
             A11Y_SAVE_AS,
             A11Y_SAMPLE,
+            A11Y_COMPONENTS,
             A11Y_TIMELINE,
             A11Y_PLAY,
             A11Y_HOVER,
@@ -1140,6 +1139,7 @@ mod tests {
             bounds: A11yRect::new(0.0, 0.0, 800.0, 600.0),
             focus: A11yNodeId(u64::MAX),
             dark: true,
+            components: true,
             timeline: true,
             timeline_state: None,
             playing: false,

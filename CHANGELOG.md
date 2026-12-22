@@ -4,6 +4,8 @@
 
 - Fix Esc, Delete, Backspace and Shift+A doing nothing after a click on the
   canvas: it kept the keyboard focus of a text field even when not typing.
+- Move components and styles from their own screen to a collapsible panel under
+  the properties; `--screen components` is gone.
 - Add, rename (double click) and delete pages, also through MCP as
   `add_page`, `rename_page` and `delete_page`.
 - Resize the page list, the layers panel, the inspector and the timeline by

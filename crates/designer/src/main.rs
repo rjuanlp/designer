@@ -10,7 +10,7 @@
 //! validation remains pending. Per-control bounds are not supplied.
 //!
 //! Launch options, mainly for capturing interface states:
-//! `--size 1440x900`, `--screen documents|design|components|preview|import|preferences`,
+//! `--size 1440x900`, `--screen documents|design|preview|import|preferences`,
 //! `--page N` (zero-based), `--select NODE_ID`, `--panel layers|canvas|inspector`,
 //! `--timeline`, `--light`, `--open FILE.dsg`.
 //!
@@ -176,7 +176,6 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
                 options.screen = match text.as_str() {
                     "documents" => Screen::Documents,
                     "design" => Screen::Design,
-                    "components" => Screen::Components,
                     "preview" => Screen::Preview,
                     "import" => Screen::Import,
                     "preferences" => Screen::Preferences,

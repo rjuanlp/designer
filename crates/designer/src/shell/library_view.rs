@@ -1,5 +1,5 @@
-//! The Components screen (S03): the document's local design system —
-//! components, color and text styles, instances whose main is missing and
+//! The components panel (S03), under the properties: the document's local
+//! design system — components, color and text styles, instances whose main is missing and
 //! instances with overrides.
 use super::*;
 use crate::text_field::view::FieldView;
@@ -57,7 +57,7 @@ fn scan(
 impl Shell {
     /// Keep one name field (and, for colors, one hex field) per style.
     pub(super) fn sync_style_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.screen != Screen::Components {
+        if self.screen != Screen::Design || !self.components_open {
             self.style_fields.clear();
             return;
         }
@@ -102,7 +102,7 @@ impl Shell {
         }
     }
 
-    /// Commit a style name or color typed in the Components screen; returns
+    /// Commit a style name or color typed in the components panel; returns
     /// the value to show.
     fn commit_style_field(
         &mut self,
@@ -160,15 +160,94 @@ impl Shell {
         self.redraw(cx);
     }
 
-    /// Show a layer in the Design screen.
+    /// Select a layer on whichever page it is.
     fn reveal(&mut self, page: PageId, id: NodeId, cx: &mut Context<Self>) {
-        self.page = page;
+        if self.page != page {
+            self.select_page(page, cx);
+        }
+        self.discard_paths();
         self.selection = Some(id);
-        self.select_screen(Screen::Design, cx);
+        self.redraw(cx);
     }
 
-    /// The Components screen.
-    pub(super) fn library(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn toggle_components(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.a11y_focus = A11yNodeId(A11Y_COMPONENTS);
+        self.components_open = !self.components_open;
+        if !self.components_open {
+            // The focus may sit on a control that is about to vanish.
+            window.focus(&self.focus);
+        }
+        self.save_preferences(window);
+        self.redraw(cx);
+    }
+
+    /// The properties with the collapsible components panel below.
+    pub(super) fn inspector_column(
+        &self,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let open = self.components_open;
+        let height = self.panel_size(panels::Panel::Components, window);
+        let label = if open {
+            strings::HIDE_COMPONENTS
+        } else {
+            strings::SHOW_COMPONENTS
+        };
+        let components = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .when(open, |this| this.h(px(height)))
+            .bg(rgb(palette.panel))
+            .border_t_1()
+            .border_color(rgb(palette.border))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .min_h(px(metrics::BAR_HEIGHT))
+                    .pl(px(metrics::SPACE_M))
+                    .pr(px(metrics::SPACE_S))
+                    .child(
+                        div()
+                            .text_size(px(metrics::TEXT_S))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_muted))
+                            .child(strings::COMPONENTS),
+                    )
+                    .child(
+                        icon_button("components-toggle", Icon::Component, label, palette, open)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_components(window, cx);
+                            })),
+                    ),
+            )
+            .when(open, |this| {
+                this.child(
+                    div()
+                        .id("components")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(self.library(palette, cx)),
+                )
+                .child(self.grip(panels::Panel::Components, height, palette, cx))
+            });
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(self.inspector(palette, cx)))
+            .child(components)
+    }
+
+    /// Everything the components panel lists.
+    fn library(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let document = self.session.document();
         let mut mains = Vec::new();
         let mut instances = Vec::new();
@@ -186,7 +265,7 @@ impl Shell {
         };
         let heading = |label: &'static str| {
             div()
-                .pt(px(metrics::SPACE_M))
+                .pt(px(metrics::SPACE_S))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(label)
         };
@@ -198,7 +277,11 @@ impl Shell {
                 .gap(px(metrics::SPACE_S))
                 .py(px(metrics::SPACE_XS))
         };
-        let mut frame = self.page_frame(Screen::Components.label());
+        let mut frame = div()
+            .flex()
+            .flex_col()
+            .px(px(metrics::SPACE_M))
+            .pb(px(metrics::SPACE_M));
         if mains.is_empty() && document.styles.is_empty() && instances.is_empty() {
             return frame
                 .child(div().child(strings::LIBRARY_EMPTY))
@@ -240,10 +323,7 @@ impl Shell {
                         strings::INSERT_INSTANCE,
                         true,
                         palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.select_screen(Screen::Design, cx);
-                            this.insert_instance(id, cx);
-                        }),
+                        cx.listener(move |this, _, _, cx| this.insert_instance(id, cx)),
                     )),
             );
         }
@@ -274,8 +354,11 @@ impl Shell {
                                 | (u32::from(c.g) << 8)
                                 | u32::from(c.b))),
                     )
-                    .children(field(id, StyleField::Name).map(|v| div().w(px(180.0)).child(v)))
-                    .children(field(id, StyleField::Color).map(|v| div().w(px(100.0)).child(v)))
+                    .children(
+                        field(id, StyleField::Name)
+                            .map(|v| div().flex_1().min_w(px(88.0)).child(v)),
+                    )
+                    .children(field(id, StyleField::Color).map(|v| div().w(px(84.0)).child(v)))
                     .child(muted(
                         strings::style_usage(usage.get(&id).copied().unwrap_or(0)),
                         palette,
@@ -317,7 +400,10 @@ impl Shell {
             let from_selection = selected_text.clone();
             frame = frame.child(
                 line()
-                    .children(field(id, StyleField::Name).map(|v| div().w(px(180.0)).child(v)))
+                    .children(
+                        field(id, StyleField::Name)
+                            .map(|v| div().flex_1().min_w(px(88.0)).child(v)),
+                    )
                     .child(muted(summary, palette))
                     .child(muted(
                         strings::style_usage(usage.get(&id).copied().unwrap_or(0)),

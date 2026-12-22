@@ -13,10 +13,9 @@ pub const APP_NAME: &str = designer_engine::identity::DISPLAY_NAME;
 pub enum Screen {
     /// Local documents (S01).
     Documents,
-    /// Design workspace (S02), which also hosts the timeline (S04).
+    /// Design workspace (S02), which also hosts components and styles (S03)
+    /// and the timeline (S04).
     Design,
-    /// Components and styles (S03).
-    Components,
     /// Interactive preview (S05).
     Preview,
     /// Import and migration (S06).
@@ -27,10 +26,9 @@ pub enum Screen {
 
 impl Screen {
     /// Every section, in navigation order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Documents,
         Self::Design,
-        Self::Components,
         Self::Preview,
         Self::Import,
         Self::Preferences,
@@ -41,7 +39,6 @@ impl Screen {
         match self {
             Self::Documents => "Documentos",
             Self::Design => "Diseño",
-            Self::Components => "Componentes",
             Self::Preview => "Vista previa",
             Self::Import => "Importar",
             Self::Preferences => "Preferencias",
@@ -51,11 +48,7 @@ impl Screen {
     /// What the section will do, shown while it is not implemented.
     pub fn pending_description(self) -> &'static str {
         match self {
-            Self::Documents
-            | Self::Design
-            | Self::Components
-            | Self::Preview
-            | Self::Preferences => "",
+            Self::Documents | Self::Design | Self::Preview | Self::Preferences => "",
             Self::Import => {
                 "Aquí se importarán paquetes de datos estructurados y se mostrará el informe de pérdidas."
             }
@@ -561,10 +554,11 @@ pub const INSIDE_INSTANCE: &str = "Parte de una instancia";
 pub const MAIN_MISSING: &str = "Principal no encontrado";
 pub const VARIANTS: &str = "Propiedades";
 
-pub const LIBRARY_DESCRIPTION: &str =
-    "Componentes, estilos locales, dependencias perdidas e instancias con cambios del documento.";
+pub const COMPONENTS: &str = "Componentes y estilos";
+pub const SHOW_COMPONENTS: &str = "Mostrar componentes y estilos";
+pub const HIDE_COMPONENTS: &str = "Ocultar componentes y estilos";
 pub const LIBRARY_EMPTY: &str = "Este documento aún no tiene componentes ni estilos.";
-pub const LIBRARY_EMPTY_HINT: &str = "En Diseño, selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K), o crea un estilo desde el relleno o el texto de una capa.";
+pub const LIBRARY_EMPTY_HINT: &str = "Selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K), o crea un estilo desde el relleno o el texto de una capa.";
 pub const LIBRARY_COMPONENTS: &str = "Componentes";
 pub const LIBRARY_NO_COMPONENTS: &str = "Sin componentes.";
 pub const LIBRARY_COLORS: &str = "Estilos de color";
@@ -709,11 +703,7 @@ mod tests {
         for screen in Screen::ALL {
             let implemented = matches!(
                 screen,
-                Screen::Documents
-                    | Screen::Design
-                    | Screen::Components
-                    | Screen::Preview
-                    | Screen::Preferences
+                Screen::Documents | Screen::Design | Screen::Preview | Screen::Preferences
             );
             assert_eq!(screen.pending_description().is_empty(), implemented);
         }

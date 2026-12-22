@@ -54,6 +54,12 @@ pub struct PanelSizes {
     pub inspector: Option<f32>,
     /// Height of the expanded timeline.
     pub timeline: Option<f32>,
+    /// Height of the expanded components panel.
+    pub components: Option<f32>,
+}
+
+fn expanded() -> bool {
+    true
 }
 
 /// Everything Designer remembers between runs.
@@ -67,6 +73,9 @@ pub struct Preferences {
     /// Whether the timeline starts expanded.
     #[serde(default)]
     pub timeline_open: bool,
+    /// Whether the components panel starts expanded.
+    #[serde(default = "expanded")]
+    pub components_open: bool,
     /// Last window size, if known.
     #[serde(default)]
     pub window_size: Option<WindowSize>,
@@ -84,6 +93,7 @@ impl Default for Preferences {
             version: VERSION,
             theme: Theme::Dark,
             timeline_open: false,
+            components_open: true,
             window_size: None,
             panels: PanelSizes::default(),
             recent: Vec::new(),
@@ -239,6 +249,7 @@ mod tests {
         let mut preferences = Preferences {
             theme: Theme::Light,
             timeline_open: true,
+            components_open: false,
             window_size: Some(WindowSize {
                 width: 1280.0,
                 height: 800.0,

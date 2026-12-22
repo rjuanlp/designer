@@ -262,6 +262,10 @@ borrar; `shell/pages_view.rs` y operaciones `*_page`) y paneles ajustables
 previa solo crea interacciones desde el estado inicial; encadenar estados o
 cerrar con otra capa requiere MCP (`set_prototype`).
 
+La pantalla Componentes (S03) pasó a ser un panel plegable bajo Propiedades
+(`Shell::inspector_column`), a petición del usuario. Los componentes siguen
+siendo de cada documento: no hay biblioteca compartida entre archivos.
+
 ## Decisiones de diseño para los paquetes siguientes
 
 - **2**: `Node.stroke: Option<{color,width}>`; `SetPath` y `ConvertToPath`;

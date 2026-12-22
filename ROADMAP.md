@@ -65,7 +65,7 @@ Package 4 (branch `codex/layout-components`, implemented and exercised in
 the running app with simulated input, awaiting the user's real-input check): auto layout and resize constraints (schema 7); main
 components, variant sets and instances rebuilt in every transaction with
 automatic overrides, detach, reset and variant swaps; local color and text
-styles linked from layers; the Components screen (S03) with components,
+styles linked from layers; the Components panel (S03) with components,
 styles, missing dependencies and overrides; Figma import of all of the
 above; MCP capabilities cover the new operations.
 

@@ -345,6 +345,7 @@ pub struct Shell {
     screen: Screen,
     tool: Tool,
     timeline_open: bool,
+    components_open: bool,
     animation: crate::timeline::Timeline,
     prototype_preview: PrototypePreview,
     dark: bool,
@@ -526,6 +527,7 @@ impl Shell {
             screen: options.screen,
             tool: Tool::Move,
             timeline_open,
+            components_open: preferences.preferences.components_open,
             animation: crate::timeline::Timeline::default(),
             prototype_preview,
             dark,
@@ -732,6 +734,10 @@ impl Shell {
                 self.guarded(Pending::Sample, window, cx);
                 return;
             }
+            A11Y_COMPONENTS => {
+                self.toggle_components(window, cx);
+                return;
+            }
             A11Y_TIMELINE => {
                 self.toggle_timeline(&ToggleTimeline, window, cx);
                 return;
@@ -809,6 +815,7 @@ impl Shell {
         let bounds = window.bounds();
         A11ySnapshot {
             dark: self.dark,
+            components: self.components_open,
             timeline: self.timeline_open,
             timeline_state: Some((
                 self.animation.channel,
@@ -1829,6 +1836,7 @@ impl Shell {
             designer_engine::preferences::Theme::Light
         };
         preferences.timeline_open = self.timeline_open;
+        preferences.components_open = self.components_open;
         preferences.panels = self.panel_sizes;
         let viewport = window.window_bounds().get_bounds().size;
         preferences.window_size = Some(designer_engine::preferences::WindowSize {
@@ -3025,7 +3033,7 @@ impl Shell {
                         .h_full()
                         .border_l_1()
                         .border_color(rgb(palette.border))
-                        .child(self.inspector(palette, cx))
+                        .child(self.inspector_column(window, palette, cx))
                         .child(self.grip(panels::Panel::Inspector, inspector_width, palette, cx)),
                 ),
             LayoutMode::Narrow => {
@@ -3064,7 +3072,7 @@ impl Shell {
                 let panel = match self.narrow_panel {
                     NarrowPanel::Layers => self.layers_panel(window, palette, cx),
                     NarrowPanel::Canvas => self.canvas_panel(palette, cx),
-                    NarrowPanel::Inspector => self.inspector(palette, cx),
+                    NarrowPanel::Inspector => self.inspector_column(window, palette, cx),
                 };
                 div()
                     .flex()
@@ -3641,7 +3649,6 @@ impl Render for Shell {
             Screen::Preview => self.preview(mode, window, &palette, cx),
             Screen::Import => self.import_screen(&palette, cx),
             Screen::Preferences => self.preferences(&palette, cx),
-            Screen::Components => self.library(&palette, cx),
         };
         if let Some(recorder) = self.canvas.borrow_mut().benchmark_mut() {
             recorder.record_ui(accessibility, build_began.elapsed());

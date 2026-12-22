@@ -415,7 +415,17 @@ the layers, inspector and page list edges follow the drag and the widths are
 written to the preferences; the cart opens from its button, closes with its
 button and with the backdrop, and shows its other content after adding a
 product; a click state that hides another layer, built only with the preview
-controls. Not exercised in the GUI: the timeline edge, the double click that
-resets a size, and Shift+A.
+controls. Checked afterwards: the timeline edge and the double click that resets a
+size. Not exercised: Shift+A, which posted messages cannot simulate.
+
+`scripts\verify.ps1`: exit 0 (231 tests).
+
+## 2026-12-21 — Components panel
+
+At the user's request the Components screen is gone: components and styles are
+a collapsible, resizable panel under the properties, open by default; its
+state and height are preferences. Checked in the debug app with a document
+that has one component and one color style: inserting an instance, resizing
+and collapsing.
 
 `scripts\verify.ps1`: exit 0 (231 tests).
