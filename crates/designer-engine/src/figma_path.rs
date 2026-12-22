@@ -42,7 +42,7 @@ impl Turn {
         }
     }
 
-    fn apply(self, (x, y): (f64, f64)) -> (f64, f64) {
+    pub fn apply(self, (x, y): (f64, f64)) -> (f64, f64) {
         (self.a * x + self.c * y, self.b * x + self.d * y)
     }
 

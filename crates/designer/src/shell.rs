@@ -1409,6 +1409,40 @@ impl Shell {
         self.redraw(cx);
     }
 
+    /// Read a Figma file and show what would be imported. The document stays
+    /// as it is until that is accepted.
+    fn read_import(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.status = Some(strings::import_loading().into());
+        self.import_preview = None;
+        self.import_report = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let imported = cx
+                .background_spawn(async move { import::import_figma_file(&path) })
+                .await;
+            this.update_in(cx, |this, window, cx| match imported {
+                Ok(imported) => {
+                    this.status = Some(
+                        strings::import_summary(
+                            imported.report.imported_nodes,
+                            import_warning_count(&imported.report),
+                        )
+                        .into(),
+                    );
+                    this.import_report = None;
+                    this.import_preview = Some(imported);
+                    this.show_dialog(Dialog::Import, window, cx);
+                }
+                Err(error) => {
+                    this.status = Some(strings::import_failed(&error).into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -1423,35 +1457,8 @@ impl Shell {
                     let Some(path) = paths.first().cloned() else {
                         return;
                     };
-                    this.update(cx, |this, cx| {
-                        this.status = Some(strings::import_loading().into());
-                        this.import_preview = None;
-                        this.import_report = None;
-                        cx.notify();
-                    })
-                    .ok();
-                    let imported = cx
-                        .background_spawn(async move { import::import_figma_file(&path) })
-                        .await;
-                    this.update_in(cx, |this, window, cx| match imported {
-                        Ok(imported) => {
-                            this.status = Some(
-                                strings::import_summary(
-                                    imported.report.imported_nodes,
-                                    import_warning_count(&imported.report),
-                                )
-                                .into(),
-                            );
-                            this.import_report = None;
-                            this.import_preview = Some(imported);
-                            this.show_dialog(Dialog::Import, window, cx);
-                        }
-                        Err(error) => {
-                            this.status = Some(strings::import_failed(&error).into());
-                            cx.notify();
-                        }
-                    })
-                    .ok();
+                    this.update_in(cx, |this, window, cx| this.read_import(path, window, cx))
+                        .ok();
                 }
                 Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(error)) => {
@@ -3086,6 +3093,16 @@ impl Shell {
             .on_scroll_wheel(cx.listener(Self::canvas_scroll))
             .on_drop(
                 cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    if let [path] = paths.paths()
+                        && path
+                            .extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("fig"))
+                    {
+                        if !this.covered() {
+                            this.read_import(path.clone(), window, cx);
+                        }
+                        return;
+                    }
                     let point = window.mouse_position();
                     let point = this.pointer(point);
                     this.insert_images(paths.paths().to_vec(), point, cx);

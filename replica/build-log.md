@@ -682,3 +682,30 @@ text kept the width of the font it had before, with either catalog, because it
 was measured before the new one was available; it is now registered first.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (323 tests), and the network test on its own.
+
+## 2026-12-22 — Figma `.fig` files
+
+Designer reads the `.fig` file that Figma saves (File > Save local copy) and
+hands it to the same importer as the JSON. The format is not documented; it was
+worked out from four real files (format versions 101, 106 and 110), which are
+not in the repository. Each file carries its own schema, and only the fields
+the importer needs are decoded. `ruzstd` was added to unpack them.
+
+- One design had been imported as JSON before: its 2,938 layers came out with
+  the same place, size, fill, text and layout. The `.fig` also has 390 hidden
+  layers that the JSON lacked, so 195 more copies stay linked to their
+  component. One border color differs: the `.fig` uses the value of its variable
+  and the JSON had an older one.
+- 3,328 layers take 0.31 s, and files of 436, 121 and 40 layers under 0.04 s.
+- Gradients are imported too. Radial ones that are stretched or off center are
+  approximated with bands, and reported.
+- Over MCP, no layer of the four files moved after editing their top layers.
+- Through the Import screen of a release build, with the Windows file dialog,
+  two of them were compared with the picture that Figma stores in the file; a
+  third one was compared after saving it as `.dsg`. The differences are the ones
+  reported: blurs and shadows, some turned layers, text with several styles
+  and fonts not installed. Dropping a file on the canvas was not tried by hand.
+- Tests build tiny `.fig` files: components with overrides and properties,
+  variables, text styles, vectors, pictures, and damaged or foreign files.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (336 tests).

@@ -646,12 +646,12 @@ pub fn remove_prototype_state() -> &'static str {
 }
 pub fn import_description() -> &'static str {
     pick(
-        "Carga JSON estructurado de Figma. Revisa las pérdidas antes de abrirlo como documento.",
-        "Load structured JSON from Figma. Review what is lost before opening it as a document.",
+        "Abre un archivo .fig de Figma (en Figma: Archivo › Guardar copia local) o su JSON. Revisa las pérdidas antes de abrirlo como documento.",
+        "Open a Figma .fig file (in Figma: File › Save local copy) or its JSON. Review what is lost before opening it as a document.",
     )
 }
 pub fn import_pick_file() -> &'static str {
-    pick("Elegir archivo JSON", "Choose a JSON file")
+    pick("Elegir archivo de Figma", "Choose a Figma file")
 }
 pub fn import_apply() -> &'static str {
     pick("Abrir como documento", "Open as a document")
@@ -664,8 +664,8 @@ pub fn import_loading() -> &'static str {
 }
 pub fn import_no_result() -> &'static str {
     pick(
-        "Selecciona un archivo JSON estructurado para empezar.",
-        "Select a structured JSON file to start.",
+        "Elige un archivo .fig o JSON de Figma para empezar.",
+        "Choose a Figma .fig or JSON file to start.",
     )
 }
 pub fn import_report() -> &'static str {

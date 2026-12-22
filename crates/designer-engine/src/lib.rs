@@ -2,7 +2,8 @@
 //!
 //! [`Session`] owns an open document: it commits transactions, keeps the
 //! undo/redo history and knows the file of the document. [`dsg`] reads and
-//! writes `.dsg` files. [`import`] handles supported structured Figma JSON.
+//! writes `.dsg` files. [`import`] handles Figma files: `.fig` and
+//! structured JSON.
 //! There is no UI or GPU dependency.
 //!
 //! [`preferences`] stores user preferences and [`recovery`] keeps snapshots of
@@ -11,6 +12,9 @@
 
 pub mod bridge;
 pub mod dsg;
+mod figma_fig;
+mod figma_gradient;
+mod figma_kiwi;
 mod figma_path;
 pub mod font_catalog;
 pub mod identity;

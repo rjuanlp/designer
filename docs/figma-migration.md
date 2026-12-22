@@ -1,13 +1,18 @@
 # Migrating a Figma design with an AI agent
 
-Designer can import the supported subset of a local structured Figma JSON
-export from the Import screen or through the `import_figma_json` MCP tool.
+Designer can import the supported subset of a Figma file from the Import screen,
+by dropping it on the canvas, or through the `import_figma_json` MCP tool.
 Import is not lossless; review the report before relying on the result.
 
-Designer reads a local structured export, not binary .fig files. If you only
-have a .fig file, first open it in Figma with an authorized account.
+## With a `.fig` file
 
-## Source preparation
+In Figma, choose File > Save local copy, and pick that file. It needs no token,
+script or folder: pictures come inside. Figma does not document this format and
+may change it. Designer reads the description of the format that each file
+carries, so most changes do not matter, but one may stop a file from opening;
+the JSON below stays as the other way. FigJam and Slides files are not read.
+
+## With structured JSON
 
 1. Confirm you have permission to export the design and its assets.
 2. Export the document JSON through Figma's supported tools. Keep node IDs,
@@ -30,10 +35,10 @@ inspect the destination's actual MCP tool catalogue before calling any tools.
 Import as a new document and examine its loss report before continuing. The
 importer supports frames, groups, rectangles, ellipses, text with its layer
 style, vectors, lines and combined shapes, pictures, corner radii, clipping,
-bounds, the first visible solid fill and stroke with its alignment and sides,
+bounds, the first visible solid or gradient fill, the first visible solid stroke with its alignment and sides,
 the page color, auto layout, constraints, components, variants, instances with
 overrides, and local styles. It warns about missing drawings and pictures,
-gradient fills, effects, per-character text styles, underlines, automatic case,
+gradients that can only be approximated, effects, per-character text styles, underlines, automatic case,
 dashes, uneven corners or borders, rotation and wrapping auto layout; missing or
 unrepresentable values are normalized and reported. Oversized names and
 text are truncated with a warning. Preserve editable hierarchy; never silently
@@ -50,8 +55,8 @@ inside Designer and do not imply round-trip compatibility with Figma.
 
 A successful migration includes the resulting .dsg, mapping/loss report, reopened
 document validation and before/after screenshots. This importer is a migration starting point, not a round-trip Figma bridge.
-Binary `.fig` files, gradients, font files, effects, rotation and animation are
-not imported.
+Font files, effects, rotation and animation are not imported. Turned rectangles,
+ellipses and vectors keep their look because their outline is imported.
 
 ## What changes on the way
 

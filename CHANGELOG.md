@@ -13,6 +13,10 @@
   New MCP operation `insert_node`.
 - Choose Spanish or English for the interface in the settings. Import warnings
   follow it too.
+- Open Figma `.fig` files directly, from the Import screen, by dropping one on
+  the canvas or through MCP, with pictures, components and styles. No token,
+  script or folder is needed. JSON is still accepted.
+- Import linear and radial gradient fills from Figma.
 - Import much more of a Figma file: vectors and icons, pictures from a folder
   beside it, corner radii of frames, borders on some sides, inside or outside,
   and the page color. The report includes several losses that were silent.

@@ -28,7 +28,7 @@ What works today:
 - **Interaction:** hover and click states with animated transitions, played in
   the preview.
 - **Files:** save, open, recovery after an unexpected exit, and import of
-  structured Figma JSON with a report of what was lost.
+  Figma `.fig` files, or structured JSON, with a report of what was lost.
 - **Interface:** three modes (design, animate, prototype), a movable tool bar
   and ten color themes, each light and dark.
 - **Agents:** an [MCP server](docs/mcp.md) that edits the open document or a
@@ -75,7 +75,7 @@ Development and testing have only been done on Windows 11.
 ## Scope
 
 There is no developer mode, code generation, cloud collaboration, animation
-export or binary `.fig` compatibility in scope. The application works offline;
+export or writing of `.fig` files in scope. The application works offline;
 it uses the network only when you browse or pick a font of the online catalog.
 
 Designer is independent of Figma and is not endorsed by it. Original project

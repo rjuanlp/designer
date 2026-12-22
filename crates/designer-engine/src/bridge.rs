@@ -57,7 +57,7 @@ pub enum SessionRequest {
         /// Destination `.dsg` path.
         path: String,
     },
-    /// Import structured Figma JSON and replace the document.
+    /// Import a Figma `.fig` or structured JSON file and replace the document.
     ImportFigmaJson {
         /// Revision returned by the latest read.
         expected_revision: u64,
@@ -100,7 +100,7 @@ pub fn execute_session_request(
             "operations": Operation::DISCRIMINATORS,
             "prototype_triggers": ["hover", "hover_leave", "click"],
             "unsupported": [
-                "binary .fig", "image fills from Figma", "per-character text styles",
+                "per-character text styles",
                 "effects", "boolean operations"
             ]
         })),
@@ -181,7 +181,7 @@ pub fn execute_session_request(
         } => {
             check_revision(session, expected_revision)?;
             let imported = import_figma_file(Path::new(&path))
-                .map_err(|error| format!("import Figma JSON: {error}"))?;
+                .map_err(|error| format!("import Figma file: {error}"))?;
             let report = serde_json::to_value(&imported.report)
                 .map_err(|error| format!("serialize import report: {error}"))?;
             session

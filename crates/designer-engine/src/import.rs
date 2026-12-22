@@ -1,4 +1,4 @@
-//! Import the supported subset of Figma's structured file JSON.
+//! Import the supported subset of Figma files: `.fig` and structured JSON.
 
 use crate::language::pick;
 use crate::say;
@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
     error::Error,
     fmt, fs,
-    io::{self, Read},
+    io::{self, Read, Seek},
     path::{Path, PathBuf},
 };
 
@@ -17,7 +17,11 @@ use designer_core::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::figma_path::{self, Turn};
+use crate::{
+    figma_fig::{self, PackedPictures},
+    figma_gradient,
+    figma_path::{self, Turn},
+};
 
 /// Largest source JSON accepted by the structured importer.
 pub const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
@@ -39,6 +43,8 @@ pub enum ImportError {
     Io(io::Error),
     /// The source is not valid JSON.
     InvalidJson(String),
+    /// The `.fig` file cannot be read, and why.
+    InvalidFig(&'static str),
     /// The JSON does not contain a Figma document tree.
     MissingDocument,
     /// The source document has no pages.
@@ -54,6 +60,7 @@ impl fmt::Display for ImportError {
         match self {
             Self::Io(error) => write!(f, "could not read source: {error}"),
             Self::InvalidJson(error) => write!(f, "invalid source JSON: {error}"),
+            Self::InvalidFig(reason) => write!(f, "{reason}"),
             Self::MissingDocument => write!(f, "source JSON has no Figma document tree"),
             Self::NoPages => write!(f, "source document has no pages"),
             Self::TooLarge(what) => write!(f, "source {what} exceeds the import limit"),
@@ -112,40 +119,53 @@ pub struct ImportResult {
     pub report: ImportReport,
 }
 
-/// Read a structured JSON export from a local file.
+/// Read a `.fig` or a structured JSON export from a local file. Which of
+/// the two it is depends on its content, not on its name.
 ///
-/// The JSON only names its pictures. They are taken from a folder beside it,
-/// called like the file with `-images` at the end, or just `images`, where
-/// each PNG or JPEG is named after its `imageRef`.
+/// A `.fig` has its pictures inside. The JSON only names them: they are taken
+/// from a folder beside it, called like the file with `-images` at the end,
+/// or just `images`, where each PNG or JPEG is named after its `imageRef`.
 pub fn import_figma_file(path: &Path) -> Result<ImportResult, ImportError> {
-    let file = fs::File::open(path)?;
+    let mut file = fs::File::open(path)?;
+    let mut start = Vec::new();
+    file.by_ref().take(8).read_to_end(&mut start)?;
+    file.rewind()?;
+    if figma_fig::is_fig(&start) {
+        let (root, pictures) = figma_fig::open(file)?;
+        let source = pictures.map_or(PictureSource::None, PictureSource::Packed);
+        return import_tree(&root, source);
+    }
     if file.metadata()?.len() > MAX_IMPORT_BYTES {
         return Err(ImportError::TooLarge("file"));
     }
     let mut bytes = Vec::new();
     file.take(MAX_IMPORT_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_IMPORT_BYTES {
-        return Err(ImportError::TooLarge("file"));
-    }
     let beside = |name: String| Some(path.with_file_name(name)).filter(|folder| folder.is_dir());
     let folder = path
         .file_stem()
         .and_then(|stem| beside(format!("{}-images", stem.to_string_lossy())))
         .or_else(|| beside("images".to_owned()));
-    import(&bytes, folder)
+    import(
+        &bytes,
+        folder.map_or(PictureSource::None, PictureSource::Folder),
+    )
 }
 
 /// Parse a structured Figma JSON export, without its pictures.
 pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
-    import(bytes, None)
+    import(bytes, PictureSource::None)
 }
 
-fn import(bytes: &[u8], folder: Option<PathBuf>) -> Result<ImportResult, ImportError> {
+fn import(bytes: &[u8], pictures: PictureSource) -> Result<ImportResult, ImportError> {
     if bytes.len() as u64 > MAX_IMPORT_BYTES {
         return Err(ImportError::TooLarge("JSON"));
     }
     let root: Value = serde_json::from_slice(bytes)
         .map_err(|error| ImportError::InvalidJson(error.to_string()))?;
+    import_tree(&root, pictures)
+}
+
+fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, ImportError> {
     let document = root
         .get("document")
         .filter(|value| value.is_object())
@@ -168,7 +188,7 @@ fn import(bytes: &[u8], folder: Option<PathBuf>) -> Result<ImportResult, ImportE
         instances: Vec::new(),
         styled: Vec::new(),
         pictures: Pictures {
-            folder,
+            source: pictures,
             ..Default::default()
         },
         added: Vec::new(),
@@ -250,7 +270,7 @@ fn import(bytes: &[u8], folder: Option<PathBuf>) -> Result<ImportResult, ImportE
     };
     context.keep_places(&mut document);
     context.resolve_components(&mut document);
-    context.resolve_styles(&mut document, &root);
+    context.resolve_styles(&mut document, root);
     document.settle();
     document.validate().map_err(ImportError::InvalidDocument)?;
     Ok(ImportResult {
@@ -276,10 +296,19 @@ struct ImportContext {
     placed_by_layout: bool,
 }
 
+/// Where the pictures of a file are.
+#[derive(Default)]
+enum PictureSource {
+    #[default]
+    None,
+    Folder(PathBuf),
+    Packed(PackedPictures),
+}
+
 /// The pictures of a file, read once each.
 #[derive(Default)]
 struct Pictures {
-    folder: Option<PathBuf>,
+    source: PictureSource,
     found: HashMap<String, Result<designer_core::AssetId, String>>,
     assets: std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
 }
@@ -302,33 +331,43 @@ impl Pictures {
             && reference
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
-        let path = self
-            .folder
-            .as_ref()
-            .filter(|_| plain)
-            .and_then(|folder| {
-                ["png", "jpg", "jpeg", ""]
-                    .iter()
-                    .map(|extension| folder.join(reference).with_extension(extension))
-                    .find(|path| path.is_file())
-            })
-            .ok_or_else(|| {
-                say!(
-                    "Falta la imagen {reference} en la carpeta «images» junto al archivo; se dibuja un recuadro gris.",
-                    "The picture {reference} is missing from the “images” folder beside the file; a gray box is drawn."
-                )
-            })?;
+        let limit = designer_core::MAX_IMAGE_BYTES as u64 + 1;
         let failed = |error: &dyn fmt::Display| {
             say!(
                 "No se pudo usar la imagen {reference}: {error}",
                 "The picture {reference} could not be used: {error}"
             )
         };
-        let limit = designer_core::MAX_IMAGE_BYTES as u64 + 1;
-        let mut bytes = Vec::new();
-        fs::File::open(path)
-            .and_then(|file| file.take(limit).read_to_end(&mut bytes))
-            .map_err(|error| failed(&error))?;
+        let bytes = match &mut self.source {
+            _ if !plain => None,
+            PictureSource::None => None,
+            PictureSource::Packed(pictures) => {
+                Some(pictures.read(reference, limit).ok_or_else(|| {
+                    say!(
+                        "El archivo no trae la imagen {reference}; se dibuja un recuadro gris.",
+                        "The file does not have the picture {reference}; a gray box is drawn."
+                    )
+                })?)
+            }
+            PictureSource::Folder(folder) => ["png", "jpg", "jpeg", ""]
+                .iter()
+                .map(|extension| folder.join(reference).with_extension(extension))
+                .find(|path| path.is_file())
+                .map(|path| {
+                    let mut bytes = Vec::new();
+                    fs::File::open(path)
+                        .and_then(|file| file.take(limit).read_to_end(&mut bytes))
+                        .map(|_| bytes)
+                })
+                .transpose()
+                .map_err(|error| failed(&error))?,
+        }
+        .ok_or_else(|| {
+            say!(
+                "Falta la imagen {reference} en la carpeta «images» junto al archivo; se dibuja un recuadro gris.",
+                "The picture {reference} is missing from the “images” folder beside the file; a gray box is drawn."
+            )
+        })?;
         let (id, asset) = designer_core::images::inspect(&bytes).map_err(|e| failed(&e))?;
         if !self.assets.contains_key(&id) && self.assets.len() >= designer_core::MAX_ASSETS {
             return Err(failed(&pick("hay demasiadas", "there are too many")));
@@ -597,9 +636,10 @@ impl ImportContext {
         );
         let own_turn = own_turn(source);
         let outer_turn = self.turn;
+        let turn = outer_turn.after(own_turn);
         // Layers in a group are placed from the frame that holds the group.
         if !matches!(kind_name.as_str(), "GROUP" | "BOOLEAN_OPERATION") {
-            self.turn = outer_turn.after(own_turn);
+            self.turn = turn;
         }
         let mut bounds = self.bounds(source, parent_origin, source_path);
         if own_turn != Turn::NONE && !drawn {
@@ -630,7 +670,12 @@ impl ImportContext {
             }
         }
         let picture = self.picture(source, source_path);
-        let mut fill = self.fill(source, source_path, picture.is_some());
+        let area = source
+            .get("size")
+            .and_then(|size| Some((number(size, "x")?, number(size, "y")?)))
+            .unwrap_or((bounds.width, bounds.height));
+        let (mut fill, mut gradient) =
+            self.fill(source, source_path, picture.is_some(), (area, turn));
         let mut stroke = source
             .get("strokes")
             .and_then(Value::as_array)
@@ -726,7 +771,7 @@ impl ImportContext {
         let mut kind = kind;
         let mut outlined = false;
         if drawn {
-            match self.outline(source, bounds, stroke.is_some()) {
+            match self.outline(source, bounds, turn, stroke.is_some()) {
                 Some(outline) => {
                     outlined = true;
                     kind = NodeKind::Path { path: outline.path };
@@ -738,10 +783,11 @@ impl ImportContext {
                     );
                     match outline.paint {
                         OutlinePaint::Shape => {}
-                        OutlinePaint::Line => fill = None,
+                        OutlinePaint::Line => (fill, gradient) = (None, None),
                         // The outline is the stroke itself.
                         OutlinePaint::Stroke => {
                             fill = stroke.take().map(|stroke| stroke.color);
+                            gradient = None;
                         }
                     }
                     if let Some(stroke) = &mut stroke {
@@ -759,6 +805,8 @@ impl ImportContext {
                         stroke.sides = Default::default();
                     }
                 }
+                // Nothing would be seen of it either.
+                None if fill.is_none() && stroke.is_none() => {}
                 None => self.warn(
                     source_path,
                     say!(
@@ -792,7 +840,7 @@ impl ImportContext {
                             .corner_radius()
                             .unwrap_or(bounds.width.min(bounds.height) / 2.0),
                     };
-                    fill = None;
+                    (fill, gradient) = (None, None);
                     opacity *= picture.opacity;
                 }
                 Some(asset) if matches!(kind, NodeKind::Frame { .. }) => {
@@ -817,6 +865,7 @@ impl ImportContext {
                         );
                     }
                     if !matches!(kind, NodeKind::Group) {
+                        gradient = None;
                         fill = Some(Color {
                             a: (picture.opacity * 255.0).round() as u8,
                             ..MISSING_PICTURE
@@ -934,18 +983,15 @@ impl ImportContext {
                 },
             );
         }
+        let group = matches!(kind, NodeKind::Group);
         Ok(Node {
-            stroke: if matches!(kind, NodeKind::Group) {
-                None
-            } else {
-                stroke
-            },
+            stroke: stroke.filter(|_| !group),
             id,
             name,
             kind,
             bounds,
             fill,
-            gradient: None,
+            gradient: gradient.filter(|_| !group),
             opacity,
             visible,
             locked,
@@ -1050,7 +1096,7 @@ impl ImportContext {
     ///
     /// The REST API gives `fillGeometry` and `strokeGeometry`; the plugin
     /// API, `vectorPaths`.
-    fn outline(&self, source: &Value, bounds: Rect, stroked: bool) -> Option<Outline> {
+    fn outline(&self, source: &Value, bounds: Rect, turn: Turn, stroked: bool) -> Option<Outline> {
         let list = |key: &str| -> Vec<&Value> {
             source[key]
                 .as_array()
@@ -1103,13 +1149,7 @@ impl ImportContext {
                 .filter_map(|path| path["data"].as_str().or_else(|| path["path"].as_str()))
                 .collect()
         };
-        let placed = figma_path::place(
-            &data,
-            even_odd,
-            self.turn,
-            size,
-            (bounds.width, bounds.height),
-        )?;
+        let placed = figma_path::place(&data, even_odd, turn, size, (bounds.width, bounds.height))?;
         Some(Outline {
             path: placed.path,
             bounds: placed.bounds,
@@ -1221,9 +1261,19 @@ impl ImportContext {
         }
     }
 
-    fn fill(&mut self, source: &Value, path: &str, pictured: bool) -> Option<Color> {
+    /// The color of a layer and, over it, its gradient. That one depends on
+    /// what the layer measures and how it is turned.
+    fn fill(
+        &mut self,
+        source: &Value,
+        path: &str,
+        pictured: bool,
+        (size, turn): ((f64, f64), Turn),
+    ) -> (Option<Color>, Option<designer_core::Gradient>) {
         let skipped = |paint: &Value| pictured && string(paint, "type").as_deref() == Some("IMAGE");
-        let fills = source.get("fills")?;
+        let Some(fills) = source.get("fills") else {
+            return (None, None);
+        };
         let Some(paints) = fills.as_array() else {
             self.warn(
                 path,
@@ -1233,7 +1283,7 @@ impl ImportContext {
                 )
                 .to_owned(),
             );
-            return None;
+            return (None, None);
         };
         let visible_paints = paints
             .iter()
@@ -1244,8 +1294,8 @@ impl ImportContext {
             self.warn(
                 path,
                 pick(
-                    "Solo se importa un relleno sólido visible; los siguientes se descartan.",
-                    "Only one visible solid fill is imported; the rest are dropped.",
+                    "Solo se importa un relleno visible; los siguientes se descartan.",
+                    "Only one visible fill is imported; the rest are dropped.",
                 )
                 .to_owned(),
             );
@@ -1266,6 +1316,19 @@ impl ImportContext {
                     )
                     .to_owned(),
                 );
+            }
+            if let Some(fitted) = figma_gradient::read(paint, size, turn) {
+                if !fitted.exact {
+                    self.warn(
+                        path,
+                        pick(
+                            "El degradado se importa aproximado y puede verse algo distinto.",
+                            "The gradient is imported approximately and may look a little different.",
+                        )
+                        .to_owned(),
+                    );
+                }
+                return (Some(fitted.gradient.first_color()), Some(fitted.gradient));
             }
             if string(paint, "type").as_deref() != Some("SOLID") {
                 self.warn(
@@ -1366,14 +1429,15 @@ impl ImportContext {
                 None => 1.0,
             };
             let alpha = number(color, "a").unwrap_or(1.0).clamp(0.0, 1.0);
-            return Some(Color {
+            let color = Color {
                 r: (component("r") * 255.0).round() as u8,
                 g: (component("g") * 255.0).round() as u8,
                 b: (component("b") * 255.0).round() as u8,
                 a: (alpha * paint_opacity * 255.0).round() as u8,
-            });
+            };
+            return (Some(color), None);
         }
-        None
+        (None, None)
     }
 
     fn warn(&mut self, path: &str, detail: String) {
@@ -1533,6 +1597,17 @@ impl ImportContext {
         let direction = match source["layoutMode"].as_str()? {
             "HORIZONTAL" => LayoutDirection::Horizontal,
             "VERTICAL" => LayoutDirection::Vertical,
+            "GRID" => {
+                self.warn(
+                    path,
+                    pick(
+                        "El auto layout en cuadrícula se importa con las posiciones fijas.",
+                        "Grid auto layout is imported with fixed positions.",
+                    )
+                    .to_owned(),
+                );
+                return None;
+            }
             _ => return None,
         };
         if source["layoutWrap"].as_str() == Some("WRAP") {
@@ -1782,6 +1857,7 @@ impl ImportContext {
                             );
                             true
                         }
+                        (StyleSlot::Fill, _) if node.gradient.is_some() => false,
                         (StyleSlot::Fill, _) => node.fill.is_some_and(|color| {
                             document
                                 .styles
@@ -1818,7 +1894,7 @@ impl ImportContext {
                         ..def.style.clone()
                     })
                 }),
-                StyleSlot::Fill => color.is_some() && node.fill == color,
+                StyleSlot::Fill => color.is_some() && node.fill == color && node.gradient.is_none(),
                 StyleSlot::Stroke => {
                     color.is_some() && node.stroke.map(|stroke| stroke.color) == color
                 }
@@ -1866,7 +1942,10 @@ impl Links<'_> {
                 own.insert(property);
             }
         };
-        differs(Overridable::Fill, node.fill != original.fill);
+        differs(
+            Overridable::Fill,
+            node.fill != original.fill || node.gradient != original.gradient,
+        );
         differs(Overridable::Stroke, node.stroke != original.stroke);
         differs(Overridable::Opacity, node.opacity != original.opacity);
         differs(Overridable::Visible, node.visible != original.visible);

@@ -23,7 +23,7 @@ in the desktop shell's recent-document list.
 | `new_document` | Replace the current document with a new empty document as one undoable change. |
 | `undo` / `redo` | Move history at an expected revision. |
 | `save` / `save_as` | Save the current document as `.dsg`. |
-| `import_figma_json` | Import supported structured JSON with the pictures of a folder beside it ([details](figma-migration.md)), replace the current document as one undoable change and return the loss report. |
+| `import_figma_json` | Import a Figma `.fig` file, or structured JSON with the pictures of a folder beside it ([details](figma-migration.md)), replace the current document as one undoable change and return the loss report. |
 | `render_snapshot` | Evaluate a page at an explicit time and return its still document tree without requiring a GPU. |
 
 `apply_transaction` accepts the current serialized `Operation` enum, including

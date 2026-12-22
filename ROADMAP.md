@@ -12,7 +12,7 @@
 Next, in no fixed order and without promised dates: rotation,
 effects, drag reordering in auto layout, interactions from any state, tests on other GPUs, and a frozen
 `.dsg` format. No cloud, developer mode, code generation, animation export or
-binary .fig compatibility is planned. [Features](replica/features.csv) has the
+writing of .fig files is planned. [Features](replica/features.csv) has the
 status in detail.
 
 ## What makes it an alpha
