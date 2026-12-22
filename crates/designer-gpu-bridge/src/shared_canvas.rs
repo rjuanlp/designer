@@ -190,6 +190,10 @@ pub struct SharedCanvas {
     /// redraws an old frame and signals a lower value again.
     max_released: u64,
     adapter_luid: i64,
+    /// Keeps `d3d12.dll` loaded: wgpu unloads it with its last device, and
+    /// releasing the fences afterwards would call into unmapped code. Fields
+    /// drop in order, so this must stay the last one.
+    _device: wgpu::Device,
 }
 
 impl SharedCanvas {
@@ -225,6 +229,7 @@ impl SharedCanvas {
             latest: None,
             max_released: 0,
             adapter_luid,
+            _device: device.clone(),
         })
     }
 
