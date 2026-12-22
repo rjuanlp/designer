@@ -154,6 +154,206 @@ pub(crate) fn in_box(page: &Page, area: Rect, start: (f64, f64)) -> Vec<NodeId> 
     found
 }
 
+/// The layer a press on `hit` takes. A group is taken whole, until something
+/// inside it is selected; `inside` goes one group further in, as a double
+/// click does.
+pub(crate) fn pick(page: &Page, hit: NodeId, selected: &HashSet<NodeId>, inside: bool) -> NodeId {
+    let path = ancestors(&page.nodes, hit);
+    // Everything down to the deepest selected layer around the hit, or beside
+    // it in the same group, is already open.
+    let opens = |id: &NodeId| {
+        let holds = page.node(*id).is_some_and(|node| {
+            let mut found = Vec::new();
+            find_chosen(&node.children, selected, &mut found);
+            !found.is_empty()
+        });
+        holds || (inside && selected.contains(id))
+    };
+    path.iter()
+        .filter(|id| !opens(id))
+        .find(|id| {
+            page.node(**id).is_some_and(|node| {
+                matches!(node.kind, NodeKind::Group) && !inspector::is_copy(node)
+            })
+        })
+        .copied()
+        .unwrap_or(hit)
+}
+
+fn find_chosen(nodes: &[Node], chosen: &HashSet<NodeId>, found: &mut Vec<NodeId>) {
+    if chosen.is_empty() {
+        return;
+    }
+    for node in nodes {
+        if chosen.contains(&node.id) {
+            found.push(node.id);
+            return;
+        }
+        find_chosen(&node.children, chosen, found);
+    }
+}
+
+/// Put the chosen layers in a new group, if that is possible.
+pub(crate) fn group(page: &Page, chosen: &HashSet<NodeId>) -> Option<Operation> {
+    let nodes = roots(&page.nodes, chosen);
+    let top = nodes.last()?;
+    let in_set = inspector::parent_of(page, top.id)
+        .is_some_and(|parent| matches!(parent.component, Some(ComponentRole::Set)));
+    (!in_set).then(|| Operation::GroupNodes {
+        page: page.id,
+        nodes: nodes.iter().map(|node| node.id).collect(),
+        name: crate::strings::GROUP_NAME.into(),
+    })
+}
+
+/// How the place where dragged layers would go is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
+    /// The whole row: inside its layer.
+    Inside,
+    /// A line over or under the row, indented to its depth.
+    Line { after: bool, depth: usize },
+}
+
+/// A place in the tree for dragged layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) parent: Option<NodeId>,
+    /// The sibling they would go right above, or at the bottom.
+    over: Option<NodeId>,
+    pub(crate) row: usize,
+    pub(crate) mark: Mark,
+}
+
+/// Whether the chosen layers can go inside a layer, or on the page.
+fn can_hold(page: &Page, parent: Option<NodeId>, chosen: &HashSet<NodeId>) -> bool {
+    let Some(parent) = parent else {
+        return true;
+    };
+    let mut path = ancestors(&page.nodes, parent);
+    path.push(parent);
+    let open = path
+        .iter()
+        .all(|id| !chosen.contains(id) && page.node(*id).is_some_and(|node| !node.locked));
+    open && page.node(parent).is_some_and(|node| {
+        matches!(node.kind, NodeKind::Frame { .. } | NodeKind::Group)
+            && match &node.component {
+                None | Some(ComponentRole::Main { .. }) => true,
+                // Its children are the variants of one component.
+                Some(ComponentRole::Set) => roots(&page.nodes, chosen)
+                    .iter()
+                    .all(|moving| node.children.iter().any(|child| child.id == moving.id)),
+                _ => false,
+            }
+    })
+}
+
+/// Where the chosen layers would go with the pointer over a row, `part` of
+/// the way down it. Under the last layer of a frame, `depth` tells whether
+/// they stay in it or go out.
+pub(crate) fn place(
+    page: &Page,
+    rows: &[Row],
+    chosen: &HashSet<NodeId>,
+    index: usize,
+    part: f32,
+    depth: usize,
+) -> Option<Place> {
+    let row = rows.get(index)?;
+    let siblings = |parent: Option<NodeId>| {
+        parent
+            .and_then(|id| page.node(id))
+            .map_or(&page.nodes, |node| &node.children)
+    };
+    let found = |parent: Option<NodeId>, at: usize, mark| {
+        let below = siblings(parent)[..at].iter().rev();
+        can_hold(page, parent, chosen).then(|| Place {
+            parent,
+            over: below.map(|node| node.id).find(|id| !chosen.contains(id)),
+            row: index,
+            mark,
+        })
+    };
+    let node = row.node;
+    let holds = can_hold(page, Some(node.id), chosen);
+    let top = node.children.len();
+    if holds && (0.25..0.75).contains(&part) {
+        return found(Some(node.id), top, Mark::Inside);
+    }
+    let path = ancestors(&page.nodes, node.id);
+    let mut parent = path.last().copied();
+    let mut at = siblings(parent)
+        .iter()
+        .position(|sibling| sibling.id == node.id)?;
+    if part < 0.5 {
+        let line = Mark::Line {
+            after: false,
+            depth: row.depth,
+        };
+        return found(parent, at + 1, line);
+    }
+    let unfolded = rows
+        .get(index + 1)
+        .is_some_and(|next| next.depth > row.depth);
+    if unfolded {
+        let line = Mark::Line {
+            after: true,
+            depth: row.depth + 1,
+        };
+        return found(Some(node.id), top, line);
+    }
+    let mut level = row.depth;
+    while level > depth && at == 0 {
+        let Some(id) = parent else {
+            break;
+        };
+        level -= 1;
+        parent = level.checked_sub(1).map(|above| path[above]);
+        at = siblings(parent)
+            .iter()
+            .position(|sibling| sibling.id == id)?;
+    }
+    found(
+        parent,
+        at,
+        Mark::Line {
+            after: true,
+            depth: level,
+        },
+    )
+}
+
+/// The operations that put the chosen layers in a place, keeping their
+/// order. Nothing when they are already there.
+pub(crate) fn put(page: &Page, chosen: &HashSet<NodeId>, place: &Place) -> Vec<Operation> {
+    let siblings = place
+        .parent
+        .and_then(|id| page.node(id))
+        .map_or(&page.nodes, |node| &node.children);
+    let before: Vec<NodeId> = siblings.iter().map(|node| node.id).collect();
+    let mut after = before.clone();
+    let mut over = place.over;
+    let mut operations = Vec::new();
+    for node in roots(&page.nodes, chosen) {
+        after.retain(|id| *id != node.id);
+        let index = over
+            .and_then(|over| after.iter().position(|id| *id == over))
+            .map_or(0, |at| at + 1);
+        after.insert(index, node.id);
+        over = Some(node.id);
+        operations.push(Operation::MoveNode {
+            page: page.id,
+            node: node.id,
+            parent: place.parent,
+            index: Some(index),
+        });
+    }
+    if before == after {
+        operations.clear();
+    }
+    operations
+}
+
 /// A change of place among the sibling layers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Order {
@@ -367,6 +567,63 @@ mod tests {
         assert_eq!(after(&[2, 4], Order::Raise), [3, 2, 4]);
         assert_eq!(after(&[2, 4], Order::Lower), [2, 4, 3]);
         assert!(order(&document.pages[0], &set(&[4]), Order::Raise).is_empty());
+    }
+
+    #[test]
+    fn dragged_layers_go_where_the_mark_says() {
+        let mut document = document();
+        let drop = |document: &Document, chosen: &[u64], index, part, depth| {
+            let page = &document.pages[0];
+            let rows = rows(&page.nodes, &HashSet::new());
+            let place = place(page, &rows, &set(chosen), index, part, depth)?;
+            let operations = put(page, &set(chosen), &place);
+            if operations.is_empty() {
+                return Some((place.mark, Vec::new(), Vec::new()));
+            }
+            let after = document.transact(&operations).expect("valid").0;
+            let top = after.pages[0].nodes.iter().map(|n| n.id).collect();
+            let frame = after.pages[0].node(NodeId(1)).expect("there");
+            let inside = frame.children.iter().map(|n| n.id).collect();
+            Some((place.mark, numbers(top), numbers(inside)))
+        };
+        let line = |after, depth| Mark::Line { after, depth };
+        // Rows: 5, 1, 4, 3, 2. Into the frame, over what it holds.
+        let expected = (Mark::Inside, vec![1], vec![2, 3, 4, 5]);
+        assert_eq!(drop(&document, &[5], 1, 0.5, 0), Some(expected));
+        let expected = (line(true, 1), vec![1], vec![2, 3, 4, 5]);
+        assert_eq!(drop(&document, &[5], 1, 0.9, 0), Some(expected));
+        // Between two layers, and several at once in their own order.
+        let expected = (line(false, 1), vec![1, 5], vec![3, 2, 4]);
+        assert_eq!(drop(&document, &[2], 3, 0.1, 1), Some(expected));
+        let expected = (line(false, 0), vec![1, 5, 2, 4], vec![3]);
+        assert_eq!(drop(&document, &[4, 2], 0, 0.1, 0), Some(expected));
+        // Under the last layer of the frame: in it, or out of it.
+        let expected = (line(true, 1), vec![1], vec![5, 2, 3, 4]);
+        assert_eq!(drop(&document, &[5], 4, 0.9, 1), Some(expected));
+        let expected = (line(true, 0), vec![5, 1], vec![2, 3, 4]);
+        assert_eq!(drop(&document, &[5], 4, 0.9, 0), Some(expected));
+        // Where it is already, inside itself, or in a locked frame.
+        let expected = (line(true, 1), vec![], vec![]);
+        assert_eq!(drop(&document, &[3], 3, 0.9, 1), Some(expected));
+        assert_eq!(drop(&document, &[1], 2, 0.5, 1), None);
+        document.pages[0].nodes[0].locked = true;
+        assert_eq!(drop(&document, &[5], 3, 0.9, 1), None);
+    }
+
+    #[test]
+    fn a_group_is_picked_whole_until_it_is_entered() {
+        let document = document();
+        let operation = group(&document.pages[0], &set(&[2, 3])).expect("can group");
+        let (grouped, _) = document.transact(&[operation]).expect("valid");
+        let page = &grouped.pages[0];
+        let press =
+            |hit, selected: &[u64], inside| pick(page, NodeId(hit), &set(selected), inside).0;
+        assert_eq!(press(2, &[], false), 6);
+        assert_eq!(press(2, &[6], false), 6);
+        assert_eq!(press(2, &[6], true), 2);
+        assert_eq!(press(3, &[2], false), 3);
+        assert_eq!(press(4, &[], false), 4);
+        assert!(group(page, &set(&[])).is_none());
     }
 
     #[test]

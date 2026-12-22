@@ -1341,7 +1341,7 @@ mod tests {
                 ..TextStyle::default()
             },
         };
-        doc.pages[0].clone()
+        (*doc.pages[0]).clone()
     }
 
     #[test]

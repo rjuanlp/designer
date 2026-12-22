@@ -269,7 +269,13 @@ pub const PAGES: &str = "Páginas";
 pub const ADD_PAGE: &str = "Añadir página";
 pub const DELETE_PAGE: &str = "Eliminar la página actual";
 pub const PAGE_DELETED: &str = "Página eliminada. Ctrl+Z la recupera.";
-pub const RENAME_PAGE_HINT: &str = "Doble clic para cambiar el nombre";
+pub const MOVE_PAGE_UP: &str = "Mover arriba";
+pub const MOVE_PAGE_DOWN: &str = "Mover abajo";
+
+/// Name of a copied page.
+pub fn page_copy_name(name: &str) -> String {
+    format!("{name} (copia)")
+}
 
 /// Name given to a new page.
 pub fn page_name(number: usize) -> String {
@@ -278,7 +284,20 @@ pub fn page_name(number: usize) -> String {
 pub const LAYERS: &str = "Capas";
 pub const LOCKED: &str = "Bloqueada";
 
-pub const NOTHING_SELECTED: &str = "Selecciona una capa para ver sus propiedades.";
+/// Read by screen readers.
+pub const NOTHING_SELECTED: &str = "Ninguna capa seleccionada";
+/// Heading of the properties while no layer is selected.
+pub const CANVAS: &str = "Lienzo";
+pub const CANVAS_COLOR: &str = "Color del lienzo";
+/// Canvas colors offered beside the field.
+pub const CANVAS_COLORS: [(&str, [u8; 3]); 6] = [
+    ("Blanco", [255, 255, 255]),
+    ("Gris claro", [245, 245, 245]),
+    ("Gris", [229, 229, 229]),
+    ("Gris oscuro", [68, 68, 68]),
+    ("Carbón", [30, 31, 36]),
+    ("Negro", [0, 0, 0]),
+];
 pub const NAME: &str = "Nombre";
 pub const KIND: &str = "Tipo";
 pub const POSITION_X: &str = "X";
@@ -515,7 +534,10 @@ pub const SHORTCUT_GROUPS: [(&str, &[(&str, &str)]); 2] = [
             ("Rehacer", "Ctrl+Y"),
             ("Seleccionar todo", "Ctrl+A"),
             ("Sumar a la selección", "Mayús+clic"),
+            ("Elegir uno a uno, también en grupos", "Ctrl+clic"),
             ("Duplicar", "Ctrl+D"),
+            ("Agrupar", "Ctrl+G"),
+            ("Desagrupar", "Ctrl+Mayús+G"),
             ("Cambiar nombre", "F2"),
             ("Borrar lo seleccionado", "Supr"),
             ("Insertar imagen", "Ctrl+Mayús+K"),
@@ -568,6 +590,10 @@ pub const UNFOLD_ALL: &str = "Ampliar todas";
 pub const SELECT_ALL: &str = "Seleccionar todo";
 pub const RENAME: &str = "Cambiar nombre";
 pub const DUPLICATE: &str = "Duplicar";
+pub const GROUP: &str = "Agrupar";
+pub const UNGROUP: &str = "Desagrupar";
+/// Name of a new group.
+pub const GROUP_NAME: &str = "Grupo";
 pub const TO_FRONT: &str = "Traer al frente";
 pub const RAISE: &str = "Subir";
 pub const LOWER: &str = "Bajar";
@@ -580,6 +606,10 @@ pub const MAKE_COMPONENT: &str = "Crear componente";
 pub const MENU_ADD_AUTO_LAYOUT: &str = "Añadir auto layout";
 pub const MENU_REMOVE_AUTO_LAYOUT: &str = "Quitar auto layout";
 pub const DELETE: &str = "Eliminar";
+/// What is being dragged in the tree when it is more than one layer.
+pub fn layers_moving(count: usize) -> String {
+    format!("{count} capas")
+}
 /// Value of a property that differs between the selected layers.
 pub const MIXED: &str = "Varios";
 pub fn layers_selected(count: usize) -> String {

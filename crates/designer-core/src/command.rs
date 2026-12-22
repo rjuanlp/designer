@@ -49,6 +49,28 @@ pub enum Operation {
         /// New name.
         name: String,
     },
+    /// Copy a page with its nodes, animation and prototype, right after it.
+    /// Copies of main components are plain frames.
+    DuplicatePage {
+        /// Page to copy.
+        page: PageId,
+        /// Name of the copy.
+        name: String,
+    },
+    /// Change the place of a page in the list, clamping the destination.
+    ReorderPage {
+        /// Target page.
+        page: PageId,
+        /// Destination index.
+        index: usize,
+    },
+    /// Change the canvas color of a page.
+    SetPageBackground {
+        /// Target page.
+        page: PageId,
+        /// New canvas color.
+        background: Color,
+    },
     /// Embed a TrueType or OpenType file for a family (standard base64 in
     /// JSON). Registering the same file again changes nothing.
     AddFontAsset {
@@ -248,6 +270,40 @@ pub enum Operation {
         node: NodeId,
         /// Destination index in paint order.
         index: usize,
+    },
+    /// Put a node inside another frame or group, or directly on the page,
+    /// keeping its position on the page. The new parent may be the current
+    /// one, to change only the order.
+    MoveNode {
+        /// Target page.
+        page: PageId,
+        /// Target node.
+        node: NodeId,
+        /// New parent, or `None` for a top-level node.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<NodeId>,
+        /// Destination index in paint order, once the node has left its old
+        /// place; the topmost place when missing or too large.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<usize>,
+    },
+    /// Put nodes in a new group, in the place of the topmost one and without
+    /// moving them on the page. Nodes inside another listed node stay in it.
+    GroupNodes {
+        /// Target page.
+        page: PageId,
+        /// Nodes to group.
+        nodes: Vec<NodeId>,
+        /// Name of the group.
+        name: String,
+    },
+    /// Replace a group, or a frame that is not a component, with the nodes
+    /// it holds. Its own animation and interactions are lost.
+    UngroupNode {
+        /// Target page.
+        page: PageId,
+        /// Group or frame.
+        node: NodeId,
     },
     /// Change frame clipping.
     SetClipsContent {
@@ -535,7 +591,7 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 47] = [
+    pub const NAMES: [&'static str; 50] = [
         "add_color_style",
         "add_text_style",
         "update_color_style",
@@ -559,6 +615,9 @@ impl Operation {
         "set_visible",
         "set_locked",
         "reorder_node",
+        "move_node",
+        "group_nodes",
+        "ungroup_node",
         "set_clips_content",
         "add_node",
         "duplicate_node",
@@ -694,7 +753,7 @@ fn reorder(nodes: &mut Vec<Node>, id: NodeId, index: usize) -> bool {
 }
 
 /// Every node of a subtree with its counterpart in a copy, the root first.
-fn pair_ids(original: &Node, copy: &Node, pairs: &mut Vec<(NodeId, NodeId)>) {
+pub(crate) fn pair_ids(original: &Node, copy: &Node, pairs: &mut Vec<(NodeId, NodeId)>) {
     pairs.push((original.id, copy.id));
     for (original, copy) in original.children.iter().zip(&copy.children) {
         pair_ids(original, copy, pairs);
@@ -703,7 +762,7 @@ fn pair_ids(original: &Node, copy: &Node, pairs: &mut Vec<(NodeId, NodeId)>) {
 
 /// Turn main components and sets into plain frames, so a copy does not
 /// define the same component twice.
-fn strip_mains(node: &mut Node) {
+pub(crate) fn strip_mains(node: &mut Node) {
     if matches!(
         node.component,
         Some(ComponentRole::Main { .. } | ComponentRole::Set)
@@ -1145,6 +1204,48 @@ impl Document {
                 self.page(*page).ok_or(UnknownPage(*page))?;
                 self.pages.retain(|p| p.id != *page);
             }
+            Operation::DuplicatePage { page, name } => {
+                check_text(name, None)?;
+                crate::structure::duplicate_page(self, *page, name)?;
+            }
+            Operation::ReorderPage { page, index } => {
+                let at = self
+                    .pages
+                    .iter()
+                    .position(|own| own.id == *page)
+                    .ok_or(UnknownPage(*page))?;
+                let moved = self.pages.remove(at);
+                self.pages.insert((*index).min(self.pages.len()), moved);
+            }
+            Operation::SetPageBackground { page, background } => {
+                self.page_mut(*page).ok_or(UnknownPage(*page))?.background = *background;
+            }
+            Operation::MoveNode {
+                page,
+                node,
+                parent,
+                index,
+            } => {
+                let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
+                crate::structure::move_node(page, *node, *parent, *index)?;
+                affected.push(*node);
+            }
+            Operation::GroupNodes { page, nodes, name } => {
+                check_text(name, None)?;
+                let id = NodeId(self.next_node_id);
+                let next = id.0.checked_add(1).ok_or(CommandError::OutOfIdentifiers)?;
+                let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
+                crate::structure::group(page, nodes, name, id)?;
+                self.next_node_id = next;
+                affected.push(id);
+                affected.extend(nodes);
+            }
+            Operation::UngroupNode { page, node } => {
+                let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
+                let members = crate::structure::ungroup(page, *node)?;
+                affected.extend(members);
+                affected.push(*node);
+            }
             Operation::RenamePage { page, name } => {
                 check_text(name, None)?;
                 self.page_mut(*page).ok_or(UnknownPage(*page))?.name = name.clone();
@@ -1447,6 +1548,8 @@ impl Document {
             | Operation::DeleteNode { page, node }
             | Operation::DuplicateNode { page, node, .. }
             | Operation::ReorderNode { page, node, .. }
+            | Operation::MoveNode { page, node, .. }
+            | Operation::UngroupNode { page, node }
             | Operation::CreateComponent { page, node }
                 if copy(page, node) =>
             {
@@ -1824,19 +1927,36 @@ impl Document {
         for operation in operations {
             next.apply(operation, &mut affected)?;
         }
+        // Everything below touches only the pages that changed: the others
+        // stay shared with `self`.
         let styles = next.styles.clone();
+        let restyled = styles != self.styles;
         for page in &mut next.pages {
-            crate::styles::apply(&mut page.nodes, &styles);
+            if (restyled || !self.shares(page)) && crate::styles::linked(&page.nodes) {
+                crate::styles::apply(&mut page.nodes, &styles);
+            }
         }
-        crate::components::sync(&mut next);
+        crate::components::sync(&mut next, self);
         prepare(&mut next);
         for page in &mut next.pages {
-            crate::layout::resolve(&mut page.nodes);
+            if !self.shares(page) {
+                crate::layout::resolve(&mut page.nodes);
+                // A group of another size may move its neighbors.
+                let base = self.page(page.id);
+                if crate::structure::fit_groups(page, base) {
+                    crate::layout::resolve(&mut page.nodes);
+                }
+            }
         }
-        next.validate().map_err(CommandError::Invalid)?;
+        next.validate_after(self).map_err(CommandError::Invalid)?;
         let mut seen = std::collections::HashSet::new();
         affected.retain(|id| seen.insert(*id));
         Ok((next, affected))
+    }
+
+    /// Whether this document holds exactly this page, untouched.
+    pub(crate) fn shares(&self, page: &crate::SharedPage) -> bool {
+        self.pages.iter().any(|own| own.is_same(page))
     }
 }
 
@@ -1893,6 +2013,12 @@ impl Operation {
         "delete_page",
         "rename_page",
         "duplicate_node",
+        "move_node",
+        "group_nodes",
+        "ungroup_node",
+        "duplicate_page",
+        "reorder_page",
+        "set_page_background",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
     pub fn discriminator(&self) -> &'static str {
@@ -1900,6 +2026,12 @@ impl Operation {
             Self::AddPage { .. } => "add_page",
             Self::DeletePage { .. } => "delete_page",
             Self::DuplicateNode { .. } => "duplicate_node",
+            Self::MoveNode { .. } => "move_node",
+            Self::GroupNodes { .. } => "group_nodes",
+            Self::UngroupNode { .. } => "ungroup_node",
+            Self::DuplicatePage { .. } => "duplicate_page",
+            Self::ReorderPage { .. } => "reorder_page",
+            Self::SetPageBackground { .. } => "set_page_background",
             Self::RenamePage { .. } => "rename_page",
             Self::AddFontAsset { .. } => "add_font_asset",
             Self::SetLayout { .. } => "set_layout",
@@ -2592,6 +2724,21 @@ mod tests {
                 page: PAGE,
                 node: NodeId(1),
                 index: 2,
+            },
+            Operation::MoveNode {
+                page: PAGE,
+                node: NodeId(1),
+                parent: Some(NodeId(2)),
+                index: Some(0),
+            },
+            Operation::GroupNodes {
+                page: PAGE,
+                nodes: vec![NodeId(1)],
+                name: "g".into(),
+            },
+            Operation::UngroupNode {
+                page: PAGE,
+                node: NodeId(1),
             },
             Operation::SetClipsContent {
                 page: PAGE,

@@ -202,7 +202,7 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         fonts: Default::default(),
         styles: Default::default(),
         name,
-        pages,
+        pages: pages.into_iter().map(Into::into).collect(),
         next_node_id: context.next_node,
     };
     context.resolve_components(&mut document);

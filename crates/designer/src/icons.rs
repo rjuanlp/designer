@@ -160,11 +160,17 @@ pub enum Icon {
     ToFront,
     /// Below every sibling layer.
     ToBack,
+    /// Put layers in a group.
+    Group,
+    /// Take layers out of their group.
+    Ungroup,
+    /// A page or its canvas.
+    Page,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 75] = [
+    pub const ALL: [Self; 78] = [
         Self::Settings,
         Self::Close,
         Self::ChevronDown,
@@ -174,6 +180,9 @@ impl Icon {
         Self::Duplicate,
         Self::ToFront,
         Self::ToBack,
+        Self::Group,
+        Self::Ungroup,
+        Self::Page,
         Self::Component,
         Self::Instance,
         Self::InstanceAdd,
@@ -318,6 +327,18 @@ impl Icon {
             Self::ToBack => (
                 "icons/to-back.svg",
                 r#"<path d="M3 13.5h10M8 2v8.5M4.5 7 8 10.5 11.5 7"/>"#,
+            ),
+            Self::Group => (
+                "icons/group.svg",
+                r#"<path d="M2 4.5V2h2.5M11.5 2H14v2.5M14 11.5V14h-2.5M4.5 14H2v-2.5"/><path d="M5 5h4v4H5ZM9 7h2v4H7V9"/>"#,
+            ),
+            Self::Ungroup => (
+                "icons/ungroup.svg",
+                r#"<path d="M2 2h5.5v5.5H2ZM8.5 8.5H14V14H8.5Z"/>"#,
+            ),
+            Self::Page => (
+                "icons/page.svg",
+                r#"<path d="M3.5 1.5h6l3 3v10h-9ZM9.5 1.5v3h3"/>"#,
             ),
             Self::ArrowUp => ("icons/arrow-up.svg", r#"<path d="M8 13V3M4 7l4-4 4 4"/>"#),
             Self::ArrowDown => ("icons/arrow-down.svg", r#"<path d="M8 3v10M4 9l4 4 4-4"/>"#),

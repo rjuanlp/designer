@@ -295,6 +295,34 @@ impl Prototype {
         self.transitions
             .retain(|transition| !removed.contains(&transition.node));
     }
+
+    /// Move the bounds every state gives a node by a distance.
+    pub(crate) fn shift_node(&mut self, node: NodeId, dx: f64, dy: f64) {
+        for change in self
+            .states
+            .iter_mut()
+            .flat_map(|state| &mut state.overrides)
+        {
+            if change.node == node
+                && let Some(bounds) = &mut change.bounds
+            {
+                *bounds = bounds.translated(dx, dy);
+            }
+        }
+    }
+
+    /// Point every reference at the node that replaces its own.
+    pub(crate) fn rename_nodes(&mut self, ids: &std::collections::HashMap<NodeId, NodeId>) {
+        let overrides = self
+            .states
+            .iter_mut()
+            .flat_map(|state| &mut state.overrides)
+            .map(|change| &mut change.node);
+        let transitions = self.transitions.iter_mut().map(|change| &mut change.node);
+        for node in overrides.chain(transitions) {
+            *node = ids.get(node).copied().unwrap_or(*node);
+        }
+    }
 }
 
 fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {

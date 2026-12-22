@@ -39,9 +39,19 @@ within the current parent, clamps to the last sibling and never reparents.
 `duplicate_node` (`page`, `node`, optional `dx` and `dy`) copies a node with its
 descendants and animation right above it. Copies of a main component are plain
 frames, and prototype interactions are not copied.
+`move_node` (`page`, `node`, optional `parent` and `index`) puts a node inside
+another frame or group, or on the page without `parent`, keeping its position on
+the page; `index` is the place in paint order once the node has left its old one.
+`group_nodes` (`page`, `nodes`, `name`) wraps nodes in a new group in the place of
+the topmost one, and `ungroup_node` (`page`, `node`) replaces a group or a plain
+frame with what it holds. A group is refitted when its direct children change,
+and `set_bounds` with another size stretches its children.
 Pages are managed with `add_page` (`name`, optional `background`; it gets the
 highest page identifier plus one and goes last), `rename_page` (`page`, `name`)
-and `delete_page` (`page`; the last page cannot be deleted).
+and `delete_page` (`page`; the last page cannot be deleted). `duplicate_page`
+(`page`, `name`) copies one right after it, `reorder_page` (`page`, `index`)
+changes its place in the list and `set_page_background` (`page`, `background`)
+its canvas color.
 Radius must be finite and nonnegative. These operations share atomic validation,
 revision checks and undo/redo with the other operations and are advertised by
 `describe_capabilities`. Locks protect canvas interaction; agents can still

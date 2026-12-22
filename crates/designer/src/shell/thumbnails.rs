@@ -62,9 +62,9 @@ impl Thumbnail {
     pub(super) fn new(document: &Document) -> Self {
         let page = document.pages.first();
         let region = page
-            .and_then(region)
+            .and_then(|page| region(page))
             .unwrap_or(Rect::new(0.0, 0.0, 1440.0, 900.0));
-        let mut items: Vec<DrawItem> = page.map(display_list).unwrap_or_default();
+        let mut items: Vec<DrawItem> = page.map(|page| display_list(page)).unwrap_or_default();
         items.retain(|item| touches(item.bounds, region));
         if items.len() > MAX_ITEMS {
             let area = |item: &DrawItem| item.bounds.width * item.bounds.height;

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Move layers in the hierarchy by dragging them in the layers panel, which
+  scrolls near its edges.
+- Group and ungroup layers (Ctrl+G, Ctrl+Shift+G, the layers panel and the
+  right-click menu). A click takes the whole group, a double click goes in and
+  Ctrl+click takes any single object.
+- Duplicate, reorder and recolor pages, with a right-click menu and dragging;
+  the canvas color is shown while no layer is selected.
+- Drag layers in large documents without repeating the work of every page on
+  each mouse event.
+- New MCP operations: `move_node`, `group_nodes`, `ungroup_node`,
+  `duplicate_page`, `reorder_page` and `set_page_background`.
+
 ## 0.1.0-preview.2 — 2026-12-21
 
 - Keep the builder's folders out of the packaged executables.

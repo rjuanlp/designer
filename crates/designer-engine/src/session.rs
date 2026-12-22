@@ -250,6 +250,13 @@ impl Session {
             if let Some(measurer) = &self.text_measurer {
                 for page in &mut draft.pages {
                     for id in &touched {
+                        // Looking for modification would unshare the page.
+                        let is_text = |node: &designer_core::Node| {
+                            matches!(node.kind, designer_core::NodeKind::Text { .. })
+                        };
+                        if !page.node(*id).is_some_and(is_text) {
+                            continue;
+                        }
                         let Some(node) = page.node_mut(*id) else {
                             continue;
                         };

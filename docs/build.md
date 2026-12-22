@@ -60,7 +60,7 @@ Launch options set the initial state, mainly for screenshots:
 
 Keyboard: Tab and Shift+Tab move focus, Enter or Space activates the focused
 control. Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+O opens, Ctrl+Z undoes,
-Ctrl+Y or Ctrl+Shift+Z redoes, Escape cancels a drag. Ctrl+T switches between designing and animating and Ctrl+Shift+L switches theme.
+Ctrl+Y or Ctrl+Shift+Z redoes, Escape cancels a drag. Ctrl+G groups the selected layers, Ctrl+Shift+G ungroups them. Ctrl+T switches between designing and animating and Ctrl+Shift+L switches theme.
 Arrow Up/Down changes the active list selection, while Home/End jump to its
 first/last item. This covers layers, recent documents, prototype states, and
 timeline sequences/keyframes after selecting one of those timeline rows.

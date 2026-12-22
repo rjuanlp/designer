@@ -346,6 +346,58 @@ pub struct Page {
     pub prototype: Prototype,
 }
 
+/// A page that document versions share until one of them changes it.
+///
+/// It reads and writes like the [`Page`] it holds. Copying it is free: the
+/// page itself is copied the first time a shared one is modified, so an edit
+/// costs what its own page costs, however many pages the document has.
+#[derive(Clone, Debug)]
+pub struct SharedPage(std::sync::Arc<Page>);
+
+impl SharedPage {
+    /// Whether both are the same untouched page, without comparing content.
+    pub fn is_same(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl From<Page> for SharedPage {
+    fn from(page: Page) -> Self {
+        Self(std::sync::Arc::new(page))
+    }
+}
+
+impl std::ops::Deref for SharedPage {
+    type Target = Page;
+    fn deref(&self) -> &Page {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SharedPage {
+    fn deref_mut(&mut self) -> &mut Page {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl PartialEq for SharedPage {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_same(other) || *self.0 == *other.0
+    }
+}
+
+impl Serialize for SharedPage {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedPage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Page::deserialize(deserializer).map(Self::from)
+    }
+}
+
 /// A design document.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
@@ -362,7 +414,7 @@ pub struct Document {
     /// Document name shown to the user.
     pub name: String,
     /// Pages in display order.
-    pub pages: Vec<Page>,
+    pub pages: Vec<SharedPage>,
     /// Identifier the next created node will receive. Always greater than
     /// every node identifier in use.
     pub next_node_id: u64,
@@ -503,6 +555,37 @@ impl Page {
         self.nodes.iter_mut().find_map(|node| node.find_mut(id))
     }
 
+    /// Identifiers of every node in the page.
+    fn node_ids(&self) -> HashSet<NodeId> {
+        fn collect(nodes: &[Node], ids: &mut HashSet<NodeId>) {
+            for node in nodes {
+                ids.insert(node.id);
+                collect(&node.children, ids);
+            }
+        }
+        let mut ids = HashSet::new();
+        collect(&self.nodes, &mut ids);
+        ids
+    }
+
+    /// Add the assets used by the base tree or any prototype state view.
+    fn collect_assets(&self, ids: &mut std::collections::BTreeSet<AssetId>) {
+        fn collect(nodes: &[Node], ids: &mut std::collections::BTreeSet<AssetId>) {
+            for node in nodes {
+                if let NodeKind::Image { asset, .. } = &node.kind {
+                    ids.insert(asset.clone());
+                }
+                collect(&node.children, ids);
+            }
+        }
+        collect(&self.nodes, ids);
+        for state in &self.prototype.states {
+            if let Some(view) = self.in_prototype_state(state.id) {
+                collect(&view.nodes, ids);
+            }
+        }
+    }
+
     /// Number of nodes in the page.
     pub fn node_count(&self) -> usize {
         self.nodes.iter().map(Node::count).sum()
@@ -517,26 +600,35 @@ impl Document {
             fonts: Default::default(),
             styles: Default::default(),
             name: name.to_owned(),
-            pages: vec![Page {
-                id: PageId(1),
-                name: "1".to_owned(),
-                background: Color::rgb(30, 31, 36),
-                nodes: Vec::new(),
-                animation: Animation::default(),
-                prototype: Prototype::default(),
-            }],
+            pages: vec![
+                Page {
+                    id: PageId(1),
+                    name: "1".to_owned(),
+                    background: Color::rgb(30, 31, 36),
+                    nodes: Vec::new(),
+                    animation: Animation::default(),
+                    prototype: Prototype::default(),
+                }
+                .into(),
+            ],
             next_node_id: 1,
         }
     }
 
     /// Find a page by identifier.
     pub fn page(&self, id: PageId) -> Option<&Page> {
-        self.pages.iter().find(|page| page.id == id)
+        self.pages
+            .iter()
+            .find(|page| page.id == id)
+            .map(|page| &**page)
     }
 
     /// Find a page by identifier, for modification.
     pub fn page_mut(&mut self, id: PageId) -> Option<&mut Page> {
-        self.pages.iter_mut().find(|page| page.id == id)
+        self.pages
+            .iter_mut()
+            .find(|page| page.id == id)
+            .map(|page| &mut **page)
     }
 
     /// Check identifiers and geometry across the whole document.
@@ -566,11 +658,6 @@ impl Document {
                 return Err(ModelError::InvalidAsset(id.to_string()));
             }
         }
-        for id in self.referenced_assets() {
-            if !self.assets.contains_key(&id) {
-                return Err(ModelError::InvalidAsset(format!("missing {id}")));
-            }
-        }
         if self.pages.is_empty() {
             return Err(ModelError::NoPages);
         }
@@ -580,41 +667,90 @@ impl Document {
             if !pages.insert(page.id) {
                 return Err(ModelError::DuplicatePage(page.id));
             }
-            let before = nodes.clone();
-            page.nodes
+            for id in self.validate_page(page)? {
+                if !nodes.insert(id) {
+                    return Err(ModelError::DuplicateNode(id));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the changes made to a valid document. Pages it still shares
+    /// with `base` were checked before, so only the others are.
+    pub(crate) fn validate_after(&self, base: &Document) -> Result<(), ModelError> {
+        if self.styles != base.styles || self.assets != base.assets || self.fonts != base.fonts {
+            return self.validate();
+        }
+        for page in &self.pages {
+            let previous = base.pages.iter().find(|old| old.id == page.id);
+            if previous.is_some_and(|old| old.is_same(page)) {
+                continue;
+            }
+            let ids = self.validate_page(page)?;
+            // Identifiers that were not on this page must be new ones;
+            // otherwise they may be on another page too.
+            let known = previous.map(|old| old.node_ids()).unwrap_or_default();
+            if ids
                 .iter()
-                .try_for_each(|node| node.validate(&mut nodes, (0.0, 0.0)))?;
-            crate::components::validate_roles(&page.nodes, false, false)
-                .map_err(ModelError::InvalidComponent)?;
-            if !crate::styles::links_valid(&page.nodes, &self.styles) {
-                return Err(ModelError::InvalidStyle);
+                .any(|id| id.0 < base.next_node_id && !known.contains(id))
+            {
+                return self.validate();
             }
-            let on_page = |id: NodeId| nodes.contains(&id) && !before.contains(&id);
-            let path_of = |id: NodeId| match &page.node(id)?.kind {
-                NodeKind::Path { path } => Some(path.clone()),
-                _ => None,
-            };
-            page.animation
-                .validate(on_page, path_of)
-                .map_err(|reason| ModelError::InvalidAnimation(page.id, reason))?;
-            page.prototype
-                .validate(on_page)
-                .map_err(|reason| ModelError::InvalidPrototype(page.id, reason))?;
-            for state in &page.prototype.states {
-                let state_page = page
-                    .in_prototype_state(state.id)
-                    .expect("validated state exists");
-                let mut state_nodes = HashSet::new();
-                state_page
-                    .nodes
-                    .iter()
-                    .try_for_each(|node| node.validate(&mut state_nodes, (0.0, 0.0)))?;
+        }
+        if self.pages.is_empty() {
+            return Err(ModelError::NoPages);
+        }
+        if self.pages.len() != base.pages.len() {
+            let mut seen = HashSet::new();
+            if let Some(page) = self.pages.iter().find(|page| !seen.insert(page.id)) {
+                return Err(ModelError::DuplicatePage(page.id));
             }
+        }
+        Ok(())
+    }
+
+    /// Check one page and return the identifiers of its nodes.
+    fn validate_page(&self, page: &Page) -> Result<HashSet<NodeId>, ModelError> {
+        let mut assets = std::collections::BTreeSet::new();
+        page.collect_assets(&mut assets);
+        if let Some(id) = assets.iter().find(|id| !self.assets.contains_key(id)) {
+            return Err(ModelError::InvalidAsset(format!("missing {id}")));
+        }
+        let mut nodes = HashSet::new();
+        page.nodes
+            .iter()
+            .try_for_each(|node| node.validate(&mut nodes, (0.0, 0.0)))?;
+        crate::components::validate_roles(&page.nodes, false, false)
+            .map_err(ModelError::InvalidComponent)?;
+        if !crate::styles::links_valid(&page.nodes, &self.styles) {
+            return Err(ModelError::InvalidStyle);
+        }
+        let on_page = |id: NodeId| nodes.contains(&id);
+        let path_of = |id: NodeId| match &page.node(id)?.kind {
+            NodeKind::Path { path } => Some(path.clone()),
+            _ => None,
+        };
+        page.animation
+            .validate(on_page, path_of)
+            .map_err(|reason| ModelError::InvalidAnimation(page.id, reason))?;
+        page.prototype
+            .validate(on_page)
+            .map_err(|reason| ModelError::InvalidPrototype(page.id, reason))?;
+        for state in &page.prototype.states {
+            let state_page = page
+                .in_prototype_state(state.id)
+                .expect("validated state exists");
+            let mut state_nodes = HashSet::new();
+            state_page
+                .nodes
+                .iter()
+                .try_for_each(|node| node.validate(&mut state_nodes, (0.0, 0.0)))?;
         }
         if nodes.iter().any(|id| id.0 >= self.next_node_id) {
             return Err(ModelError::StaleNextNodeId);
         }
-        Ok(())
+        Ok(nodes)
     }
 
     /// Embedded fonts whose family some text layer uses (names compared
@@ -641,22 +777,9 @@ impl Document {
 
     /// Asset identifiers used by the base tree or any prototype state view.
     pub fn referenced_assets(&self) -> std::collections::BTreeSet<AssetId> {
-        fn collect(nodes: &[Node], ids: &mut std::collections::BTreeSet<AssetId>) {
-            for node in nodes {
-                if let NodeKind::Image { asset, .. } = &node.kind {
-                    ids.insert(asset.clone());
-                }
-                collect(&node.children, ids);
-            }
-        }
         let mut ids = std::collections::BTreeSet::new();
         for page in &self.pages {
-            collect(&page.nodes, &mut ids);
-            for state in &page.prototype.states {
-                if let Some(view) = page.in_prototype_state(state.id) {
-                    collect(&view.nodes, &mut ids);
-                }
-            }
+            page.collect_assets(&mut ids);
         }
         ids
     }
@@ -690,14 +813,17 @@ mod tests {
             fonts: Default::default(),
             styles: Default::default(),
             name: "t".into(),
-            pages: vec![Page {
-                id: PageId(1),
-                name: "p".into(),
-                background: Color::rgb(0, 0, 0),
-                nodes,
-                animation: Animation::default(),
-                prototype: Prototype::default(),
-            }],
+            pages: vec![
+                Page {
+                    id: PageId(1),
+                    name: "p".into(),
+                    background: Color::rgb(0, 0, 0),
+                    nodes,
+                    animation: Animation::default(),
+                    prototype: Prototype::default(),
+                }
+                .into(),
+            ],
             next_node_id: 100,
         }
     }

@@ -16,6 +16,7 @@ pub mod layout;
 mod model;
 mod prototype;
 mod sample;
+mod structure;
 pub mod styles;
 mod text;
 pub use components::{ComponentRole, Overridable};
@@ -39,7 +40,7 @@ pub use command::{
 };
 pub use model::{
     Color, Document, MAX_PATH_SEGMENTS, ModelError, Node, NodeId, NodeKind, Page, PageId, PathData,
-    PathPoint, PathSegment, Rect, Stroke,
+    PathPoint, PathSegment, Rect, SharedPage, Stroke,
 };
 pub use prototype::{
     DEFAULT_PROTOTYPE_DURATION_MS, FillOverride, INITIAL_STATE, MAX_NODE_OVERRIDES,

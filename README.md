@@ -33,8 +33,8 @@ What works today:
 
 Known limitations:
 
-- Layers cannot be resized by handles on the canvas or reordered by dragging
-  inside auto layout; use the properties panel.
+- Layers cannot be resized by handles on the canvas; use the properties panel.
+  Inside auto layout they are reordered in the layers panel, not on the canvas.
 - The interface creates interactions from the initial state only, with a fixed
   duration. Longer chains need MCP.
 - Performance has been measured on one machine only (RTX 4050 Laptop); see the

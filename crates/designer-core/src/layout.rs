@@ -209,7 +209,7 @@ impl NodeLayout {
 /// their children are placed by the layout instead.
 pub(crate) fn apply_constraints(node: &mut Node, old: Rect, new: Rect) {
     if node.layout.auto.is_some()
-        || !matches!(node.kind, NodeKind::Frame { .. })
+        || !matches!(node.kind, NodeKind::Frame { .. } | NodeKind::Group)
         || (old.width == new.width && old.height == new.height)
     {
         return;
@@ -225,10 +225,17 @@ pub(crate) fn apply_constraints(node: &mut Node, old: Rect, new: Rect) {
     } else {
         1.0
     };
+    // A group is its content, so it stretches as a whole.
+    let group = matches!(node.kind, NodeKind::Group);
     for child in &mut node.children {
         let before = child.bounds;
         let b = &mut child.bounds;
-        match child.layout.horizontal {
+        let (horizontal, vertical) = if group {
+            (HorizontalConstraint::Scale, VerticalConstraint::Scale)
+        } else {
+            (child.layout.horizontal, child.layout.vertical)
+        };
+        match horizontal {
             HorizontalConstraint::Left => {}
             HorizontalConstraint::Right => b.x += dw,
             HorizontalConstraint::LeftRight => b.width = (b.width + dw).max(0.0),
@@ -238,7 +245,7 @@ pub(crate) fn apply_constraints(node: &mut Node, old: Rect, new: Rect) {
                 b.width *= sx;
             }
         }
-        match child.layout.vertical {
+        match vertical {
             VerticalConstraint::Top => {}
             VerticalConstraint::Bottom => b.y += dh,
             VerticalConstraint::TopBottom => b.height = (b.height + dh).max(0.0),

@@ -230,7 +230,8 @@ pub fn sample_document() -> Document {
                 nodes: vec![screen, palette],
                 animation: Animation::default(),
                 prototype: Prototype::default(),
-            },
+            }
+            .into(),
             Page {
                 id: PageId(2),
                 name: "Página vacía".to_owned(),
@@ -238,7 +239,8 @@ pub fn sample_document() -> Document {
                 nodes: Vec::new(),
                 animation: Animation::default(),
                 prototype: Prototype::default(),
-            },
+            }
+            .into(),
         ],
         next_node_id: ids.0 + 1,
     }

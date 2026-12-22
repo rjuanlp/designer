@@ -30,11 +30,54 @@ pub(super) struct SelectionBox {
     area: Option<Rect>,
 }
 
-/// A press on a layer row that may go on over other rows.
+/// A press on a layer row that may go on over other rows, moving the layer
+/// in the tree or selecting a range.
 pub(super) struct RowDrag {
     from: NodeId,
     base: Vec<NodeId>,
+    moves: bool,
     moved: bool,
+    start: Point<Pixels>,
+    pointer: Point<Pixels>,
+    /// Where the layers would go.
+    place: Option<layers::Place>,
+    /// The folded layer under the pointer, which opens after a moment.
+    waiting: Option<(NodeId, Instant)>,
+    last: Instant,
+}
+
+/// How long to rest on a folded layer until it opens.
+const UNFOLD_AFTER: Duration = Duration::from_millis(600);
+
+/// Whether a press has become a drag.
+pub(super) fn far(from: Point<Pixels>, to: Point<Pixels>) -> bool {
+    f32::from(to.x - from.x).hypot(f32::from(to.y - from.y)) >= 4.0
+}
+
+type Run = dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>);
+
+/// One entry of a menu opened with the right button.
+pub(super) struct MenuItem {
+    icon: Icon,
+    label: &'static str,
+    keys: &'static str,
+    run: Box<Run>,
+}
+
+impl MenuItem {
+    pub(super) fn new(
+        icon: Icon,
+        label: &'static str,
+        keys: &'static str,
+        run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) -> Self {
+        Self {
+            icon,
+            label,
+            keys,
+            run: Box::new(run),
+        }
+    }
 }
 
 /// Commands of the layer menu.
@@ -42,6 +85,8 @@ pub(super) struct RowDrag {
 enum Command {
     Rename,
     Duplicate,
+    Group,
+    Ungroup,
     Order(Order),
     Visible(bool),
     Locked(bool),
@@ -144,17 +189,29 @@ impl Shell {
 
     // The canvas.
 
-    /// Press on the canvas with the move tool. Returns the drag it starts.
+    /// Press on the canvas with the move tool; `inside` goes into the group
+    /// pressed. Returns the drag it starts.
     pub(super) fn press_layers(
         &mut self,
         point: (f64, f64),
         modifiers: &gpui::Modifiers,
+        inside: bool,
     ) -> Option<Drag> {
         let page = self.session.document().page(self.page)?;
+        let selected = self.selected_nodes();
         let hit = hit_test(page, point.0, point.1)
+            .map(|id| {
+                let whole = layers::pick(page, id, &self.selected_set(), inside);
+                // Ctrl takes the very object pressed, also inside a group,
+                // unless it is the group that would leave the selection.
+                if modifiers.control && !selected.contains(&whole) {
+                    id
+                } else {
+                    whole
+                }
+            })
             .and_then(|id| page.node(id))
             .map(|node| (node.id, node.bounds));
-        let selected = self.selected_nodes();
         let add = additive(modifiers);
         let moves = hit
             .filter(|(id, _)| !add && (selected.contains(id) || !layers::is_backdrop(page, *id)));
@@ -344,9 +401,10 @@ impl Shell {
     }
 
     fn click_row(&mut self, id: NodeId, event: &gpui::ClickEvent, cx: &mut Context<Self>) {
-        if self.row_drag.take().is_some_and(|drag| drag.moved) {
-            return;
+        if self.row_drag.as_ref().is_some_and(|drag| drag.moved) {
+            return self.end_row_drag(cx);
         }
+        self.row_drag = None;
         let modifiers = event.modifiers();
         match self.selection {
             Some(anchor) if modifiers.shift => self.select_range(Vec::new(), anchor, id),
@@ -356,94 +414,258 @@ impl Shell {
         self.redraw(cx);
     }
 
-    /// The pointer went over a row with the button held.
-    fn drag_over_row(&mut self, id: NodeId, cx: &mut Context<Self>) {
+    /// Press on a row, on the name of its layer or beside it.
+    pub(super) fn press_row(&mut self, id: NodeId, name: bool, event: &MouseDownEvent) {
+        // The press on the name reaches the row afterwards.
+        if self
+            .row_drag
+            .as_ref()
+            .is_some_and(|drag| drag.from == id && drag.start == event.position && !name)
+        {
+            return;
+        }
+        let add = additive(&event.modifiers);
+        let selected = self.selected_nodes();
+        self.row_drag = Some(RowDrag {
+            from: id,
+            moves: !add && self.screen.edits() && (name || selected.contains(&id)),
+            base: if event.modifiers.control {
+                selected
+            } else {
+                Vec::new()
+            },
+            moved: false,
+            start: event.position,
+            pointer: event.position,
+            place: None,
+            waiting: None,
+            last: Instant::now(),
+        });
+    }
+
+    pub(super) fn row_drag_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(drag) = &mut self.row_drag else {
             return;
         };
-        if !drag.moved && drag.from == id {
-            return;
+        if !event.dragging() {
+            // Released outside the window.
+            self.row_drag = None;
+            return cx.notify();
         }
-        drag.moved = true;
-        let (from, base) = (drag.from, drag.base.clone());
-        let before = self.selected_nodes();
-        self.select_range(base, from, id);
-        if self.selected_nodes() == before {
-            return;
-        }
-        // Bring the next row into view, so the drag can go on past the edge.
-        if let Some(page) = self.session.document().page(self.page) {
-            let rows = layers::rows(&page.nodes, &self.folded);
-            let at = |id| rows.iter().position(|row| row.node.id == id);
-            if let (Some(from), Some(to)) = (at(from), at(id)) {
-                let (next, strategy) = if to >= from {
-                    ((to + 1).min(rows.len() - 1), gpui::ScrollStrategy::Bottom)
-                } else {
-                    (to.saturating_sub(1), gpui::ScrollStrategy::Top)
-                };
-                self.layers_scroll.scroll_to_item(next, strategy);
+        drag.pointer = event.position;
+        if !drag.moved && far(drag.start, drag.pointer) {
+            drag.moved = true;
+            let (from, moves) = (drag.from, drag.moves);
+            if moves && !self.selected_nodes().contains(&from) {
+                self.select_layer(from, cx);
             }
         }
-        self.redraw(cx);
+        cx.notify();
     }
 
-    /// The row of a layer with the line that separates it from the next.
+    /// The row at a height of the window, and how far into it.
+    fn row_at(&self, y: Pixels, count: usize) -> Option<(usize, f32)> {
+        let state = self.layers_scroll.0.borrow();
+        let height = f32::from(state.last_item_size?.contents.height) / count.max(1) as f32;
+        if count == 0 || height <= 0.0 {
+            return None;
+        }
+        let list = &state.base_handle;
+        let at = f32::from(y - list.bounds().top() - list.offset().y) / height;
+        let index = (at.max(0.0) as usize).min(count - 1);
+        Some((index, (at - index as f32).clamp(0.0, 1.0)))
+    }
+
+    /// Scroll near the edges and find the place under the pointer, once per
+    /// frame.
+    pub(super) fn follow_row_drag(&mut self, window: &mut Window) {
+        let Some(mut drag) = self.row_drag.take() else {
+            return;
+        };
+        if drag.moved {
+            self.follow_rows(&mut drag, window);
+        }
+        self.row_drag = Some(drag);
+    }
+
+    fn follow_rows(&mut self, drag: &mut RowDrag, window: &mut Window) {
+        let list = self.layers_scroll.0.borrow().base_handle.clone();
+        let bounds = list.bounds();
+        let inside = (bounds.left()..bounds.right()).contains(&drag.pointer.x);
+        let by = edge_scroll(drag.pointer.y, bounds, drag.last.elapsed());
+        drag.last = Instant::now();
+        if (inside || !drag.moves) && by != 0.0 && scroll_by(&list, by) {
+            window.request_animation_frame();
+        }
+        drag.place = None;
+        let Some(page) = self.session.document().page(self.page) else {
+            return;
+        };
+        let rows = layers::rows(&page.nodes, &self.folded);
+        // Past the edges, the last row in view is the one that counts.
+        let y = drag
+            .pointer
+            .y
+            .clamp(bounds.top(), (bounds.bottom() - px(1.0)).max(bounds.top()));
+        let Some((index, part)) = self.row_at(y, rows.len()) else {
+            return;
+        };
+        let over = rows[index].node.id;
+        if !drag.moves {
+            let before = self.selected_nodes();
+            self.select_range(drag.base.clone(), drag.from, over);
+            if self.selected_nodes() != before {
+                self.touch();
+            }
+            return;
+        }
+        if !inside {
+            return;
+        }
+        let x = f32::from(drag.pointer.x - bounds.left()) - metrics::SPACE_S - FOLD;
+        let depth = (x / metrics::INDENT).round().max(0.0) as usize;
+        let place = layers::place(page, &rows, &self.selected_set(), index, part, depth);
+        let folded = place.filter(|place| {
+            place.mark == layers::Mark::Inside
+                && self.folded.contains(&over)
+                && !rows[index].node.children.is_empty()
+        });
+        drag.place = place;
+        match (folded, drag.waiting) {
+            (None, _) => drag.waiting = None,
+            (Some(_), Some((id, since))) if id == over => {
+                if since.elapsed() >= UNFOLD_AFTER {
+                    drag.waiting = None;
+                    self.folded.remove(&over);
+                }
+                window.request_animation_frame();
+            }
+            _ => {
+                drag.waiting = Some((over, Instant::now()));
+                window.request_animation_frame();
+            }
+        }
+    }
+
+    /// Drop what is being dragged in the tree.
+    pub(super) fn end_row_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.row_drag.take() else {
+            return;
+        };
+        cx.notify();
+        let Some(place) = drag.place.filter(|_| drag.moved && drag.moves) else {
+            return;
+        };
+        let operations = self
+            .session
+            .document()
+            .page(self.page)
+            .map(|page| layers::put(page, &self.selected_set(), &place))
+            .unwrap_or_default();
+        self.apply_to_selection(&operations, cx);
+        if let Some(parent) = place.parent {
+            self.folded.remove(&parent);
+        }
+        self.reveal_layer(drag.from);
+    }
+
+    /// Give up a drag in the tree or in the pages. Returns whether there was
+    /// one.
+    pub(super) fn cancel_list_drag(&mut self) -> bool {
+        let rows = self.row_drag.take().is_some_and(|drag| drag.moved);
+        let pages = self.page_drag.take().is_some();
+        rows || pages
+    }
+
+    /// What is being dragged in the tree, beside the pointer.
+    pub(super) fn dragged_label(&self, palette: &Palette) -> Option<Div> {
+        let drag = self
+            .row_drag
+            .as_ref()
+            .filter(|drag| drag.moved && drag.moves)?;
+        let count = self.selected_nodes().len();
+        let label = if count > 1 {
+            strings::layers_moving(count)
+        } else {
+            self.current_page()?.node(drag.from)?.name.clone()
+        };
+        Some(
+            div()
+                .absolute()
+                .left(drag.pointer.x + px(metrics::SPACE_M))
+                .top(drag.pointer.y + px(metrics::SPACE_S))
+                .max_w(px(MENU_WIDTH))
+                .truncate()
+                .px(px(metrics::SPACE_S))
+                .py(px(metrics::SPACE_XS))
+                .rounded(px(metrics::RADIUS))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.raised))
+                .text_size(px(metrics::TEXT_S))
+                .shadow(vec![raised_shadow(palette, 0.5)])
+                .child(label),
+        )
+    }
+
+    /// The row of a layer, with the line that separates it from the next and
+    /// the mark of what would be dropped there.
     pub(super) fn layer_item(
         &self,
+        index: usize,
         row: layers::Row,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let id = row.node.id;
+        let place = self
+            .row_drag
+            .as_ref()
+            .and_then(|drag| drag.place)
+            .filter(|place| place.row == index);
+        let mark = place.map(|place| match place.mark {
+            layers::Mark::Inside => div()
+                .absolute()
+                .inset_0()
+                .border_2()
+                .border_color(rgb(palette.accent)),
+            layers::Mark::Line { after, depth } => drop_line(
+                metrics::SPACE_S + FOLD + metrics::INDENT * depth as f32,
+                after,
+                palette,
+            ),
+        });
         // List items are sized to their content; the column makes the row
         // span the panel width.
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .border_b_1()
-            .border_color(rgb(palette.border))
-            .child(
-                self.layer_row(row.depth, row.node, palette, cx)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                            this.row_drag = Some(RowDrag {
-                                from: id,
-                                base: if event.modifiers.control {
-                                    this.selected_nodes()
-                                } else {
-                                    Vec::new()
-                                },
-                                moved: false,
-                            });
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                        if event.dragging() {
-                            this.drag_over_row(id, cx);
+        div().w_full().flex().flex_col().child(
+            self.layer_row(row.depth, row.node, palette, cx)
+                .children(mark)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                        this.press_row(id, false, event);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        if !this.selected_nodes().contains(&id) {
+                            this.select_layer(id, cx);
                         }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            if !this.selected_nodes().contains(&id) {
-                                this.select_layer(id, cx);
-                            }
-                            this.layer_menu = Some(event.position);
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            this.click_row(id, event, cx);
-                            if event.click_count() == 2 && !this.many_selected() {
-                                this.rename_layer(window, cx);
-                            }
-                        }),
-                    ),
-            )
+                        this.layer_menu = Some(event.position);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.click_row(id, event, cx);
+                        if event.click_count() == 2 && !this.many_selected() {
+                            this.rename_layer(window, cx);
+                        }
+                    }),
+                ),
+        )
     }
 
     /// The control that shows or hides what a layer holds; an empty space of
@@ -552,6 +774,104 @@ impl Shell {
         }
     }
 
+    /// Whether some selected layer can go in a group.
+    pub(super) fn can_group(&self) -> bool {
+        self.screen.edits()
+            && self
+                .current_page()
+                .is_some_and(|page| layers::group(page, &self.selected_set()).is_some())
+    }
+
+    /// Whether the selected layers are groups.
+    pub(super) fn can_ungroup(&self) -> bool {
+        self.screen.edits() && !self.groups().is_empty()
+    }
+
+    /// The selected groups, when nothing else is selected.
+    fn groups(&self) -> Vec<NodeId> {
+        let Some(page) = self.current_page() else {
+            return Vec::new();
+        };
+        let nodes = layers::roots(&page.nodes, &self.selected_set());
+        let groups = nodes
+            .iter()
+            .all(|node| matches!(node.kind, NodeKind::Group) && !node.children.is_empty());
+        if groups {
+            nodes.iter().map(|node| node.id).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Put the selected layers in a new group and select it.
+    pub(super) fn group_layers(&mut self, cx: &mut Context<Self>) {
+        let Some(operation) = self
+            .current_page()
+            .and_then(|page| layers::group(page, &self.selected_set()))
+        else {
+            return;
+        };
+        let new = NodeId(self.session.document().next_node_id);
+        self.apply_to_selection(&[operation], cx);
+        if self.current_page().is_some_and(|p| p.node(new).is_some()) {
+            // Its content is known already; one row stands for it.
+            self.folded.insert(new);
+            self.set_selected(vec![new]);
+            self.reveal_layer(new);
+            self.redraw(cx);
+        }
+    }
+
+    /// Take out what the selected groups hold and select it.
+    pub(super) fn ungroup_layers(&mut self, cx: &mut Context<Self>) {
+        let groups = self.groups();
+        let Some(page) = self.current_page() else {
+            return;
+        };
+        let inside: Vec<NodeId> = groups
+            .iter()
+            .filter_map(|id| page.node(*id))
+            .flat_map(|node| node.children.iter().map(|child| child.id))
+            .collect();
+        let page = page.id;
+        let operations: Vec<Operation> = groups
+            .into_iter()
+            .map(|node| Operation::UngroupNode { page, node })
+            .collect();
+        self.apply_to_selection(&operations, cx);
+        if self.selection.is_none() && !inside.is_empty() {
+            self.set_selected(inside);
+            self.redraw(cx);
+        }
+    }
+
+    /// Whether the keyboard acts on the selected layers.
+    fn commands_reach(&self) -> bool {
+        !self.covered() && !self.editing_text() && self.path_edit.is_none()
+    }
+
+    pub(super) fn group_action(
+        &mut self,
+        _: &GroupSelection,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.commands_reach() && self.can_group() {
+            self.group_layers(cx);
+        }
+    }
+
+    pub(super) fn ungroup_action(
+        &mut self,
+        _: &UngroupSelection,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.commands_reach() && self.can_ungroup() {
+            self.ungroup_layers(cx);
+        }
+    }
+
     pub(super) fn delete_layers(&mut self, cx: &mut Context<Self>) {
         let page = self.page;
         let operations: Vec<Operation> = self
@@ -612,9 +932,10 @@ impl Shell {
             return;
         };
         window.focus(&self.focus);
-        let hit = self
-            .current_page()
-            .and_then(|page| hit_test(page, point.0, point.1));
+        let hit = self.current_page().and_then(|page| {
+            let id = hit_test(page, point.0, point.1)?;
+            Some(layers::pick(page, id, &self.selected_set(), false))
+        });
         match hit {
             Some(id) if !self.selected_nodes().contains(&id) => {
                 self.selection = Some(id);
@@ -646,6 +967,13 @@ impl Shell {
         if whole {
             edit.push(Command::Duplicate);
         }
+        let mut group = Vec::new();
+        if self.can_group() {
+            group.push(Command::Group);
+        }
+        if self.can_ungroup() {
+            group.push(Command::Ungroup);
+        }
         let order = [Order::Front, Order::Raise, Order::Lower, Order::Back]
             .into_iter()
             .filter(|to| self.can_order(*to))
@@ -671,7 +999,7 @@ impl Shell {
             tree.extend([Command::FoldAll, Command::UnfoldAll]);
         }
         let delete = whole.then_some(Command::Delete).into_iter().collect();
-        [edit, order, state, build, tree, delete]
+        [edit, group, order, state, build, tree, delete]
             .into_iter()
             .filter(|group: &Vec<Command>| !group.is_empty())
             .collect()
@@ -685,6 +1013,8 @@ impl Shell {
         match command {
             Command::Rename => (Icon::Pencil, strings::RENAME, "F2"),
             Command::Duplicate => (Icon::Duplicate, strings::DUPLICATE, "Ctrl+D"),
+            Command::Group => (Icon::Group, strings::GROUP, "Ctrl+G"),
+            Command::Ungroup => (Icon::Ungroup, strings::UNGROUP, "Ctrl+Mayús+G"),
             Command::Order(Order::Front) => (Icon::ToFront, strings::TO_FRONT, ""),
             Command::Order(Order::Raise) => (Icon::ArrowUp, strings::RAISE, ""),
             Command::Order(Order::Lower) => (Icon::ArrowDown, strings::LOWER, ""),
@@ -711,8 +1041,6 @@ impl Shell {
     }
 
     fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
-        self.layer_menu = None;
-        cx.notify();
         if command != Command::Rename {
             window.focus(&self.focus);
         }
@@ -720,6 +1048,8 @@ impl Shell {
             Command::SelectAll => return self.select_all(&SelectAll, window, cx),
             Command::Fit => return self.zoom_fit(&ZoomFit, window, cx),
             Command::Duplicate => return self.duplicate(&DuplicateSelection, window, cx),
+            Command::Group => return self.group_layers(cx),
+            Command::Ungroup => return self.ungroup_layers(cx),
             Command::Order(to) => return self.order_selection(to, cx),
             Command::Delete => return self.delete_layers(cx),
             Command::FoldAll => {
@@ -756,14 +1086,36 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let at = self.layer_menu?;
-        let groups = self.menu_groups();
-        if groups.is_empty() {
-            return None;
-        }
+        let groups = self
+            .menu_groups()
+            .into_iter()
+            .map(|group| {
+                let item = |command| {
+                    let (icon, label, keys) = self.command_look(command);
+                    MenuItem::new(icon, label, keys, move |this, window, cx| {
+                        this.run_command(command, window, cx);
+                    })
+                };
+                group.into_iter().map(item).collect()
+            })
+            .collect();
+        Some(self.popup_menu(at, groups, window, palette, cx))
+    }
+
+    /// A menu at a point of the window.
+    pub(super) fn popup_menu(
+        &self,
+        at: Point<Pixels>,
+        mut groups: Vec<Vec<MenuItem>>,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        groups.retain(|group| !group.is_empty());
         let items: usize = groups.iter().map(Vec::len).sum();
         let gap = metrics::SPACE_XS * 2.0 + 1.0;
         let height = items as f32 * metrics::ROW_HEIGHT
-            + (groups.len() - 1) as f32 * gap
+            + groups.len().saturating_sub(1) as f32 * gap
             + metrics::SPACE_S
             + 2.0;
         let room = window.viewport_size();
@@ -795,36 +1147,38 @@ impl Shell {
                         .bg(rgb(palette.border)),
                 );
             }
-            menu = menu.children(group.into_iter().map(|command| {
-                let (icon, label, keys) = self.command_look(command);
-                control(label, palette, false)
+            menu = menu.children(group.into_iter().map(|item| {
+                let run = item.run;
+                control(item.label, palette, false)
                     .gap(px(metrics::SPACE_S))
-                    .child(icon_image(icon, palette.text))
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .child(muted(keys, palette).text_size(px(metrics::TEXT_S)))
+                    .child(icon_image(item.icon, palette.text))
+                    .child(div().flex_1().min_w_0().truncate().child(item.label))
+                    .child(muted(item.keys, palette).text_size(px(metrics::TEXT_S)))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.run_command(command, window, cx);
+                        this.layer_menu = None;
+                        this.page_menu = None;
+                        cx.notify();
+                        run(this, window, cx);
                     }))
             }));
         }
         let close =
             |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
                 this.layer_menu = None;
+                this.page_menu = None;
                 cx.stop_propagation();
                 cx.notify();
             };
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(close))
-                .on_mouse_down(MouseButton::Right, cx.listener(close))
-                .child(
-                    menu.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
-                )
-                .into_any_element(),
-        )
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(close))
+            .on_mouse_down(MouseButton::Right, cx.listener(close))
+            .child(
+                menu.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
+            )
+            .into_any_element()
     }
 }

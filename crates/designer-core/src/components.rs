@@ -329,11 +329,35 @@ fn sync_nodes(
     }
 }
 
-/// Rebuild every instance in the document from its main component. Nested
-/// instances (inside main components) settle over a few passes. Removed
-/// copies are dropped from animation and prototype data.
-pub(crate) fn sync(document: &mut Document) {
+fn any_role(nodes: &[Node], wanted: fn(&ComponentRole) -> bool) -> bool {
+    nodes
+        .iter()
+        .any(|node| node.component.as_ref().is_some_and(wanted) || any_role(&node.children, wanted))
+}
+
+/// Rebuild the instances of a document edited from `base` from their main
+/// components. Nested instances (inside main components) settle over a few
+/// passes. Removed copies are dropped from animation and prototype data.
+///
+/// Instances on untouched pages can only differ when a touched page holds
+/// main components.
+pub(crate) fn sync(document: &mut Document, base: &Document) {
+    let is_main = |role: &ComponentRole| matches!(role, ComponentRole::Main { .. });
+    let is_instance = |role: &ComponentRole| matches!(role, ComponentRole::Instance { .. });
     for _ in 0..MAX_INSTANCE_DEPTH {
+        let mains_touched = document
+            .pages
+            .iter()
+            .any(|page| !base.shares(page) && any_role(&page.nodes, is_main));
+        let stale: Vec<usize> = (0..document.pages.len())
+            .filter(|index| {
+                let page = &document.pages[*index];
+                (mains_touched || !base.shares(page)) && any_role(&page.nodes, is_instance)
+            })
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
         let mut mains = HashMap::new();
         for page in &document.pages {
             collect_mains(&page.nodes, &mut mains);
@@ -341,18 +365,26 @@ pub(crate) fn sync(document: &mut Document) {
         if mains.is_empty() {
             return;
         }
-        let before = document.pages.clone();
         let mut next_id = document.next_node_id;
-        for page in &mut document.pages {
+        let mut changed = false;
+        for index in stale {
+            let before = document.pages[index].clone();
+            let page = &mut *document.pages[index];
             let mut removed = Vec::new();
             sync_nodes(&mut page.nodes, &mains, &mut next_id, &mut removed);
             if !removed.is_empty() {
                 page.animation.remove_nodes(&removed);
                 page.prototype.remove_nodes(&removed);
             }
+            if document.pages[index] == before {
+                // Keep sharing what came out the same.
+                document.pages[index] = before;
+            } else {
+                changed = true;
+            }
         }
         document.next_node_id = next_id;
-        if document.pages == before {
+        if !changed {
             return;
         }
     }

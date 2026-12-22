@@ -322,6 +322,8 @@ mod app {
                     KeyBinding::new("ctrl-alt-k", shell::CreateComponent, context),
                     KeyBinding::new("ctrl-a", shell::SelectAll, context),
                     KeyBinding::new("ctrl-d", shell::DuplicateSelection, context),
+                    KeyBinding::new("ctrl-g", shell::GroupSelection, context),
+                    KeyBinding::new("ctrl-shift-g", shell::UngroupSelection, context),
                     KeyBinding::new("f2", shell::RenameLayer, context),
                     KeyBinding::new("left", shell::FoldLayer, Some("LayerTree")),
                     KeyBinding::new("right", shell::UnfoldLayer, Some("LayerTree")),

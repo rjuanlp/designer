@@ -199,13 +199,19 @@ impl Shell {
             self.leave_path_edit();
         }
         if self.tool == Tool::Move && clicks >= 2 {
-            self.selection = self
-                .session
-                .document()
-                .page(self.page)
-                .and_then(|p| hit_test(p, point.0, point.1));
-            self.enter_path();
-            self.redraw(cx);
+            // Inside a group, a double click goes in one step at a time.
+            let path = self.session.document().page(self.page).and_then(|page| {
+                let id = hit_test(page, point.0, point.1)?;
+                let picked = crate::layers::pick(page, id, &self.selected_set(), true);
+                let node = page.node(id).filter(|_| picked == id)?;
+                matches!(node.kind, NodeKind::Path { .. }).then_some(id)
+            });
+            if let Some(id) = path {
+                self.selection = Some(id);
+                self.reveal_layer(id);
+                self.enter_path();
+                self.redraw(cx);
+            }
             return self.path_edit.is_some();
         }
         false

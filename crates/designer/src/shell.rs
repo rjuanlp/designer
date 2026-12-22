@@ -33,7 +33,7 @@ use designer_core::{
     Color, DEFAULT_PROTOTYPE_DURATION_MS, Document, Easing, FillOverride, INITIAL_STATE,
     MAX_PROTOTYPE_STATES, Node, NodeId, NodeKind, NodeOverride, Operation, Page, PageId,
     PrototypeState, PrototypeStateId, PrototypeTransition, PrototypeTrigger, Rect, SequenceId,
-    sample_document,
+    SharedPage, sample_document,
 };
 use designer_engine::{
     Session,
@@ -117,6 +117,10 @@ actions!(
         SelectAll,
         /// Copy the selected layers.
         DuplicateSelection,
+        /// Put the selected layers in a group.
+        GroupSelection,
+        /// Take what the selected groups hold out of them.
+        UngroupSelection,
         /// Type a new name for the selected layer.
         RenameLayer,
         /// Fold the selected layer in the tree.
@@ -329,6 +333,9 @@ pub struct Shell {
     /// session document.
     preview: Option<Document>,
     drag: Option<Drag>,
+    /// Where the pointer took the canvas drag since the last frame. The
+    /// result is worked out once per frame, not on every mouse event.
+    dragged_to: Option<(f64, f64)>,
     pen: crate::path_edit::Draft,
     path_edit: Option<path_view::Editing>,
     /// Last pointer position of the pan drag in progress, in window pixels.
@@ -375,6 +382,12 @@ pub struct Shell {
     row_drag: Option<selection_view::RowDrag>,
     /// Layers whose content is hidden in the tree.
     folded: std::collections::HashSet<NodeId>,
+    pages_scroll: gpui::ScrollHandle,
+    page_drag: Option<pages_view::PageDrag>,
+    /// The page menu: its page, if any, and where it is open.
+    page_menu: Option<(Option<PageId>, Point<Pixels>)>,
+    /// The canvas color field of a page, while no layer is selected.
+    canvas_field: Option<(PageId, gpui::Entity<crate::text_field::view::FieldView>)>,
     /// Where the layer menu is open, in window coordinates.
     layer_menu: Option<Point<Pixels>>,
     screen: Screen,
@@ -575,6 +588,7 @@ impl Shell {
             font_download: None,
             preview: None,
             drag: None,
+            dragged_to: None,
             pen: crate::path_edit::Draft::default(),
             path_edit: None,
             pan: None,
@@ -609,6 +623,10 @@ impl Shell {
             selection_box: None,
             row_drag: None,
             folded: Default::default(),
+            pages_scroll: gpui::ScrollHandle::new(),
+            page_drag: None,
+            page_menu: None,
+            canvas_field: None,
             layer_menu: None,
             screen,
             home,
@@ -690,6 +708,12 @@ impl Shell {
 
     /// Repaint after the canvas content or the selection changed.
     fn redraw(&mut self, cx: &mut Context<Self>) {
+        self.touch();
+        cx.notify();
+    }
+
+    /// Note that the canvas content or the selection changed.
+    fn touch(&mut self) {
         self.register_document_fonts();
         self.easing_draft = None;
         let is_path = self
@@ -699,7 +723,6 @@ impl Shell {
         self.animation.channel = self.animation.channel.for_selection(is_path);
         self.validate_path_edit();
         self.generation += 1;
-        cx.notify();
     }
 
     /// Name of the document: its file's, without the extension.
@@ -1064,6 +1087,13 @@ impl Shell {
     /// Rebuild the screen-reader tree only when what it describes changed:
     /// building it walks every layer.
     fn update_accessibility(&mut self, window: &mut Window) {
+        // A drag changes it on every frame; its result is described at the end.
+        if self.preview.is_some()
+            && (self.drag.is_some() || self.scrub.is_some())
+            && self.a11y_cache.is_some()
+        {
+            return;
+        }
         let snapshot = self.accessibility_snapshot(window);
         let inputs = (
             self.generation,
@@ -1151,6 +1181,8 @@ impl Shell {
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.file_menu)
             || self.layer_menu.take().is_some()
+            || self.page_menu.take().is_some()
+            || self.cancel_list_drag()
             || self.bar_drag.take().is_some()
         {
             cx.notify();
@@ -1878,7 +1910,7 @@ impl Shell {
             }
         }
         self.drag = match self.tool {
-            Tool::Move => self.press_layers(point, &event.modifiers),
+            Tool::Move => self.press_layers(point, &event.modifiers, event.click_count >= 2),
             Tool::Frame | Tool::Rectangle | Tool::Ellipse => Some(Drag::Create { start: point }),
             Tool::Text => {
                 self.text_press = Some(point);
@@ -1922,12 +1954,25 @@ impl Shell {
         let Some(point) = self.pointer(event.position) else {
             return;
         };
+        self.dragged_to = Some(point);
+        cx.notify();
+    }
+
+    /// Show the result of the drags in progress for the latest pointer.
+    fn preview_drags(&mut self) {
+        self.preview_scrub();
+        let Some(point) = self.dragged_to.take() else {
+            return;
+        };
+        if self.drag.is_none() {
+            return;
+        }
         // An invalid preview is simply not shown; the commit reports it.
         self.preview = self
             .pointer_operations(point, false)
             .and_then(|operations| self.session.document().transact(&operations).ok())
             .map(|(document, _)| document);
-        self.redraw(cx);
+        self.touch();
     }
 
     fn canvas_mouse_up(
@@ -2512,6 +2557,73 @@ fn list_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stat
     control(id, palette, selected).when(selected, |this| this.bg(rgb(soft)).text_color(rgb(text)))
 }
 
+/// A row of a list that goes from edge to edge, with a line under it: a page
+/// or a layer. Its background fills it whole.
+fn full_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stateful<Div> {
+    let (hover, soft) = (palette.hover, palette.selected_soft);
+    div()
+        .id(id)
+        .tab_index(0)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .w_full()
+        .h(px(metrics::ROW_HEIGHT + 1.0))
+        .px(px(metrics::SPACE_S))
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .cursor_pointer()
+        .focus(|style| style.border_color(rgb(palette.focus_ring)))
+        .when(selected, |this| {
+            this.bg(rgb(soft)).font_weight(gpui::FontWeight::SEMIBOLD)
+        })
+        .when(!selected, |this| this.child(motion::hover(hover, 0.0)))
+}
+
+/// The line that shows where dragged rows would go, over a row placed
+/// relative.
+fn drop_line(left: f32, after: bool, palette: &Palette) -> Div {
+    div()
+        .absolute()
+        .left(px(left))
+        .right_0()
+        .h(px(2.0))
+        .map(|this| if after { this.bottom_0() } else { this.top_0() })
+        .bg(rgb(palette.accent))
+}
+
+/// How far a list scrolls in this frame while something is dragged near its
+/// edges, or past them.
+fn edge_scroll(y: Pixels, bounds: Bounds<Pixels>, elapsed: Duration) -> f32 {
+    const EDGE: f32 = 28.0;
+    /// Pixels per second for each pixel into the edge.
+    const SPEED: f32 = 16.0;
+    let (above, below) = (
+        f32::from(bounds.top()) + EDGE - f32::from(y),
+        f32::from(y) - f32::from(bounds.bottom()) + EDGE,
+    );
+    let into = if above > 0.0 {
+        above.min(2.0 * EDGE)
+    } else if below > 0.0 {
+        -below.min(2.0 * EDGE)
+    } else {
+        return 0.0;
+    };
+    into * SPEED * elapsed.as_secs_f32().min(0.05)
+}
+
+/// Move a list by that much. Returns whether it moved.
+fn scroll_by(handle: &gpui::ScrollHandle, by: f32) -> bool {
+    let at = handle.offset();
+    let y = f32::from(at.y);
+    let to = (y + by).clamp(-f32::from(handle.max_offset().height), 0.0);
+    if to != y {
+        handle.set_offset(gpui::point(at.x, px(to)));
+    }
+    to != y
+}
+
 /// One option of a group shown side by side in a well.
 fn segment(id: impl Into<ElementId>, palette: &Palette, active: bool) -> Stateful<Div> {
     control(id, palette, false)
@@ -2768,9 +2880,8 @@ impl Shell {
                 let nodes = this.current_page().map_or(&[][..], |page| &page.nodes);
                 let rows = crate::layers::rows(nodes, &this.folded);
                 let end = range.end.min(rows.len());
-                rows[range.start.min(end)..end]
-                    .iter()
-                    .map(|row| this.layer_item(*row, &palette, cx))
+                (range.start.min(end)..end)
+                    .map(|index| this.layer_item(index, rows[index], &palette, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -2793,7 +2904,7 @@ impl Shell {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .border_t_1()
+                    .border_y_1()
                     .border_color(rgb(palette.border))
                     .child(section_title(strings::LAYERS, palette))
                     .child(self.layer_order_controls(palette, cx)),
@@ -2828,35 +2939,48 @@ impl Shell {
     ) -> Stateful<Div> {
         let id = node.id;
         let selected = self.shown_selection() == Some(id) || self.selected_nodes().contains(&id);
-        list_row(("layer", id.0), palette, selected)
+        full_row(("layer", id.0), palette, selected)
             .group(LAYER_ROW)
             .track_focus(&self.item_handle(FocusItem::Layer(id), cx))
-            .mx(px(metrics::SPACE_S))
             .gap(px(metrics::SPACE_XS))
-            .pl(px(metrics::SPACE_XS + metrics::INDENT * depth as f32))
+            .pl(px(metrics::SPACE_S + metrics::INDENT * depth as f32))
             .when(!node.visible && !selected, |this| {
                 this.text_color(rgb(palette.text_muted))
             })
-            .when(selected, |this| {
-                this.font_weight(gpui::FontWeight::SEMIBOLD)
-            })
             .child(self.fold_toggle(node, palette, cx))
             .child(
-                icon_image(
-                    layer_icon(node),
-                    if selected {
-                        palette.accent
-                    } else {
-                        palette.text_muted
-                    },
-                )
-                .size(px(metrics::ICON_SMALL)),
+                // Dragging the name moves the layer; dragging the empty
+                // part of the row selects a range.
+                div()
+                    .id(("layer-name", id.0))
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .min_w_0()
+                    .gap(px(metrics::SPACE_XS))
+                    .child(
+                        icon_image(
+                            layer_icon(node),
+                            if selected {
+                                palette.accent
+                            } else {
+                                palette.text_muted
+                            },
+                        )
+                        .flex_none()
+                        .size(px(metrics::ICON_SMALL)),
+                    )
+                    // `min_w_0` lets a long name shrink and end in an
+                    // ellipsis instead of pushing the toggles out.
+                    .child(div().min_w_0().truncate().child(node.name.clone()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                            this.press_row(id, true, event);
+                        }),
+                    ),
             )
-            .child(
-                // `min_w_0` lets a long name shrink and end in an ellipsis
-                // instead of pushing the state labels out of the panel.
-                div().flex_1().min_w_0().truncate().child(node.name.clone()),
-            )
+            .child(div().flex_1())
             .child(self.layer_toggle(
                 node,
                 crate::inspector::Field::Visible,
@@ -2930,19 +3054,22 @@ impl Shell {
             ]));
         }
         let Some(page) = (if self.screen == Screen::Preview {
-            self.preview_page_at(Instant::now())
+            self.preview_page_at(Instant::now()).map(SharedPage::from)
         } else {
-            self.current_page().cloned()
+            // Shared, not copied: a page can hold thousands of layers.
+            let mut pages = self.document().pages.iter();
+            pages.find(|page| page.id == self.page).cloned()
         }) else {
             return panel;
         };
-        let page = if self.screen == Screen::Animate && self.animation.preview {
-            page.at_time(self.animation.time_ms)
+        let mut page = if self.screen == Screen::Animate && self.animation.preview {
+            page.at_time(self.animation.time_ms).into()
         } else {
             page
         };
-        let mut page = page;
-        self.show_path_edit(&mut page);
+        if self.path_edit.is_some() {
+            self.show_path_edit(&mut page);
+        }
         let selection = (self.screen != Screen::Preview)
             .then(|| self.shown_selection())
             .flatten();
@@ -3150,6 +3277,9 @@ impl Render for Shell {
                 eprintln!("Screen-reader action channel is closed");
             }
         });
+        self.preview_drags();
+        self.follow_row_drag(window);
+        self.follow_page_drag(window);
         let accessibility_began = Instant::now();
         self.update_accessibility(window);
         let accessibility = accessibility_began.elapsed();
@@ -3202,6 +3332,7 @@ impl Render for Shell {
         self.sync_easing_fields(window, cx);
         self.sync_style_fields(window, cx);
         self.sync_page_field(window, cx);
+        self.sync_canvas_field(window, cx);
         // Under the opaque start screen there is nothing to draw.
         let shown = !self.splash.covers();
         let content = shown.then(|| {
@@ -3213,7 +3344,10 @@ impl Render for Shell {
         });
         let header = shown.then(|| self.header(mode, window, &palette, cx));
         let menu = self.file_menu_view(&palette, cx);
-        let layer_menu = self.layer_menu_view(window, &palette, cx);
+        let layer_menu = self
+            .layer_menu_view(window, &palette, cx)
+            .or_else(|| self.page_menu_view(window, &palette, cx));
+        let dragged = self.dragged_label(&palette);
         let dialog = if shown {
             self.dialog_view(window, &palette, cx)
         } else {
@@ -3239,6 +3373,8 @@ impl Render for Shell {
             .on_action(cx.listener(Self::delete_selection))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::duplicate))
+            .on_action(cx.listener(Self::group_action))
+            .on_action(cx.listener(Self::ungroup_action))
             .on_action(cx.listener(Self::rename_action))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::zoom_in))
@@ -3269,6 +3405,8 @@ impl Render for Shell {
                 this.scrub_move(event, cx);
                 this.bar_move(event, window, cx);
                 this.playhead_move(event, cx);
+                this.row_drag_move(event, cx);
+                this.page_drag_move(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -3277,7 +3415,8 @@ impl Render for Shell {
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
                     this.playhead_drag = None;
-                    this.row_drag = None;
+                    this.end_row_drag(cx);
+                    this.end_page_drag(cx);
                 }),
             )
             .on_mouse_up_out(
@@ -3287,7 +3426,8 @@ impl Render for Shell {
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
                     this.playhead_drag = None;
-                    this.row_drag = None;
+                    this.end_row_drag(cx);
+                    this.end_page_drag(cx);
                 }),
             )
             .on_key_down(cx.listener(Self::track_space))
@@ -3303,6 +3443,7 @@ impl Render for Shell {
             .children(content)
             .children(menu)
             .children(layer_menu)
+            .children(dragged)
             .children(dialog)
             .children(splash)
     }

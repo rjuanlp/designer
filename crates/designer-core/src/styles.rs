@@ -134,6 +134,13 @@ impl StyleRefs {
     }
 }
 
+/// Whether any layer of a tree links a style.
+pub(crate) fn linked(nodes: &[Node]) -> bool {
+    nodes
+        .iter()
+        .any(|node| !node.styles.is_empty() || linked(&node.children))
+}
+
 /// Copy linked style values into every layer of a tree.
 pub(crate) fn apply(nodes: &mut [Node], styles: &Styles) {
     for node in nodes {

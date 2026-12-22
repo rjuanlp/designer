@@ -1,6 +1,18 @@
 //! The list of pages: choose, add, rename and delete.
+use super::selection_view::{MenuItem, far};
 use super::*;
 use crate::text_field::view::FieldView;
+
+/// A press on a page row that may move it to another place in the list.
+pub(super) struct PageDrag {
+    page: PageId,
+    start: Point<Pixels>,
+    pointer: Point<Pixels>,
+    moved: bool,
+    /// The gap between rows it would go to, counted from the top.
+    gap: Option<usize>,
+    last: Instant,
+}
 
 /// Name for a new page: the first free "Página N".
 fn new_page_name(document: &Document) -> String {
@@ -45,6 +57,8 @@ impl Shell {
                 self.status = None;
                 if let Some(id) = self.session.document().pages.last().map(|page| page.id) {
                     self.select_page(id, cx);
+                    let last = self.session.document().pages.len() - 1;
+                    self.pages_scroll.scroll_to_item(last);
                 }
             }
             Err(error) => self.status = Some(strings::change_failed(&error).into()),
@@ -122,33 +136,72 @@ impl Shell {
     ) -> Div {
         let pages = &self.document().pages;
         let several = pages.len() > 1;
+        let last = pages.len() - 1;
+        let gap = self.page_drag.as_ref().and_then(|drag| drag.gap);
         let rows: Vec<AnyElement> = pages
             .iter()
-            .map(|page| {
+            .enumerate()
+            .map(|(index, page)| {
                 let id = page.id;
                 if let Some((renaming, view)) = &self.renaming_page
                     && *renaming == id
                 {
                     return div()
+                        .flex()
                         .flex_none()
-                        .mx(px(metrics::SPACE_S))
-                        .child(view.clone())
+                        .items_center()
+                        .h(px(metrics::ROW_HEIGHT + 1.0))
+                        .border_b_1()
+                        .border_color(rgb(palette.border))
+                        .child(div().flex_1().min_w_0().child(view.clone()))
                         .into_any_element();
                 }
-                list_row(("page", id.0), palette, self.page == id)
-                    .flex_none()
-                    .mx(px(metrics::SPACE_S))
-                    .when(self.page == id, |this| {
-                        this.font_weight(gpui::FontWeight::SEMIBOLD)
-                    })
+                full_row(("page", id.0), palette, self.page == id)
+                    .px(px(metrics::SPACE_M))
                     .child(div().flex_1().min_w_0().truncate().child(page.name.clone()))
-                    .tooltip(tooltip(strings::RENAME_PAGE_HINT, palette))
+                    .when(gap == Some(index), |this| {
+                        this.child(drop_line(0.0, false, palette))
+                    })
+                    .when(index == last && gap == Some(last + 1), |this| {
+                        this.child(drop_line(0.0, true, palette))
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                            this.page_drag = Some(PageDrag {
+                                page: id,
+                                start: event.position,
+                                pointer: event.position,
+                                moved: false,
+                                gap: None,
+                                last: Instant::now(),
+                            });
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if this.page != id {
+                                this.select_page(id, cx);
+                            }
+                            this.page_menu = Some((Some(id), event.position));
+                            cx.notify();
+                        }),
+                    )
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if event.click_count() >= 2 {
+                            if this.page_drag.as_ref().is_some_and(|drag| drag.moved) {
+                                this.end_page_drag(cx);
+                            } else if event.click_count() >= 2 {
                                 this.rename_page(id, window, cx);
-                            } else {
+                            } else if this.page != id {
                                 this.select_page(id, cx);
+                            } else if this.selection.is_some() {
+                                // Its own properties are shown with nothing
+                                // selected.
+                                this.selection = None;
+                                this.redraw(cx);
                             }
                         }),
                     )
@@ -168,6 +221,8 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .pr(px(metrics::SPACE_XS))
+                    .border_b_1()
+                    .border_color(rgb(palette.border))
                     .child(section_title(strings::PAGES, palette))
                     .child(
                         div()
@@ -197,9 +252,194 @@ impl Shell {
                     .flex_col()
                     .h(px(height))
                     .overflow_y_scroll()
+                    .track_scroll(&self.pages_scroll)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            this.page_menu = Some((None, event.position));
+                            cx.notify();
+                        }),
+                    )
                     .children(rows),
             )
             .child(self.grip(panels::Panel::Pages, height, palette, cx))
+    }
+
+    fn page_index(&self, page: PageId) -> Option<usize> {
+        let pages = &self.session.document().pages;
+        pages.iter().position(|own| own.id == page)
+    }
+
+    /// Apply a change to the list of pages.
+    fn change_pages(&mut self, operation: Operation, cx: &mut Context<Self>) -> bool {
+        let result = self.session.apply(&[operation]);
+        let done = result.is_ok();
+        self.status = result
+            .err()
+            .map(|error| strings::change_failed(&error).into());
+        self.redraw(cx);
+        done
+    }
+
+    fn move_page(&mut self, page: PageId, index: usize, cx: &mut Context<Self>) {
+        if self.page_index(page).is_some_and(|at| at != index)
+            && self.change_pages(Operation::ReorderPage { page, index }, cx)
+        {
+            self.pages_scroll.scroll_to_item(index);
+        }
+    }
+
+    fn duplicate_page(&mut self, page: PageId, cx: &mut Context<Self>) {
+        self.finish_text_edit(None, cx);
+        let Some(name) = self.session.document().page(page).map(|p| p.name.clone()) else {
+            return;
+        };
+        let name = strings::page_copy_name(&name);
+        if self.change_pages(Operation::DuplicatePage { page, name }, cx)
+            && let Some(index) = self.page_index(page)
+            && let Some(id) = self.session.document().pages.get(index + 1).map(|p| p.id)
+        {
+            self.select_page(id, cx);
+            self.pages_scroll.scroll_to_item(index + 1);
+        }
+    }
+
+    // Dragging a page to another place in the list.
+
+    pub(super) fn page_drag_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = &mut self.page_drag else {
+            return;
+        };
+        if !event.dragging() {
+            // Released outside the window.
+            self.page_drag = None;
+        } else {
+            drag.pointer = event.position;
+            drag.moved |= far(drag.start, drag.pointer);
+        }
+        cx.notify();
+    }
+
+    /// Scroll near the edges and find the place under the pointer, once per
+    /// frame.
+    pub(super) fn follow_page_drag(&mut self, window: &mut Window) {
+        let Some(drag) = self.page_drag.as_mut().filter(|drag| drag.moved) else {
+            return;
+        };
+        let bounds = self.pages_scroll.bounds();
+        let y = drag.pointer.y;
+        let inside = (bounds.left()..bounds.right()).contains(&drag.pointer.x);
+        let by = edge_scroll(y, bounds, drag.last.elapsed());
+        drag.last = Instant::now();
+        if inside && by != 0.0 && scroll_by(&self.pages_scroll, by) {
+            window.request_animation_frame();
+        }
+        let first = self.pages_scroll.bounds_for_item(0);
+        drag.gap = first.filter(|_| inside).map(|first| {
+            let top = first.top() + self.pages_scroll.offset().y;
+            let rows = f32::from(y - top) / f32::from(first.size.height);
+            (rows.round().max(0.0) as usize).min(self.session.document().pages.len())
+        });
+    }
+
+    pub(super) fn end_page_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.page_drag.take() else {
+            return;
+        };
+        if let Some(gap) = drag.gap
+            && let Some(from) = self.page_index(drag.page)
+        {
+            // Its own row leaves one place free above the gap.
+            self.move_page(drag.page, if gap > from { gap - 1 } else { gap }, cx);
+        }
+        cx.notify();
+    }
+
+    // The menu.
+
+    pub(super) fn page_menu_view(
+        &self,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (page, at) = self.page_menu?;
+        let new = MenuItem::new(Icon::Plus, strings::ADD_PAGE, "", |this, _, cx| {
+            this.add_page(cx);
+        });
+        let index = page.and_then(|page| self.page_index(page));
+        let (Some(id), Some(index)) = (page, index) else {
+            return Some(self.popup_menu(at, vec![vec![new]], window, palette, cx));
+        };
+        let count = self.session.document().pages.len();
+        let mut order = Vec::new();
+        if index > 0 {
+            order.push(MenuItem::new(
+                Icon::ArrowUp,
+                strings::MOVE_PAGE_UP,
+                "",
+                move |this, _, cx| this.move_page(id, index - 1, cx),
+            ));
+        }
+        if index + 1 < count {
+            order.push(MenuItem::new(
+                Icon::ArrowDown,
+                strings::MOVE_PAGE_DOWN,
+                "",
+                move |this, _, cx| this.move_page(id, index + 1, cx),
+            ));
+        }
+        let mut delete = Vec::new();
+        if count > 1 {
+            delete.push(MenuItem::new(
+                Icon::Trash,
+                strings::DELETE,
+                "",
+                |this, _, cx| this.delete_page(cx),
+            ));
+        }
+        let groups = vec![
+            vec![
+                MenuItem::new(
+                    Icon::Pencil,
+                    strings::RENAME,
+                    "",
+                    move |this, window, cx| {
+                        this.rename_page(id, window, cx);
+                    },
+                ),
+                MenuItem::new(
+                    Icon::Duplicate,
+                    strings::DUPLICATE,
+                    "",
+                    move |this, _, cx| this.duplicate_page(id, cx),
+                ),
+                new,
+            ],
+            order,
+            vec![MenuItem::new(
+                Icon::FillAdd,
+                strings::CANVAS_COLOR,
+                "",
+                |this, window, cx| this.edit_canvas_color(window, cx),
+            )],
+            delete,
+        ];
+        Some(self.popup_menu(at, groups, window, palette, cx))
+    }
+
+    /// Show the canvas color and put the caret in it.
+    fn edit_canvas_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selection = None;
+        if !self.screen.edits() {
+            self.select_screen(Screen::Design, cx);
+        }
+        self.sync_canvas_field(window, cx);
+        if let Some((_, view)) = &self.canvas_field {
+            window.focus(&view.read(cx).focus);
+            view.clone().update(cx, |view, cx| view.select_all(cx));
+        }
+        self.redraw(cx);
     }
 }
 
@@ -215,8 +455,9 @@ mod tests {
             .map(|(id, name)| Page {
                 id: PageId(id),
                 name: (*name).to_owned(),
-                ..page.clone()
+                ..(*page).clone()
             })
+            .map(Into::into)
             .collect();
         document
     }

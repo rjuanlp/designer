@@ -117,6 +117,8 @@ pub(super) struct Scrub {
     /// a percentage.
     starts: Vec<(NodeId, f64, bool)>,
     active: bool,
+    /// The pointer since the last frame, with Shift and Alt.
+    pointer: Option<(f32, bool, bool)>,
 }
 
 /// The layers the fields edit, the main one first, in one prototype state.
@@ -295,6 +297,7 @@ impl Shell {
                 origin_x: x,
                 starts: self.numeric_values(field, &self.edited_with(id)),
                 active: false,
+                pointer: None,
             });
         }
     }
@@ -339,15 +342,26 @@ impl Shell {
             return true;
         }
         scrub.active = true;
-        let (shift, alt) = (event.modifiers.shift, event.modifiers.alt);
-        // An invalid intermediate value is simply not shown.
-        self.preview = self
-            .scrub_operations(&scrub, x, shift, alt)
-            .and_then(|ops| self.session.document().transact(&ops).ok())
-            .map(|(document, _)| document);
+        scrub.pointer = Some((x, event.modifiers.shift, event.modifiers.alt));
         self.scrub = Some(scrub);
-        self.redraw(cx);
+        cx.notify();
         true
+    }
+
+    /// Show the result of the scrub for the latest pointer, once per frame.
+    pub(super) fn preview_scrub(&mut self) {
+        let Some(mut scrub) = self.scrub.take() else {
+            return;
+        };
+        if let Some((x, shift, alt)) = scrub.pointer.take() {
+            // An invalid intermediate value is simply not shown.
+            self.preview = self
+                .scrub_operations(&scrub, x, shift, alt)
+                .and_then(|ops| self.session.document().transact(&ops).ok())
+                .map(|(document, _)| document);
+            self.touch();
+        }
+        self.scrub = Some(scrub);
     }
 
     /// Commit a scrub as one transaction, or focus the field after a click
@@ -753,18 +767,24 @@ impl Shell {
                         this.child(self.layer_toggle(node, Field::Locked, true, palette, cx))
                     })
             }
-            None => header.child(
-                muted(
-                    if prototype {
-                        strings::SELECT_FOR_INTERACTION
-                    } else {
-                        strings::NOTHING_SELECTED
-                    },
-                    palette,
-                )
-                .flex_1()
-                .min_w_0(),
+            None if prototype => header.child(
+                muted(strings::SELECT_FOR_INTERACTION, palette)
+                    .flex_1()
+                    .min_w_0(),
             ),
+            None => {
+                sections.extend(self.canvas_section(palette, cx));
+                header
+                    .child(icon_image(Icon::Page, palette.accent).flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(strings::CANVAS),
+                    )
+            }
         };
         if prototype {
             sections.extend(self.prototype_sections(node.as_ref(), palette, cx));
@@ -780,6 +800,129 @@ impl Shell {
                 .overflow_y_scroll()
                 .children(sections),
         )
+    }
+
+    /// Keep the canvas color field on the page shown while no layer is
+    /// selected.
+    pub(super) fn sync_canvas_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self
+            .current_page()
+            .filter(|_| self.selection.is_none() && self.screen.edits())
+            .map(|page| (page.id, page.background.hex()));
+        if let Some((page, view)) = &self.canvas_field
+            && shown.as_ref().is_none_or(|(id, _)| id != page)
+        {
+            // Typing left behind still counts.
+            let (page, view) = (*page, view.clone());
+            self.canvas_field = None;
+            if let Some(text) = view.update(cx, |view, _| view.take_pending()) {
+                self.commit_canvas_color(page, &text, cx);
+            }
+        }
+        let Some((page, value)) = shown else {
+            return;
+        };
+        let palette = self.palette();
+        if let Some((_, view)) = &self.canvas_field {
+            view.update(cx, |view, _| view.sync(value, palette));
+            return;
+        }
+        let shell = cx.weak_entity();
+        let view = cx.new(|cx| {
+            FieldView::new(value, palette, window, cx, move |text, _, cx| {
+                shell
+                    .update(cx, |this, cx| this.commit_canvas_color(page, &text, cx))
+                    .unwrap_or(text)
+            })
+            .with_inset(LABEL_LEFT + metrics::SWATCH + metrics::SPACE_XS)
+        });
+        self.canvas_field = Some((page, view));
+    }
+
+    /// Change the canvas color of a page. Returns the text for its field.
+    fn commit_canvas_color(&mut self, page: PageId, text: &str, cx: &mut Context<Self>) -> String {
+        match inspector::parse_color(text) {
+            // The canvas is what is behind everything, so it is opaque.
+            Some(color) => self.set_canvas_color(page, Color { a: 255, ..color }, cx),
+            None => {
+                self.status = Some(strings::INVALID_PROPERTY.into());
+                cx.notify();
+            }
+        }
+        self.session
+            .document()
+            .page(page)
+            .map_or_else(|| text.to_owned(), |page| page.background.hex())
+    }
+
+    fn set_canvas_color(&mut self, page: PageId, background: Color, cx: &mut Context<Self>) {
+        let document = self.session.document();
+        if document
+            .page(page)
+            .is_none_or(|page| page.background == background)
+        {
+            return;
+        }
+        self.status = self
+            .session
+            .apply(&[Operation::SetPageBackground { page, background }])
+            .err()
+            .map(|error| strings::change_failed(&error).into());
+        self.redraw(cx);
+    }
+
+    /// The properties of the page itself.
+    fn canvas_section(&self, palette: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let page = self.current_page()?;
+        let (id, current) = (page.id, page.background);
+        let (_, view) = self.canvas_field.as_ref().filter(|(page, _)| *page == id)?;
+        let paint = |color: Color| rgb(u32::from_be_bytes([0, color.r, color.g, color.b]));
+        let field = div().relative().child(view.clone()).child(
+            div()
+                .absolute()
+                .left(px(LABEL_LEFT))
+                .top_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .size(px(metrics::SWATCH))
+                        .rounded(px(metrics::SPACE_XS))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(paint(current)),
+                ),
+        );
+        let choices = strings::CANVAS_COLORS.map(|(name, [r, g, b])| {
+            let color = Color::rgb(r, g, b);
+            let chosen = color == current;
+            div()
+                .id(name)
+                .flex_none()
+                .size(px(metrics::ROW_HEIGHT))
+                .rounded(px(metrics::RADIUS_FIELD))
+                .border_2()
+                .border_color(rgb(if chosen {
+                    palette.accent
+                } else {
+                    palette.border
+                }))
+                .bg(paint(color))
+                .cursor_pointer()
+                .hover(|style| style.border_color(rgb(palette.accent)))
+                .tooltip(tooltip(name, palette))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_canvas_color(id, color, cx);
+                }))
+        });
+        let choices = div().flex().gap(px(metrics::RADIUS)).children(choices);
+        Some(section(
+            strings::CANVAS_COLOR,
+            None,
+            vec![field.into_any_element(), choices.into_any_element()],
+            palette,
+        ))
     }
 
     fn field_view(&self, field: Field) -> Option<gpui::Entity<FieldView>> {
@@ -1399,6 +1542,33 @@ impl Shell {
     pub(super) fn layer_order_controls(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let mut controls = div().flex().flex_none().pr(px(metrics::SPACE_XS));
         use crate::layers::Order;
+        let ungroup = self.can_ungroup();
+        controls = controls.child(if ungroup {
+            command(
+                "layer-ungroup",
+                Icon::Ungroup,
+                strings::UNGROUP,
+                true,
+                palette,
+                cx.listener(|this, _, window, cx| {
+                    // This button goes away with the group.
+                    window.focus(&this.focus);
+                    this.ungroup_layers(cx);
+                }),
+            )
+        } else {
+            command(
+                "layer-group",
+                Icon::Group,
+                strings::GROUP,
+                self.can_group(),
+                palette,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus);
+                    this.group_layers(cx);
+                }),
+            )
+        });
         for (to, icon, label) in [
             (Order::Raise, Icon::ArrowUp, strings::RAISE_LAYER),
             (Order::Lower, Icon::ArrowDown, strings::LOWER_LAYER),

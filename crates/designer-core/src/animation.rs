@@ -490,6 +490,47 @@ impl Animation {
         remove(&mut self.sequences, id)
     }
 
+    /// Run something on the tracks of the page and of every sequence.
+    fn each_tracks(&mut self, change: &mut dyn FnMut(&mut Vec<Track>, &mut Vec<MorphTrack>)) {
+        fn walk(
+            sequences: &mut [Sequence],
+            change: &mut dyn FnMut(&mut Vec<Track>, &mut Vec<MorphTrack>),
+        ) {
+            for sequence in sequences {
+                change(&mut sequence.tracks, &mut sequence.morph_tracks);
+                walk(&mut sequence.children, change);
+            }
+        }
+        change(&mut self.tracks, &mut self.morph_tracks);
+        walk(&mut self.sequences, change);
+    }
+
+    /// Move the position keyframes of a node by a distance.
+    pub(crate) fn shift_node(&mut self, node: NodeId, dx: f64, dy: f64) {
+        self.each_tracks(&mut |tracks, _| {
+            for track in tracks.iter_mut().filter(|track| track.node == node) {
+                let by = match track.property {
+                    Property::X => dx,
+                    Property::Y => dy,
+                    _ => continue,
+                };
+                track.keys.iter_mut().for_each(|key| key.value += by);
+            }
+        });
+    }
+
+    /// Point every track at the node that replaces its own.
+    pub(crate) fn rename_nodes(&mut self, ids: &std::collections::HashMap<NodeId, NodeId>) {
+        self.each_tracks(&mut |tracks, morphs| {
+            for track in tracks {
+                track.node = ids.get(&track.node).copied().unwrap_or(track.node);
+            }
+            for track in morphs {
+                track.node = ids.get(&track.node).copied().unwrap_or(track.node);
+            }
+        });
+    }
+
     /// Give copied nodes the tracks of their originals. `pairs` starts with
     /// the copied root, whose position moves by `offset`.
     pub(crate) fn copy_nodes(&mut self, pairs: &[(NodeId, NodeId)], offset: (f64, f64)) {

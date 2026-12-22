@@ -484,3 +484,33 @@ panel while dragging.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (266 tests). The composited probe ran at 15.5 ms
 while test windows were open; repeated alone, twice, 6.9 ms mean.
+
+## 2026-12-22 — Moving layers, groups and pages
+
+Moving one layer was slow in a document with 30 pages and about 16,000 layers:
+every mouse event cloned, laid out and validated all of it (41 ms, release).
+Versions of a document now share the pages that did not change, and a drag is
+worked out once per frame. The same transaction takes 0.2 ms on a page of 339
+layers and 4.2 ms on the largest one, of 3,157. Dragging in a release build with
+the 144 Hz display: 6.9 ms median frame interval on a page of 3 layers and
+18.1 ms on the largest one, above one 60 Hz frame; encoding that canvas is
+probably most of the rest, which was not measured apart.
+
+At the user's request: layers change place and parent by dragging them in the
+layers panel (the name or a selected row moves, the empty part of a row still
+selects a range), Ctrl+G and Ctrl+Shift+G group and ungroup, Ctrl+click takes
+any object even inside a group, rows are highlighted from edge to edge, the
+canvas color appears while nothing is selected, and pages have a right-click
+menu and can be reordered by dragging. Clicking an object in a group now
+selects the group; a double click goes in.
+
+Checked in the debug app with posted window messages and captures: dropping a
+layer in another frame and undoing it, the line between rows, Esc, scrolling at
+the edges of both lists, grouping, moving and ungrouping, double click and
+Ctrl+click in groups and in the panel, and renaming, duplicating, deleting,
+dragging and recoloring pages. Not checked: real input, screen readers (the
+canvas color is not in the accessibility tree), and folded layers opening while
+something is held over them.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (273 tests; composited probe at a 7.0 ms mean
+frame interval).
