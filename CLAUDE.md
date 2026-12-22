@@ -16,9 +16,12 @@ Codex:
 - **Canal:** el servidor MCP de Codex cuando esté conectado a la sesión; si no
   lo está, el plugin de Codex (`codex:rescue` / agente `codex:codex-rescue`),
   que usa el mismo runtime local.
-- **Modelo:** GPT 6.1 Astra. Si el catálogo local de Codex no ofrece ese
-  identificador exacto, usar el modelo Astra más reciente disponible
-  (hoy `gpt-6-astra`) y decirlo en el informe.
+- **Modelo:** el mejor que ofrezca la cuenta. Desde diciembre de 2026 ya no
+  ofrece los modelos Astra ni `gpt-6.1-sol`; el disponible es `gpt-6-luna`,
+  rápido y para tareas sencillas. Mientras sea así, Codex hace los encargos
+  acotados (cambios mecánicos, pruebas, documentación) y Claude implementa lo
+  delicado: render, concurrencia, FFI y formato. Decir en el informe quién hizo
+  cada parte.
 - **Esfuerzo:** `high` para trabajo con diseño delicado, concurrencia, FFI o
   parches al GPUI vendorizado; `medium` para cambios mecánicos, pruebas y
   documentación.
