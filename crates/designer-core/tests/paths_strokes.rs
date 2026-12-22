@@ -81,6 +81,7 @@ fn rejects_unsupported_conversions_and_invalid_strokes() {
         },
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
     ] {
         assert!(
@@ -100,6 +101,8 @@ fn rejects_unsupported_conversions_and_invalid_strokes() {
         let stroke = Stroke {
             color: Color::rgb(0, 0, 0),
             width,
+            align: Default::default(),
+            sides: Default::default(),
         };
         let mut invalid = doc.clone();
         invalid.pages[0].nodes[0].stroke = Some(stroke);

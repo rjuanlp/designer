@@ -235,7 +235,7 @@ impl DesignerMcp {
     }
 
     #[tool(
-        description = "Import a structured Figma JSON file, replace the current document as one undoable change, and return the loss report."
+        description = "Import a structured Figma JSON file, replace the current document as one undoable change, and return the loss report. Pictures are read from a folder beside the file, `<name>-images` or `images`, with PNG or JPEG files named after their imageRef."
     )]
     fn import_figma_json(
         &self,

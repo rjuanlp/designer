@@ -43,6 +43,7 @@ fn version_three_frames_default_to_unclipped_and_v4_preserves_clipping() {
     assert_eq!(dsg::from_bytes(&bytes).unwrap(), document);
     document.pages[0].nodes[0].kind = designer_core::NodeKind::Frame {
         clips_content: true,
+        corner_radius: 0.0,
     };
     assert_eq!(
         dsg::from_bytes(&dsg::to_bytes(&document).unwrap()).unwrap(),
@@ -108,7 +109,7 @@ fn writer_marks_the_schema_as_version_eight() {
         .read_to_string(&mut manifest)
         .expect("manifest text");
     let manifest: serde_json::Value = serde_json::from_str(&manifest).expect("manifest json");
-    assert_eq!(manifest["schema_version"], 8);
+    assert_eq!(manifest["schema_version"], 9);
 }
 
 #[test]
@@ -258,13 +259,13 @@ fn damaged_and_foreign_files_are_refused() {
     let future = archive(&[
         (
             "manifest.json",
-            br#"{"format":"designer-dsg","schema_version":9}"#,
+            br#"{"format":"designer-dsg","schema_version":10}"#,
         ),
         ("document.json", &good),
     ]);
     assert!(matches!(
         dsg::from_bytes(&future),
-        Err(DsgError::UnsupportedVersion(9))
+        Err(DsgError::UnsupportedVersion(10))
     ));
 }
 
@@ -338,7 +339,7 @@ fn unsafe_entry_names_and_oversized_manifests_are_refused() {
 }
 
 #[test]
-fn version_four_defaults_strokes_and_writes_version_eight() {
+fn version_four_defaults_strokes_and_writes_version_nine() {
     let document = sample_document();
     let bytes = archive(&[
         (
@@ -359,7 +360,7 @@ fn version_four_defaults_strokes_and_writes_version_eight() {
         .unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&manifest).unwrap()["schema_version"],
-        8
+        9
     );
 }
 

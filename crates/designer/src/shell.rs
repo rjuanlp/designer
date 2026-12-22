@@ -245,6 +245,7 @@ fn drawn_operations(
         Tool::Frame => (
             NodeKind::Frame {
                 clips_content: true,
+                corner_radius: 0.0,
             },
             FRAME_FILL,
         ),

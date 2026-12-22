@@ -934,6 +934,8 @@ mod tests {
                 },
             ],
             closed: true,
+            more: Vec::new(),
+            even_odd: false,
         }
     }
 

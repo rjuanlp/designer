@@ -13,6 +13,12 @@ Overridable properties: `fill`, `stroke`, `opacity`, `visible`, `text`,
 `text_style`, `image`. Editing one of them on an instance or a copy (with
 the normal `set_*` operations) records the override automatically.
 
+Four more are recorded only by the Figma importer: `bounds` (a layer's own
+place and size), `layout`, `shape` (its kind: corners, path or picture) and
+`children` (its own layers, such as those of a swapped icon, which are then not
+linked to the main). `reset_overrides` gives them up, and so does choosing
+another main with `set_instance_main`.
+
 Every transaction rebuilds every instance from its main before layout is
 resolved: the instance frame takes the main's kind, fill, stroke, opacity,
 visibility and auto layout (unless overridden) and keeps its own position,

@@ -185,6 +185,7 @@ fn instances_follow_styles_and_keep_linked_overrides() {
                 name: "Chip".into(),
                 kind: NodeKind::Frame {
                     clips_content: false,
+                    corner_radius: 0.0,
                 },
                 bounds: Rect::new(200.0, 0.0, 40.0, 40.0),
                 fill: None,

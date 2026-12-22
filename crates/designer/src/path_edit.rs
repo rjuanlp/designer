@@ -1,5 +1,7 @@
 //! Document-space path editing, independent of the GUI.
-use designer_core::{NodeId, NodeKind, Operation, Page, PathData, PathPoint, PathSegment, Rect};
+use designer_core::{
+    NodeId, NodeKind, Operation, Page, PathContour, PathData, PathPoint, PathSegment, Rect,
+};
 use designer_render::document::ViewTransform;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +32,32 @@ pub(crate) struct Draft {
     implicit_close: bool,
     pub pointer: Option<PathPoint>,
     pub pressed: bool,
+    /// Outlines after the first one, which are kept as they are.
+    others: Vec<PathContour>,
+    even_odd: bool,
+}
+/// The same outline with every point changed.
+fn map_contour(contour: &PathContour, map: impl Fn(PathPoint) -> PathPoint) -> PathContour {
+    PathContour {
+        start: map(contour.start),
+        segments: contour
+            .segments
+            .iter()
+            .map(|segment| match *segment {
+                PathSegment::LineTo { end } => PathSegment::LineTo { end: map(end) },
+                PathSegment::CubicTo {
+                    control1,
+                    control2,
+                    end,
+                } => PathSegment::CubicTo {
+                    control1: map(control1),
+                    control2: map(control2),
+                    end: map(end),
+                },
+            })
+            .collect(),
+        closed: contour.closed,
+    }
 }
 fn distance(a: PathPoint, b: PathPoint) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
@@ -138,6 +166,18 @@ impl Draft {
                     .into_iter()
                     .flatten()
             })
+            .chain(self.others.iter().flat_map(|contour| {
+                std::iter::once(contour.start).chain(contour.segments.iter().flat_map(|segment| {
+                    match *segment {
+                        PathSegment::LineTo { end } => vec![end],
+                        PathSegment::CubicTo {
+                            control1,
+                            control2,
+                            end,
+                        } => vec![control1, control2, end],
+                    }
+                }))
+            }))
             .collect();
         let first = points.first()?;
         let (mut x, mut y, mut right, mut bottom) = (first.x, first.y, first.x, first.y);
@@ -192,6 +232,8 @@ impl Draft {
             start: norm(self.anchors[0].point),
             segments,
             closed: self.closed,
+            more: self.others.iter().map(|c| map_contour(c, norm)).collect(),
+            even_odd: self.even_odd,
         })
     }
     pub fn from_path(path: &PathData, bounds: Rect) -> Self {
@@ -226,6 +268,8 @@ impl Draft {
             anchors,
             closed: path.closed,
             implicit_close: path.closed && !explicit,
+            others: path.more.iter().map(|c| map_contour(c, point)).collect(),
+            even_odd: path.even_odd,
             ..Self::default()
         }
     }
@@ -479,6 +523,7 @@ mod tests {
         let page = &mut doc.pages[0];
         page.nodes[0].kind = NodeKind::Frame {
             clips_content: true,
+            corner_radius: 0.0,
         };
         page.nodes[0].locked = false;
         page.nodes[0].bounds = Rect::new(5.0, 10.0, 100.0, 100.0);
@@ -524,6 +569,36 @@ mod tests {
         assert_eq!(clamped.anchors[0].point, p(10.0, 40.0));
     }
     #[test]
+    fn editing_a_compound_path_keeps_its_holes() {
+        let triangle = |from: f64, to: f64| {
+            (
+                p(from, from),
+                vec![
+                    PathSegment::LineTo { end: p(to, from) },
+                    PathSegment::LineTo { end: p(to, to) },
+                ],
+            )
+        };
+        let (start, segments) = triangle(0.0, 1.0);
+        let (hole, hole_segments) = triangle(0.25, 0.5);
+        let path = PathData {
+            start,
+            segments,
+            closed: true,
+            more: vec![PathContour {
+                start: hole,
+                segments: hole_segments,
+                closed: true,
+            }],
+            even_odd: true,
+        };
+        let bounds = Rect::new(10.0, 20.0, 100.0, 200.0);
+        let draft = Draft::from_path(&path, bounds);
+        assert_eq!(draft.bounds(), Some(bounds));
+        assert_eq!(draft.path(bounds), Some(path));
+    }
+
+    #[test]
     fn implicit_closing_segment_preserves_morph_topology() {
         let path = PathData {
             start: p(0.0, 0.0),
@@ -532,6 +607,8 @@ mod tests {
                 PathSegment::LineTo { end: p(1.0, 1.0) },
             ],
             closed: true,
+            more: Vec::new(),
+            even_odd: false,
         };
         let bounds = Rect::new(0.0, 0.0, 100.0, 100.0);
         assert_eq!(Draft::from_path(&path, bounds).path(bounds), Some(path));

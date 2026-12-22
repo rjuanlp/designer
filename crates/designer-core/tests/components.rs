@@ -17,6 +17,7 @@ fn add(parent: Option<NodeId>, name: &str, kind: NodeKind, bounds: Rect) -> Oper
 fn frame_kind() -> NodeKind {
     NodeKind::Frame {
         clips_content: true,
+        corner_radius: 0.0,
     }
 }
 

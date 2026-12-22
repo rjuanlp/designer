@@ -269,6 +269,7 @@ mod tests {
     fn document() -> Document {
         let frame = NodeKind::Frame {
             clips_content: true,
+            corner_radius: 0.0,
         };
         let rectangle = NodeKind::Rectangle { corner_radius: 0.0 };
         let operations = [

@@ -21,6 +21,13 @@ fn page_scene(
     )
 }
 
+fn clip(bounds: Rect) -> designer_render::document::Clip {
+    designer_render::document::Clip {
+        bounds,
+        corner_radius: 0.0,
+    }
+}
+
 #[test]
 fn images_paint_without_fill_and_respect_ancestor_clips() {
     use designer_render::document::hit_test;
@@ -30,6 +37,7 @@ fn images_paint_without_fill_and_respect_ancestor_clips() {
         NodeKind::Image {
             asset: id.clone(),
             scale_mode: designer_core::ImageScaleMode::Fill,
+            corner_radius: 0.0,
         },
         Rect::new(5.0, 5.0, 30.0, 40.0),
         vec![],
@@ -39,11 +47,14 @@ fn images_paint_without_fill_and_respect_ancestor_clips() {
     image.stroke = Some(designer_core::Stroke {
         color: Color::rgb(0, 0, 0),
         width: 2.0,
+        align: Default::default(),
+        sides: Default::default(),
     });
     let mut p = page(vec![node(
         1,
         NodeKind::Frame {
             clips_content: true,
+            corner_radius: 0.0,
         },
         Rect::new(10.0, 20.0, 20.0, 20.0),
         vec![image],
@@ -53,7 +64,7 @@ fn images_paint_without_fill_and_respect_ancestor_clips() {
     assert_eq!(items[1].bounds, Rect::new(15.0, 25.0, 30.0, 40.0));
     assert_eq!(items[1].fill.a, 128);
     assert!(matches!(&items[1].shape, Shape::Image { asset, .. } if asset == &id));
-    assert_eq!(items[1].clips, vec![p.nodes[0].bounds]);
+    assert_eq!(items[1].clips, vec![clip(p.nodes[0].bounds)]);
     assert!(matches!(items[2].shape, Shape::Rectangle { .. }));
     assert_eq!(hit_test(&p, 20.0, 30.0), Some(NodeId(2)));
     assert_eq!(hit_test(&p, 40.0, 50.0), None);
@@ -109,6 +120,8 @@ fn text_and_images_keep_paint_order_bounds_and_visibility() {
     text.stroke = Some(designer_core::Stroke {
         color: Color::rgb(0, 0, 0),
         width: 10.0,
+        align: Default::default(),
+        sides: Default::default(),
     });
     text.opacity = 0.5;
     let image = node(
@@ -116,6 +129,7 @@ fn text_and_images_keep_paint_order_bounds_and_visibility() {
         NodeKind::Image {
             asset: designer_core::AssetId::try_from("0".repeat(64)).unwrap(),
             scale_mode: designer_core::ImageScaleMode::Fit,
+            corner_radius: 0.0,
         },
         Rect::new(50.0, 5.0, 20.0, 20.0),
         vec![],
@@ -124,6 +138,7 @@ fn text_and_images_keep_paint_order_bounds_and_visibility() {
         1,
         NodeKind::Frame {
             clips_content: true,
+            corner_radius: 0.0,
         },
         Rect::new(100.0, 200.0, 100.0, 100.0),
         vec![text, image],
@@ -268,6 +283,7 @@ fn text_and_image_render_to_pixels() {
             NodeKind::Image {
                 asset: id,
                 scale_mode: designer_core::ImageScaleMode::Stretch,
+                corner_radius: 0.0,
             },
             Rect::new(150.0, 10.0, 50.0, 50.0),
             vec![],
@@ -357,6 +373,7 @@ fn nested_frame_clips_are_inherited_and_limit_hits() {
         2,
         NodeKind::Frame {
             clips_content: true,
+            corner_radius: 0.0,
         },
         Rect::new(10.0, 10.0, 20.0, 20.0),
         vec![leaf],
@@ -365,6 +382,7 @@ fn nested_frame_clips_are_inherited_and_limit_hits() {
         1,
         NodeKind::Frame {
             clips_content: true,
+            corner_radius: 0.0,
         },
         Rect::new(0.0, 0.0, 25.0, 25.0),
         vec![inner],
@@ -372,8 +390,11 @@ fn nested_frame_clips_are_inherited_and_limit_hits() {
     let page = page(vec![outer]);
     let items = display_list(&page);
     assert!(items[0].clips.is_empty());
-    assert_eq!(items[1].clips, vec![items[0].bounds]);
-    assert_eq!(items[2].clips, vec![items[0].bounds, items[1].bounds]);
+    assert_eq!(items[1].clips, vec![clip(items[0].bounds)]);
+    assert_eq!(
+        items[2].clips,
+        vec![clip(items[0].bounds), clip(items[1].bounds)]
+    );
     assert_eq!(designer_render::document::hit_test(&page, 60.0, 60.0), None);
     assert_eq!(designer_render::document::hit_test(&page, 27.0, 27.0), None);
     let _ = page_scene(
@@ -415,6 +436,7 @@ fn children_are_offset_by_every_ancestor_and_painted_after_them() {
         1,
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
         Rect::new(100.0, 200.0, 300.0, 300.0),
         vec![group],
@@ -443,6 +465,7 @@ fn hidden_nodes_hide_their_subtree_and_unfilled_nodes_paint_nothing() {
         1,
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
         Rect::new(0.0, 0.0, 9.0, 9.0),
         vec![child],
@@ -505,6 +528,7 @@ fn content_bounds_cover_all_top_level_nodes() {
         1,
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
         Rect::new(10.0, 20.0, 30.0, 40.0),
         vec![],
@@ -513,6 +537,7 @@ fn content_bounds_cover_all_top_level_nodes() {
         2,
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
         Rect::new(-5.0, 50.0, 10.0, 100.0),
         vec![],
@@ -559,6 +584,7 @@ fn hit_testing_returns_the_topmost_painted_unlocked_node() {
         1,
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
         Rect::new(100.0, 100.0, 100.0, 100.0),
         vec![child],
@@ -605,6 +631,8 @@ fn paths_render_and_hit_test_only_inside_their_fill() {
             },
         ],
         closed: true,
+        more: Vec::new(),
+        even_odd: false,
     };
     let page = page(vec![node(
         1,
@@ -709,6 +737,8 @@ fn path_hit_testing_matches_the_nonzero_fill_rule() {
         .map(|end| PathSegment::LineTo { end })
         .collect(),
         closed: true,
+        more: Vec::new(),
+        even_odd: false,
     };
     let page = page(vec![node(
         1,
@@ -742,6 +772,8 @@ fn open_stroke_hits_in_document_units_and_frame_border_follows_children() {
                     end: PathPoint { x: 1.0, y: 0.5 },
                 }],
                 closed: false,
+                more: Vec::new(),
+                even_odd: false,
             },
         },
         Rect::new(10.0, 10.0, 80.0, 20.0),
@@ -751,6 +783,8 @@ fn open_stroke_hits_in_document_units_and_frame_border_follows_children() {
     path.stroke = Some(designer_core::Stroke {
         color: Color::rgb(0, 0, 0),
         width: 4.0,
+        align: Default::default(),
+        sides: Default::default(),
     });
     let page_path = page(vec![path.clone()]);
     assert_eq!(
@@ -769,6 +803,7 @@ fn open_stroke_hits_in_document_units_and_frame_border_follows_children() {
         1,
         NodeKind::Frame {
             clips_content: true,
+            corner_radius: 0.0,
         },
         Rect::new(0.0, 0.0, 100.0, 100.0),
         vec![path],
@@ -776,6 +811,8 @@ fn open_stroke_hits_in_document_units_and_frame_border_follows_children() {
     frame.stroke = Some(designer_core::Stroke {
         color: Color::rgb(1, 2, 3),
         width: 6.0,
+        align: Default::default(),
+        sides: Default::default(),
     });
     frame.opacity = 0.5;
     let page = page(vec![frame]);
@@ -809,6 +846,7 @@ fn consecutive_items_share_their_frame_clips() {
         .collect();
     let clipping = || NodeKind::Frame {
         clips_content: true,
+        corner_radius: 0.0,
     };
     let bounds = Rect::new(0.0, 0.0, 100.0, 100.0);
     let inner = node(3, clipping(), bounds, leaves);
@@ -823,4 +861,83 @@ fn consecutive_items_share_their_frame_clips() {
     // Vello counts a begin and an end for each clip: three frames, not 400 x 3.
     assert_eq!(scene.encoding().n_clips, 6);
     assert_eq!(scene.encoding().n_open_clips, 0);
+}
+
+#[test]
+fn borders_on_some_sides_follow_the_corners_and_the_alignment() {
+    use designer_core::{Stroke, StrokeAlign, StrokeSides};
+    use designer_render::document::{Shape, hit_test};
+    let mut card = node(
+        1,
+        NodeKind::Frame {
+            clips_content: true,
+            corner_radius: 8.0,
+        },
+        Rect::new(0.0, 0.0, 100.0, 50.0),
+        vec![node(
+            2,
+            NodeKind::Rectangle { corner_radius: 0.0 },
+            Rect::new(0.0, 0.0, 100.0, 50.0),
+            vec![],
+        )],
+    );
+    card.fill = None;
+    card.stroke = Some(Stroke {
+        color: Color::rgb(0, 0, 0),
+        width: 4.0,
+        align: StrokeAlign::Inside,
+        sides: StrokeSides {
+            bottom: true,
+            top: false,
+            right: false,
+            left: false,
+        },
+    });
+    let p = page(vec![card]);
+    let items = display_list(&p);
+    assert_eq!(
+        items[0].clips[0].corner_radius, 8.0,
+        "children are cut round"
+    );
+    let border = items.last().unwrap();
+    assert_eq!(border.bounds, Rect::new(2.0, 2.0, 96.0, 46.0));
+    assert_eq!(border.shape, Shape::Rectangle { corner_radius: 6.0 });
+    assert_eq!(hit_test(&p, 50.0, 47.0), Some(NodeId(1)), "on the border");
+    assert_eq!(hit_test(&p, 50.0, 1.0), Some(NodeId(2)), "no line on top");
+}
+
+#[test]
+fn a_hole_in_a_path_lets_the_click_through() {
+    use designer_core::{PathContour, PathData, PathPoint, PathSegment};
+    use designer_render::document::hit_test;
+    let square = |from: f64, to: f64| {
+        let end = |x, y| PathSegment::LineTo {
+            end: PathPoint { x, y },
+        };
+        (
+            PathPoint { x: from, y: from },
+            vec![end(to, from), end(to, to), end(from, to)],
+        )
+    };
+    let (start, segments) = square(0.0, 1.0);
+    let (hole, hole_segments) = square(0.25, 0.75);
+    let path = PathData {
+        start,
+        segments,
+        closed: true,
+        more: vec![PathContour {
+            start: hole,
+            segments: hole_segments,
+            closed: true,
+        }],
+        even_odd: true,
+    };
+    let p = page(vec![node(
+        1,
+        NodeKind::Path { path },
+        Rect::new(0.0, 0.0, 40.0, 40.0),
+        vec![],
+    )]);
+    assert_eq!(hit_test(&p, 5.0, 5.0), Some(NodeId(1)));
+    assert_eq!(hit_test(&p, 20.0, 20.0), None);
 }

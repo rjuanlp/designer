@@ -13,9 +13,12 @@ have a .fig file, first open it in Figma with an authorized account.
 2. Export the document JSON through Figma's supported tools. Keep node IDs,
    hierarchy, text styling, layout and component references in the source;
    the importer maps IDs and preserves only the features listed below.
-   See https://developers.figma.com/docs/rest-api/file-endpoints/.
-3. Preserve referenced image assets locally for manual rebuilding. The
-   importer does not bring image fills across.
+   See https://developers.figma.com/docs/rest-api/file-endpoints/. Ask for
+   `geometry=paths`: without it the file does not have the drawing of vectors.
+3. Put the pictures in a folder beside the JSON, called like it with `-images`
+   at the end (`kit.json`, `kit-images`) or just `images`. Name each PNG or JPEG
+   after its `imageRef`. The image fills endpoint of the REST API gives a
+   temporary address for each reference; Designer does not download them.
 4. Record missing fonts, external components and unsupported effects. Never put
    access tokens in the migration bundle or Git history.
 5. Preserve an original source snapshot and reference images for visual comparison.
@@ -26,11 +29,13 @@ Give the agent the prepared document, assets and reference views. Require it to
 inspect the destination's actual MCP tool catalogue before calling any tools.
 Import as a new document and examine its loss report before continuing. The
 importer supports frames, groups, rectangles, ellipses, text with its layer
-style, clipping, bounds, the first visible solid fill and stroke, auto layout,
-constraints, components, variants, instances with overrides, and local styles.
-Vector shapes become empty groups. It warns about unsupported geometry, image
-and gradient fills, effects, per-character text styles, rotation and wrapping
-auto layout; missing or unrepresentable values are normalized and reported. Oversized names and
+style, vectors, lines and combined shapes, pictures, corner radii, clipping,
+bounds, the first visible solid fill and stroke with its alignment and sides,
+the page color, auto layout, constraints, components, variants, instances with
+overrides, and local styles. It warns about missing drawings and pictures,
+gradient fills, effects, per-character text styles, underlines, automatic case,
+dashes, uneven corners or borders, rotation and wrapping auto layout; missing or
+unrepresentable values are normalized and reported. Oversized names and
 text are truncated with a warning. Preserve editable hierarchy; never silently
 flatten an entire design to an image.
 
@@ -45,18 +50,16 @@ inside Designer and do not imply round-trip compatibility with Figma.
 
 A successful migration includes the resulting .dsg, mapping/loss report, reopened
 document validation and before/after screenshots. This importer is a migration starting point, not a round-trip Figma bridge.
-Binary `.fig` files, vector paths, gradients, images, font files, effects and
-animation are not imported.
+Binary `.fig` files, gradients, font files, effects, rotation and animation are
+not imported.
 
-## Known problems
+## What changes on the way
 
-Found on 2026-12-22 with a real shop design of 2,938 layers (see the
-[build log](../replica/build-log.md)):
-
-- **The first edit moves layers.** Frames with wrapping auto layout become one
-  row, and instances whose inner layers have their own size go back to the size
-  in the component. The imported file looks right until then.
-- **Not in the report:** corner radii of frames, components and instances;
-  borders on some sides only, which are drawn on all four; text underlines; the
-  page color; and fonts that are not installed.
-
+- **Everything stays where Figma has it**, also after editing. A border that
+  takes space in an auto layout becomes padding. A frame whose size cannot be
+  followed gets a fixed one, and a layout with other rules, such as wrapping, is
+  left out; both are in the report.
+- **Rotated layers** stay straight, with their own size and the same center.
+- **A picture in a frame** becomes its first layer.
+- **Fonts that are not installed** are not in the report. The text keeps its
+  font name and box but is drawn with another font until you add it.

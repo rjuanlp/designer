@@ -984,6 +984,8 @@ fn converted_path(node: &Node) -> Result<PathData, CommandError> {
         start,
         segments,
         closed: true,
+        more: Vec::new(),
+        even_odd: false,
     })
 }
 
@@ -1122,10 +1124,7 @@ impl Document {
                 node,
                 corner_radius,
             } => {
-                let NodeKind::Rectangle {
-                    corner_radius: radius,
-                } = &mut self.node_mut(*page, *node)?.kind
-                else {
+                let Some(radius) = self.node_mut(*page, *node)?.kind.corner_radius_mut() else {
                     return Err(CommandError::WrongNodeKind(*node));
                 };
                 *radius = *corner_radius;
@@ -1138,6 +1137,7 @@ impl Document {
             } => {
                 let NodeKind::Frame {
                     clips_content: clips,
+                    ..
                 } = &mut self.node_mut(*page, *node)?.kind
                 else {
                     return Err(CommandError::WrongNodeKind(*node));
@@ -1902,6 +1902,8 @@ impl Document {
                     return Err(InsideInstance(*node));
                 };
                 *current = *main;
+                // What the layers looked like in the previous variant.
+                crate::components::forget_shape(target);
                 affected.push(*node);
             }
             Operation::AddVariant { page, node } => {
@@ -1951,12 +1953,15 @@ impl Document {
                             name: main.name.clone(),
                             kind: NodeKind::Frame {
                                 clips_content: false,
+                                corner_radius: 0.0,
                             },
                             bounds: Rect::new(origin.0, origin.1, 1.0, 1.0),
                             fill: None,
                             stroke: Some(crate::Stroke {
                                 color: crate::Color::rgb(151, 71, 255),
                                 width: 1.0,
+                                align: Default::default(),
+                                sides: Default::default(),
                             }),
                             gradient: None,
                             opacity: 1.0,
@@ -2009,6 +2014,16 @@ impl Document {
             _ => unreachable!("only component operations are routed here"),
         }
         Ok(())
+    }
+
+    /// Bring instances and layouts to the state every transaction leaves them
+    /// in, so the first edit of a document built by hand only changes what it
+    /// says.
+    pub fn settle(&mut self) {
+        crate::components::sync(self, &Self::empty(""));
+        for page in &mut self.pages {
+            crate::layout::resolve(&mut page.nodes);
+        }
     }
 
     /// Apply operations in order as one atomic transaction.
@@ -2315,6 +2330,8 @@ mod tests {
                 },
             ],
             closed: true,
+            more: Vec::new(),
+            even_odd: false,
         }
     }
 

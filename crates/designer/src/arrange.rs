@@ -335,6 +335,7 @@ mod tests {
                 name: "f".into(),
                 kind: NodeKind::Frame {
                     clips_content: false,
+                    corner_radius: 0.0,
                 },
                 bounds: Rect::new(1000.0, 1000.0, 100.0, 50.0),
                 fill: None,

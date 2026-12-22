@@ -63,7 +63,7 @@ impl Field {
             Self::StrokeColor | Self::StrokeWidth => {
                 !matches!(node.kind, NodeKind::Group | NodeKind::Text { .. })
             }
-            Self::Radius => matches!(node.kind, NodeKind::Rectangle { .. }),
+            Self::Radius => node.kind.corner_radius().is_some(),
             Self::Clips => matches!(node.kind, NodeKind::Frame { .. }),
             // Image nodes ignore their fill.
             Self::Fill => !matches!(node.kind, NodeKind::Image { .. }),
@@ -115,13 +115,7 @@ impl Field {
             Self::Y => number(node.bounds.y),
             Self::Width => number(node.bounds.width),
             Self::Height => number(node.bounds.height),
-            Self::Radius => {
-                if let NodeKind::Rectangle { corner_radius } = node.kind {
-                    number(corner_radius)
-                } else {
-                    String::new()
-                }
-            }
+            Self::Radius => node.kind.corner_radius().map_or_else(String::new, number),
             Self::Opacity => number(node.opacity * 100.0),
             Self::Fill => match &node.gradient {
                 Some(gradient) => crate::strings::gradient_name(gradient.kind).into(),
@@ -132,7 +126,8 @@ impl Field {
             Self::Clips => matches!(
                 node.kind,
                 NodeKind::Frame {
-                    clips_content: true
+                    clips_content: true,
+                    corner_radius: 0.0,
                 }
             )
             .to_string(),
@@ -214,6 +209,8 @@ impl Field {
 pub(crate) const DEFAULT_STROKE: Stroke = Stroke {
     color: Color::rgb(140, 140, 140),
     width: 2.0,
+    align: designer_core::StrokeAlign::Center,
+    sides: designer_core::StrokeSides::ALL,
 };
 
 /// [`DEFAULT_STROKE`] color as typed in the inspector.
@@ -1288,6 +1285,7 @@ mod tests {
             ) {
                 NodeKind::Frame {
                     clips_content: true,
+                    corner_radius: 0.0,
                 }
             } else if field.available(&Node {
                 kind: NodeKind::Text {
@@ -1645,6 +1643,7 @@ mod tests {
         n.kind = NodeKind::Image {
             asset,
             scale_mode: ImageScaleMode::Fill,
+            corner_radius: 0.0,
         };
         let id = n.id;
         let original = n.bounds;

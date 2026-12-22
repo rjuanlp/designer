@@ -1501,6 +1501,8 @@ mod tests {
                         end: PathPoint { x: 1.0, y: 1.0 },
                     }],
                     closed: true,
+                    more: Vec::new(),
+                    even_odd: false,
                 },
                 easing: Easing::Linear,
             }],

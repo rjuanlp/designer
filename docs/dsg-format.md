@@ -1,10 +1,10 @@
-# DSG format — schema 8
+# DSG format — schema 9
 
 A `.dsg` file is a ZIP archive with:
 
 | Entry | Content |
 | --- | --- |
-| `manifest.json` | `format: "designer-dsg"`, `schema_version: 8` and a generator string. |
+| `manifest.json` | `format: "designer-dsg"`, `schema_version: 9` and a generator string. |
 | `document.json` | The document in UTF-8. Identifiers survive save and open. |
 | `assets/<sha256>.png`, `.jpg` | Images used by the document. |
 | `fonts/<sha256>.ttf`, `.otf` | Embedded fonts used by the document. |
@@ -12,10 +12,25 @@ A `.dsg` file is a ZIP archive with:
 Details are in [text and images](text-images-format.md),
 [layout](layout-format.md) and [components and styles](components-format.md).
 
-Writes always use schema 8. Versions 1 to 7 remain readable; missing fields
+Writes always use schema 9. Versions 1 to 8 remain readable; missing fields
 take defaults that keep older documents looking the same. A newer schema is
 refused. **The format is not frozen**: until it is, a new version may write
 files that older builds cannot open. Do not use simultaneous writers.
+
+## Corners, borders and compound paths (schema 9)
+
+- `frame` and `image` have an optional `corner_radius`, like `rectangle`. A
+  frame that clips cuts its content with it.
+- `stroke` has an optional `align`, `center` (the default), `inside` or
+  `outside`, and optional `sides`, `{ "top", "right", "bottom", "left" }`, to
+  draw only some of them on a frame, rectangle or image. Paths are always
+  centered and closed around.
+- `path` has optional `more` outlines (`start`, `segments`, `closed`), such as
+  holes, and `even_odd` for that fill rule. Compound paths do not morph. Control
+  points may be outside 0 to 1, since a curve can stay inside its box while they
+  do not.
+- Instances and their layers can also override `bounds`, `layout`, `shape` and
+  `children`; see [components](components-format.md).
 
 ## Gradients (schema 8)
 

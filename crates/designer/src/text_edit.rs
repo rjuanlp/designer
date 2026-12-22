@@ -218,7 +218,8 @@ pub(crate) fn frame_at(page: &Page, point: (f64, f64)) -> Option<(NodeId, Rect, 
             let clips = matches!(
                 node.kind,
                 NodeKind::Frame {
-                    clips_content: true
+                    clips_content: true,
+                    corner_radius: 0.0,
                 }
             );
             if clips && !inside {

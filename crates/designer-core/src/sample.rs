@@ -153,6 +153,7 @@ pub fn sample_document() -> Document {
         "Pantalla de perfil",
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
         Rect::new(120.0, 80.0, 360.0, 560.0),
         Some(Color::rgb(250, 250, 252)),
@@ -176,6 +177,7 @@ pub fn sample_document() -> Document {
         "Paleta",
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
         Rect::new(560.0, 80.0, 280.0, 200.0),
         Some(PAPER),
@@ -212,6 +214,8 @@ pub fn sample_document() -> Document {
                     },
                 ],
                 closed: true,
+                more: Vec::new(),
+                even_odd: false,
             },
         },
         Rect::new(24.0, 100.0, 48.0, 48.0),

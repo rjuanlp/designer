@@ -51,19 +51,90 @@ impl Color {
     }
 }
 
-/// A centered outline in document units.
+/// An outline in document units.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stroke {
     /// Outline color.
     pub color: Color,
     /// Finite width greater than zero and at most 1000.
     pub width: f64,
+    /// Where the line sits on the outline of a frame, rectangle or ellipse.
+    #[serde(default, skip_serializing_if = "StrokeAlign::is_center")]
+    pub align: StrokeAlign,
+    /// Which sides of a frame or rectangle have the line.
+    #[serde(default, skip_serializing_if = "StrokeSides::is_all")]
+    pub sides: StrokeSides,
+}
+
+/// Where a stroke sits relative to the outline. Paths are always centered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrokeAlign {
+    /// Half on each side of the outline.
+    #[default]
+    Center,
+    /// Entirely inside the bounds.
+    Inside,
+    /// Entirely outside the bounds.
+    Outside,
+}
+
+impl StrokeAlign {
+    fn is_center(&self) -> bool {
+        *self == Self::Center
+    }
+
+    /// How far the middle of the line is moved out of the outline.
+    pub fn offset(self, width: f64) -> f64 {
+        match self {
+            Self::Center => 0.0,
+            Self::Inside => -width / 2.0,
+            Self::Outside => width / 2.0,
+        }
+    }
+}
+
+/// Sides of a box that have a stroke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrokeSides {
+    /// Top side.
+    pub top: bool,
+    /// Right side.
+    pub right: bool,
+    /// Bottom side.
+    pub bottom: bool,
+    /// Left side.
+    pub left: bool,
+}
+
+impl Default for StrokeSides {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+impl StrokeSides {
+    /// The line goes all around.
+    pub const ALL: Self = Self {
+        top: true,
+        right: true,
+        bottom: true,
+        left: true,
+    };
+
+    /// Whether the line goes all around.
+    pub fn is_all(&self) -> bool {
+        *self == Self::ALL
+    }
 }
 
 impl Stroke {
     /// Whether the stroke width is supported.
     pub fn is_valid(self) -> bool {
-        self.width.is_finite() && self.width > 0.0 && self.width <= 1000.0
+        self.width.is_finite()
+            && self.width > 0.0
+            && self.width <= 1000.0
+            && (self.sides.top || self.sides.right || self.sides.bottom || self.sides.left)
     }
 }
 
@@ -121,6 +192,12 @@ impl PathPoint {
         (0.0..=1.0).contains(&self.x) && (0.0..=1.0).contains(&self.y)
     }
 
+    /// Curves may bulge out of the bounds, so their control points can be
+    /// outside, within reason.
+    fn is_valid_control(self) -> bool {
+        (-100.0..=101.0).contains(&self.x) && (-100.0..=101.0).contains(&self.y)
+    }
+
     fn interpolate(self, other: Self, progress: f64) -> Self {
         Self {
             x: self.x + (other.x - self.x) * progress,
@@ -157,7 +234,7 @@ impl PathSegment {
                 control1,
                 control2,
                 end,
-            } => control1.is_valid() && control2.is_valid() && end.is_valid(),
+            } => control1.is_valid_control() && control2.is_valid_control() && end.is_valid(),
         }
     }
 
@@ -187,6 +264,17 @@ impl PathSegment {
     }
 }
 
+/// Another outline of a path, such as the hole of a ring.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PathContour {
+    /// Starting point.
+    pub start: PathPoint,
+    /// Segments in paint order.
+    pub segments: Vec<PathSegment>,
+    /// Close the final segment to the starting point.
+    pub closed: bool,
+}
+
 /// A path in normalized node coordinates.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PathData {
@@ -196,20 +284,43 @@ pub struct PathData {
     pub segments: Vec<PathSegment>,
     /// Close the final segment to the starting point.
     pub closed: bool,
+    /// Outlines after the first one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<PathContour>,
+    /// Fill by the even-odd rule instead of the nonzero one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub even_odd: bool,
 }
 
 impl PathData {
+    /// Every outline: start, segments and whether it is closed.
+    pub fn contours(&self) -> impl Iterator<Item = (PathPoint, &[PathSegment], bool)> {
+        std::iter::once((self.start, self.segments.as_slice(), self.closed)).chain(
+            self.more
+                .iter()
+                .map(|more| (more.start, more.segments.as_slice(), more.closed)),
+        )
+    }
+
     /// Whether this path has valid normalized coordinates and bounded size.
     pub fn is_valid(&self) -> bool {
-        self.start.is_valid()
-            && !self.segments.is_empty()
-            && self.segments.len() <= MAX_PATH_SEGMENTS
-            && self.segments.iter().all(|segment| segment.is_valid())
+        self.contours().all(|(start, segments, _)| {
+            start.is_valid()
+                && !segments.is_empty()
+                && segments.iter().all(|segment| segment.is_valid())
+        }) && self
+            .contours()
+            .map(|(_, segments, _)| segments.len())
+            .sum::<usize>()
+            <= MAX_PATH_SEGMENTS
     }
 
     /// Whether another path has the same segment types and closure.
     pub fn has_same_topology(&self, other: &Self) -> bool {
-        self.closed == other.closed
+        // Compound paths are drawn but not morphed.
+        self.more.is_empty()
+            && other.more.is_empty()
+            && self.closed == other.closed
             && self.segments.len() == other.segments.len()
             && self.segments.iter().zip(&other.segments).all(|(from, to)| {
                 matches!(
@@ -240,6 +351,8 @@ impl PathData {
                 .map(|(from, to)| from.interpolate(to, progress))
                 .collect::<Option<Vec<_>>>()?,
             closed: self.closed,
+            more: Vec::new(),
+            even_odd: self.even_odd,
         })
     }
 }
@@ -253,6 +366,9 @@ pub enum NodeKind {
         /// Clip descendants to the frame bounds. Older files default to false.
         #[serde(default)]
         clips_content: bool,
+        /// Radius of every corner, for the fill, the stroke and the clip.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        corner_radius: f64,
     },
     /// A container without its own appearance.
     Group,
@@ -283,7 +399,35 @@ pub enum NodeKind {
         /// Placement inside bounds.
         #[serde(default)]
         scale_mode: ImageScaleMode,
+        /// Radius of every corner.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        corner_radius: f64,
     },
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+impl NodeKind {
+    /// Corner radius of the kinds that have one.
+    pub fn corner_radius(&self) -> Option<f64> {
+        match self {
+            Self::Frame { corner_radius, .. }
+            | Self::Rectangle { corner_radius }
+            | Self::Image { corner_radius, .. } => Some(*corner_radius),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn corner_radius_mut(&mut self) -> Option<&mut f64> {
+        match self {
+            Self::Frame { corner_radius, .. }
+            | Self::Rectangle { corner_radius }
+            | Self::Image { corner_radius, .. } => Some(corner_radius),
+            _ => None,
+        }
+    }
 }
 
 fn legacy_text_style() -> TextStyle {
@@ -529,12 +673,10 @@ impl Node {
         }) {
             return Err(ModelError::InvalidGradient(self.id));
         }
-        let radius_valid = match self.kind {
-            NodeKind::Rectangle { corner_radius } => {
-                corner_radius.is_finite() && corner_radius >= 0.0
-            }
-            _ => true,
-        };
+        let radius_valid = self
+            .kind
+            .corner_radius()
+            .is_none_or(|radius| radius.is_finite() && radius >= 0.0);
         let kind_valid = match &self.kind {
             NodeKind::Text { style, content } => {
                 style.is_valid() && content.chars().count() <= crate::MAX_TEXT_CHARS

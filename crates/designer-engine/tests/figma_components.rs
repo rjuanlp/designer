@@ -26,7 +26,7 @@ fn file() -> serde_json::Value {
                     "children": [
                         {
                             "id": "1:2", "type": "COMPONENT", "name": "Estado=Normal",
-                            "absoluteBoundingBox": bbox(10.0, 10.0, 120.0, 40.0),
+                            "absoluteBoundingBox": bbox(10.0, 10.0, 84.0, 40.0),
                             "layoutMode": "HORIZONTAL", "itemSpacing": 8,
                             "paddingTop": 4, "paddingRight": 12, "paddingBottom": 4, "paddingLeft": 12,
                             "primaryAxisAlignItems": "CENTER", "counterAxisAlignItems": "CENTER",
@@ -34,7 +34,7 @@ fn file() -> serde_json::Value {
                             "fills": red, "styles": {"fill": "S:rojo"},
                             "children": [{
                                 "id": "1:3", "type": "TEXT", "name": "Etiqueta",
-                                "absoluteBoundingBox": bbox(22.0, 14.0, 60.0, 20.0),
+                                "absoluteBoundingBox": bbox(22.0, 20.0, 60.0, 20.0),
                                 "characters": "Aceptar", "layoutGrow": 1,
                                 "style": {"fontFamily": "Inter", "fontSize": 14},
                                 "styles": {"text": "S:titulo"}
@@ -58,12 +58,12 @@ fn file() -> serde_json::Value {
                     "children": [
                         {
                             "id": "2:2", "type": "INSTANCE", "name": "Botón", "componentId": "1:2",
-                            "absoluteBoundingBox": bbox(20.0, 220.0, 120.0, 40.0),
+                            "absoluteBoundingBox": bbox(20.0, 220.0, 84.0, 40.0),
                             "constraints": {"horizontal": "RIGHT", "vertical": "TOP_BOTTOM"},
                             "fills": red,
                             "children": [{
                                 "id": "I2:2;1:3", "type": "TEXT", "name": "Etiqueta",
-                                "absoluteBoundingBox": bbox(32.0, 224.0, 60.0, 20.0),
+                                "absoluteBoundingBox": bbox(32.0, 230.0, 60.0, 20.0),
                                 "characters": "Enviar",
                                 "style": {"fontFamily": "Inter", "fontSize": 14}
                             }]

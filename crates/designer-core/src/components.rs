@@ -40,6 +40,16 @@ pub enum Overridable {
     TextStyle,
     /// Image scale mode.
     Image,
+    /// Position and size. Recorded by the importer.
+    Bounds,
+    /// Auto layout and place in the parent's layout. Recorded by the importer.
+    Layout,
+    /// Corners, clipping, path or image: what kind of layer it is. Recorded
+    /// by the importer.
+    Shape,
+    /// The layers it holds, such as those of a swapped nested instance.
+    /// Recorded by the importer.
+    Children,
 }
 
 /// The part a node plays in the component system.
@@ -126,6 +136,28 @@ pub(crate) fn reset_overrides(node: &mut Node) {
     }
 }
 
+/// Forget the overrides that only make sense for the current main.
+pub(crate) fn forget_shape(node: &mut Node) {
+    if let Some(set) = node
+        .component
+        .as_mut()
+        .and_then(ComponentRole::overridden_mut)
+    {
+        set.retain(|property| {
+            !matches!(
+                property,
+                Overridable::Bounds
+                    | Overridable::Layout
+                    | Overridable::Shape
+                    | Overridable::Children
+            )
+        });
+    }
+    for child in &mut node.children {
+        forget_shape(child);
+    }
+}
+
 /// Turn an instance into plain nodes that no longer follow a main.
 pub(crate) fn detach(node: &mut Node) {
     if matches!(
@@ -168,6 +200,10 @@ fn copy_property(from: &Node, to: &mut Node, property: Overridable) {
                 t.clone_from(f);
             }
         }
+        Overridable::Bounds => to.bounds = from.bounds,
+        Overridable::Layout => to.layout = from.layout,
+        Overridable::Shape => to.kind.clone_from(&from.kind),
+        Overridable::Children => to.children.clone_from(&from.children),
         Overridable::Image => {
             if let (NodeKind::Image { scale_mode: f, .. }, NodeKind::Image { scale_mode: t, .. }) =
                 (&from.kind, &mut to.kind)
@@ -187,11 +223,20 @@ fn collect_mains(nodes: &[Node], mains: &mut HashMap<NodeId, Node>) {
     }
 }
 
+fn keeps_children(node: &Node) -> bool {
+    node.component
+        .as_ref()
+        .and_then(ComponentRole::overridden)
+        .is_some_and(|set| set.contains(&Overridable::Children))
+}
+
 /// Take every copy out of an instance's subtree, keyed by source.
 fn take_copies(nodes: Vec<Node>, copies: &mut HashMap<NodeId, Node>, by_name: &mut Vec<Node>) {
     for mut node in nodes {
-        let children = std::mem::take(&mut node.children);
-        take_copies(children, copies, by_name);
+        if !keeps_children(&node) {
+            let children = std::mem::take(&mut node.children);
+            take_copies(children, copies, by_name);
+        }
         match node.component {
             Some(ComponentRole::Copy { source, .. }) => {
                 copies.insert(source, node);
@@ -219,7 +264,12 @@ impl Builder<'_> {
             Some(self.leftovers.remove(index))
         });
         let mut node = main_child.clone();
-        node.children = main_child.children.iter().map(|c| self.build(c)).collect();
+        node.children = if previous.as_ref().is_some_and(keeps_children) {
+            // Its own layers are copied below.
+            Vec::new()
+        } else {
+            main_child.children.iter().map(|c| self.build(c)).collect()
+        };
         let overridden = previous
             .as_ref()
             .and_then(|p| p.component.as_ref()?.overridden().cloned())
@@ -271,6 +321,9 @@ fn sync_instance(
     instance.layout.auto = main.layout.auto;
     for property in &overridden {
         copy_property(&own, instance, *property);
+    }
+    if overridden.contains(&Overridable::Children) {
+        return Vec::new();
     }
     fn ids(nodes: &[Node], out: &mut BTreeSet<NodeId>) {
         for n in nodes {

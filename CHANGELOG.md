@@ -13,6 +13,13 @@
   New MCP operation `insert_node`.
 - Choose Spanish or English for the interface in the settings. Import warnings
   follow it too.
+- Import much more of a Figma file: vectors and icons, pictures from a folder
+  beside it, corner radii of frames, borders on some sides, inside or outside,
+  and the page color. The report includes several losses that were silent.
+- Fix imported files whose layers moved or changed size with the first edit.
+  Instances keep the sizes, places and icons of their own.
+- Frames and images can have round corners. Files are written with schema 9,
+  which preview 3 cannot open.
 
 ## 0.1.0-preview.3 — 2026-12-22
 

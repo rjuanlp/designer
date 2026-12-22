@@ -11,6 +11,7 @@
 
 pub mod bridge;
 pub mod dsg;
+mod figma_path;
 pub mod font_catalog;
 pub mod identity;
 pub mod images;

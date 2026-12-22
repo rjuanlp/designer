@@ -295,6 +295,8 @@ async fn create_animate_save_and_reopen_round_trips_the_document() {
             stroke: Some(designer_core::Stroke {
                 color: designer_core::Color::rgb(1, 2, 3),
                 width: 2.0,
+                align: Default::default(),
+                sides: Default::default(),
             }),
         },
         Operation::ConvertToPath {

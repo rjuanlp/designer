@@ -105,6 +105,7 @@ impl Shell {
             name: strings::first_frame().into(),
             kind: NodeKind::Frame {
                 clips_content: true,
+                corner_radius: 0.0,
             },
             bounds: Rect::new(0.0, 0.0, 1440.0, 900.0),
             fill: Some(FRAME_FILL),

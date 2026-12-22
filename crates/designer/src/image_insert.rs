@@ -78,6 +78,7 @@ pub(crate) fn insert_operations(
             kind: NodeKind::Image {
                 asset: image.id.clone(),
                 scale_mode: ImageScaleMode::Fill,
+                corner_radius: 0.0,
             },
             bounds,
             fill: None,
@@ -144,6 +145,7 @@ mod tests {
             name: "F".into(),
             kind: NodeKind::Frame {
                 clips_content: true,
+                corner_radius: 0.0,
             },
             bounds: Rect::new(100.0, 50.0, 400.0, 400.0),
             fill: Some(Color::rgb(255, 255, 255)),

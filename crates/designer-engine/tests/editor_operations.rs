@@ -10,6 +10,7 @@ fn session() -> Session {
     for kind in [
         NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         },
         NodeKind::Rectangle { corner_radius: 0.0 },
         NodeKind::Ellipse,
@@ -37,6 +38,8 @@ fn editor_operations_apply_undo_redo_and_are_advertised() {
             stroke: Some(designer_core::Stroke {
                 color: designer_core::Color::rgb(20, 30, 40),
                 width: 3.0,
+                align: Default::default(),
+                sides: Default::default(),
             }),
         },
         Operation::ConvertToPath {
@@ -114,15 +117,23 @@ fn invalid_radius_values_and_wrong_node_kinds_are_rejected() {
                 .is_err()
         );
     }
-    assert!(
-        session
-            .apply(&[Operation::SetCornerRadius {
-                page: PageId(1),
-                node: NodeId(1),
-                corner_radius: 1.0
-            }])
-            .is_err()
-    );
+    // Frames have corners; ellipses do not.
+    let round = |node| Operation::SetCornerRadius {
+        page: PageId(1),
+        node,
+        corner_radius: 1.0,
+    };
+    assert!(before.transact(&[round(NodeId(1))]).is_ok());
+    let ellipse = Operation::AddNode {
+        page: PageId(1),
+        parent: None,
+        name: "Ellipse".into(),
+        kind: NodeKind::Ellipse,
+        bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+        fill: None,
+    };
+    let next = NodeId(before.next_node_id);
+    assert!(before.transact(&[ellipse, round(next)]).is_err());
     assert!(
         session
             .apply(&[Operation::SetClipsContent {

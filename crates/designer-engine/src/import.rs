@@ -7,7 +7,7 @@ use std::{
     error::Error,
     fmt, fs,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use designer_core::{
@@ -17,6 +17,8 @@ use designer_core::{
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::figma_path::{self, Turn};
+
 /// Largest source JSON accepted by the structured importer.
 pub const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
 /// Largest number of source nodes accepted by one import.
@@ -24,6 +26,11 @@ pub const MAX_IMPORT_NODES: usize = 50_000;
 /// Largest number of pages accepted by one import.
 pub const MAX_IMPORT_PAGES: usize = 256;
 const MAX_WARNINGS: usize = 10_000;
+/// How far, in document units, an auto layout may place a layer from where
+/// the source has it and still be kept.
+const LAYOUT_TOLERANCE: f64 = 0.5;
+/// What a picture that is not available looks like.
+const MISSING_PICTURE: Color = Color::rgb(217, 217, 217);
 
 /// Why a structured import could not be completed.
 #[derive(Debug)]
@@ -106,6 +113,10 @@ pub struct ImportResult {
 }
 
 /// Read a structured JSON export from a local file.
+///
+/// The JSON only names its pictures. They are taken from a folder beside it,
+/// called like the file with `-images` at the end, or just `images`, where
+/// each PNG or JPEG is named after its `imageRef`.
 pub fn import_figma_file(path: &Path) -> Result<ImportResult, ImportError> {
     let file = fs::File::open(path)?;
     if file.metadata()?.len() > MAX_IMPORT_BYTES {
@@ -116,11 +127,20 @@ pub fn import_figma_file(path: &Path) -> Result<ImportResult, ImportError> {
     if bytes.len() as u64 > MAX_IMPORT_BYTES {
         return Err(ImportError::TooLarge("file"));
     }
-    import_figma_json(&bytes)
+    let beside = |name: String| Some(path.with_file_name(name)).filter(|folder| folder.is_dir());
+    let folder = path
+        .file_stem()
+        .and_then(|stem| beside(format!("{}-images", stem.to_string_lossy())))
+        .or_else(|| beside("images".to_owned()));
+    import(&bytes, folder)
 }
 
-/// Parse a structured Figma JSON export.
+/// Parse a structured Figma JSON export, without its pictures.
 pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
+    import(bytes, None)
+}
+
+fn import(bytes: &[u8], folder: Option<PathBuf>) -> Result<ImportResult, ImportError> {
     if bytes.len() as u64 > MAX_IMPORT_BYTES {
         return Err(ImportError::TooLarge("JSON"));
     }
@@ -147,6 +167,13 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         source_ids: HashSet::new(),
         instances: Vec::new(),
         styled: Vec::new(),
+        pictures: Pictures {
+            folder,
+            ..Default::default()
+        },
+        added: Vec::new(),
+        turn: Turn::NONE,
+        placed_by_layout: false,
     };
     let mut pages = Vec::with_capacity(source_pages.len());
     for (index, source_page) in source_pages.iter().enumerate() {
@@ -194,7 +221,7 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         pages.push(Page {
             id: PageId(index as u64 + 1),
             name,
-            background: Color::rgb(30, 31, 36),
+            background: page_color(source_page),
             nodes,
             animation: Default::default(),
             prototype: Default::default(),
@@ -214,15 +241,17 @@ pub fn import_figma_json(bytes: &[u8]) -> Result<ImportResult, ImportError> {
         name = name.chars().take(MAX_NAME_CHARS).collect();
     }
     let mut document = Document {
-        assets: Default::default(),
+        assets: std::mem::take(&mut context.pictures.assets),
         fonts: Default::default(),
         styles: Default::default(),
         name,
         pages: pages.into_iter().map(Into::into).collect(),
         next_node_id: context.next_node,
     };
+    context.keep_places(&mut document);
     context.resolve_components(&mut document);
     context.resolve_styles(&mut document, &root);
+    document.settle();
     document.validate().map_err(ImportError::InvalidDocument)?;
     Ok(ImportResult {
         document,
@@ -238,6 +267,75 @@ struct ImportContext {
     instances: Vec<(NodeId, String)>,
     /// Layers that use a Figma style: layer, slot and Figma style id.
     styled: Vec<(NodeId, designer_core::StyleSlot, String)>,
+    pictures: Pictures,
+    /// Layers that are not in the source, with the id they would have there.
+    added: Vec<(NodeId, String)>,
+    /// How the layer being read is turned by the ones that hold it.
+    turn: Turn,
+    /// Whether its frame has auto layout.
+    placed_by_layout: bool,
+}
+
+/// The pictures of a file, read once each.
+#[derive(Default)]
+struct Pictures {
+    folder: Option<PathBuf>,
+    found: HashMap<String, Result<designer_core::AssetId, String>>,
+    assets: std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
+}
+
+impl Pictures {
+    /// The picture a file calls `reference`, or why there is none.
+    fn get(&mut self, reference: &str) -> Result<designer_core::AssetId, String> {
+        if let Some(found) = self.found.get(reference) {
+            return found.clone();
+        }
+        let found = self.read(reference);
+        self.found.insert(reference.to_owned(), found.clone());
+        found
+    }
+
+    fn read(&mut self, reference: &str) -> Result<designer_core::AssetId, String> {
+        // The name comes from the file: it must not lead out of the folder.
+        let plain = !reference.is_empty()
+            && reference.len() <= 200
+            && reference
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+        let path = self
+            .folder
+            .as_ref()
+            .filter(|_| plain)
+            .and_then(|folder| {
+                ["png", "jpg", "jpeg", ""]
+                    .iter()
+                    .map(|extension| folder.join(reference).with_extension(extension))
+                    .find(|path| path.is_file())
+            })
+            .ok_or_else(|| {
+                say!(
+                    "Falta la imagen {reference} en la carpeta «images» junto al archivo; se dibuja un recuadro gris.",
+                    "The picture {reference} is missing from the “images” folder beside the file; a gray box is drawn."
+                )
+            })?;
+        let failed = |error: &dyn fmt::Display| {
+            say!(
+                "No se pudo usar la imagen {reference}: {error}",
+                "The picture {reference} could not be used: {error}"
+            )
+        };
+        let limit = designer_core::MAX_IMAGE_BYTES as u64 + 1;
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| file.take(limit).read_to_end(&mut bytes))
+            .map_err(|error| failed(&error))?;
+        let (id, asset) = designer_core::images::inspect(&bytes).map_err(|e| failed(&e))?;
+        if !self.assets.contains_key(&id) && self.assets.len() >= designer_core::MAX_ASSETS {
+            return Err(failed(&pick("hay demasiadas", "there are too many")));
+        }
+        self.assets.insert(id.clone(), asset);
+        Ok(id)
+    }
 }
 
 impl ImportContext {
@@ -374,6 +472,7 @@ impl ImportContext {
             .checked_add(1)
             .ok_or(ImportError::TooLarge("node identifier"))?;
         self.report.imported_nodes += 1;
+        let own_id = source_id.clone();
         self.report.id_map.push(ImportMapping {
             source_id,
             node: id,
@@ -396,35 +495,12 @@ impl ImportContext {
                     .get("clipsContent")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                corner_radius: self.corner_radius(source, source_path),
             },
             "GROUP" => NodeKind::Group,
-            "RECTANGLE" => {
-                let corner_radius = number(source, "cornerRadius").unwrap_or(0.0);
-                if source.get("cornerRadius").is_some() && number(source, "cornerRadius").is_none()
-                {
-                    self.warn(
-                        source_path,
-                        pick(
-                            "El radio de esquina no es numérico y se reemplazó por cero.",
-                            "The corner radius is not a number and was replaced with zero.",
-                        )
-                        .to_owned(),
-                    );
-                }
-                if corner_radius < 0.0 {
-                    self.warn(
-                        source_path,
-                        pick(
-                            "El radio negativo de esquina se limitó a cero.",
-                            "The negative corner radius was limited to zero.",
-                        )
-                        .to_owned(),
-                    );
-                }
-                NodeKind::Rectangle {
-                    corner_radius: corner_radius.max(0.0),
-                }
-            }
+            "RECTANGLE" => NodeKind::Rectangle {
+                corner_radius: self.corner_radius(source, source_path),
+            },
             "ELLIPSE" => NodeKind::Ellipse,
             "TEXT" => {
                 if source.get("characterStyleOverrides").is_some() {
@@ -456,16 +532,8 @@ impl ImportContext {
             "DOCUMENT" | "CANVAS" => {
                 return Err(ImportError::MissingDocument);
             }
-            _ => {
-                self.warn(
-                    source_path,
-                    say!(
-                        "La geometría {kind_name:?} se conserva como grupo sin dibujo.",
-                        "The geometry {kind_name:?} is kept as a group that draws nothing."
-                    ),
-                );
-                NodeKind::Group
-            }
+            // Its outline is read below, once the colors are known.
+            _ => NodeKind::Group,
         };
         if source.get("effects").is_some_and(|effects| {
             effects
@@ -477,16 +545,6 @@ impl ImportContext {
                 pick(
                     "Los efectos visuales no se importan.",
                     "Visual effects are not imported.",
-                )
-                .to_owned(),
-            );
-        }
-        if number(source, "rotation").is_some_and(|rotation| rotation != 0.0) {
-            self.warn(
-                source_path,
-                pick(
-                    "La rotación se aproxima con los límites absolutos del nodo.",
-                    "Rotation is approximated with the absolute bounds of the node.",
                 )
                 .to_owned(),
             );
@@ -525,9 +583,55 @@ impl ImportContext {
                 .to_owned(),
             );
         }
-        let bounds = self.bounds(source, parent_origin, source_path);
-        let fill = self.fill(source, source_path);
-        let stroke = source
+        let drawn = !matches!(
+            kind_name.as_str(),
+            "FRAME"
+                | "COMPONENT"
+                | "INSTANCE"
+                | "COMPONENT_SET"
+                | "SECTION"
+                | "GROUP"
+                | "TEXT"
+                | "RECTANGLE"
+                | "ELLIPSE"
+        );
+        let own_turn = own_turn(source);
+        let outer_turn = self.turn;
+        // Layers in a group are placed from the frame that holds the group.
+        if !matches!(kind_name.as_str(), "GROUP" | "BOOLEAN_OPERATION") {
+            self.turn = outer_turn.after(own_turn);
+        }
+        let mut bounds = self.bounds(source, parent_origin, source_path);
+        if own_turn != Turn::NONE && !drawn {
+            self.warn(
+                source_path,
+                pick(
+                    "La rotación no se importa; la capa queda recta en su sitio.",
+                    "Rotation is not imported; the layer stays straight in its place.",
+                )
+                .to_owned(),
+            );
+            // Slightly turned: its own size, centered, not that of the box
+            // around it. A layout places the box, so there it stays.
+            if let (Some(width), Some(height)) = (
+                source.get("size").and_then(|size| number(size, "x")),
+                source.get("size").and_then(|size| number(size, "y")),
+            ) && !self.placed_by_layout
+                && width >= 0.0
+                && height >= 0.0
+                && own_turn.a.abs() > std::f64::consts::FRAC_1_SQRT_2
+            {
+                bounds = Rect::new(
+                    bounds.x + (bounds.width - width) / 2.0,
+                    bounds.y + (bounds.height - height) / 2.0,
+                    width,
+                    height,
+                );
+            }
+        }
+        let picture = self.picture(source, source_path);
+        let mut fill = self.fill(source, source_path, picture.is_some());
+        let mut stroke = source
             .get("strokes")
             .and_then(Value::as_array)
             .and_then(|paints| {
@@ -535,7 +639,7 @@ impl ImportContext {
                     paint.get("visible").and_then(Value::as_bool) != Some(false)
                         && paint.get("type").and_then(Value::as_str) == Some("SOLID")
                 })?;
-                let width = number(source, "strokeWeight")?;
+                let (width, sides) = stroke_sides(source)?;
                 let color = paint.get("color")?;
                 let component =
                     |key| number(color, key).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -550,6 +654,8 @@ impl ImportContext {
                             * 255.0)
                             .round() as u8,
                     },
+                    align: stroke_align(source),
+                    sides,
                 };
                 stroke.is_valid().then_some(stroke)
             });
@@ -568,7 +674,8 @@ impl ImportContext {
                 .to_owned(),
             );
         }
-        let opacity = match number(source, "opacity") {
+        self.warn_lost(source, source_path);
+        let mut opacity = match number(source, "opacity") {
             Some(opacity) if opacity.is_finite() => {
                 if !(0.0..=1.0).contains(&opacity) {
                     self.warn(
@@ -616,6 +723,108 @@ impl ImportContext {
             .get("locked")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let mut kind = kind;
+        let mut outlined = false;
+        if drawn {
+            match self.outline(source, bounds, stroke.is_some()) {
+                Some(outline) => {
+                    outlined = true;
+                    kind = NodeKind::Path { path: outline.path };
+                    bounds = Rect::new(
+                        bounds.x + outline.bounds.x,
+                        bounds.y + outline.bounds.y,
+                        outline.bounds.width,
+                        outline.bounds.height,
+                    );
+                    match outline.paint {
+                        OutlinePaint::Shape => {}
+                        OutlinePaint::Line => fill = None,
+                        // The outline is the stroke itself.
+                        OutlinePaint::Stroke => {
+                            fill = stroke.take().map(|stroke| stroke.color);
+                        }
+                    }
+                    if let Some(stroke) = &mut stroke {
+                        if stroke.align != designer_core::StrokeAlign::Center {
+                            self.warn(
+                                source_path,
+                                pick(
+                                    "El trazo de esta forma se dibuja centrado en su borde.",
+                                    "The stroke of this shape is drawn centered on its edge.",
+                                )
+                                .to_owned(),
+                            );
+                        }
+                        stroke.align = Default::default();
+                        stroke.sides = Default::default();
+                    }
+                }
+                None => self.warn(
+                    source_path,
+                    say!(
+                        "El archivo no trae el dibujo de {kind_name:?} y queda como grupo vacío. Expórtalo con geometry=paths.",
+                        "The file does not have the drawing of {kind_name:?}, which stays as an empty group. Export it with geometry=paths."
+                    ),
+                ),
+            }
+        }
+        // A picture is a layer of its own; in a frame, the first one.
+        let mut behind = None;
+        if let Some(picture) = picture {
+            match picture.asset {
+                Some(asset) if matches!(kind, NodeKind::Rectangle { .. } | NodeKind::Ellipse) => {
+                    if matches!(kind, NodeKind::Ellipse)
+                        && (bounds.width - bounds.height).abs() > 1.0
+                    {
+                        self.warn(
+                            source_path,
+                            pick(
+                                "La imagen de este óvalo se recorta con extremos redondos.",
+                                "The picture of this oval is cut with round ends.",
+                            )
+                            .to_owned(),
+                        );
+                    }
+                    kind = NodeKind::Image {
+                        asset,
+                        scale_mode: picture.scale_mode,
+                        corner_radius: kind
+                            .corner_radius()
+                            .unwrap_or(bounds.width.min(bounds.height) / 2.0),
+                    };
+                    fill = None;
+                    opacity *= picture.opacity;
+                }
+                Some(asset) if matches!(kind, NodeKind::Frame { .. }) => {
+                    behind = Some((
+                        NodeKind::Image {
+                            asset,
+                            scale_mode: picture.scale_mode,
+                            corner_radius: kind.corner_radius().unwrap_or(0.0),
+                        },
+                        picture.opacity,
+                    ));
+                }
+                found => {
+                    if found.is_some() {
+                        self.warn(
+                            source_path,
+                            pick(
+                                "Una imagen dentro de esta forma no se importa; queda en gris.",
+                                "A picture inside this shape is not imported; it stays gray.",
+                            )
+                            .to_owned(),
+                        );
+                    }
+                    if !matches!(kind, NodeKind::Group) {
+                        fill = Some(Color {
+                            a: (picture.opacity * 255.0).round() as u8,
+                            ..MISSING_PICTURE
+                        });
+                    }
+                }
+            }
+        }
         let frame = matches!(kind, NodeKind::Frame { .. });
         let mut layout = designer_core::NodeLayout {
             auto: if frame {
@@ -658,7 +867,10 @@ impl ImportContext {
                 self.styled.push((id, slot, style.to_owned()));
             }
         }
+        let outer_placed = std::mem::replace(&mut self.placed_by_layout, layout.auto.is_some());
         let children = match source.get("children") {
+            // Already part of its outline.
+            Some(_) if outlined => Vec::new(),
             Some(value) => value
                 .as_array()
                 .map(|children| {
@@ -682,11 +894,45 @@ impl ImportContext {
                 }),
             None => Vec::new(),
         };
+        self.turn = outer_turn;
+        self.placed_by_layout = outer_placed;
         let mut children = children;
         if let (Some(auto), Some(sources)) = (layout.auto, source["children"].as_array()) {
             for (child, child_source) in children.iter_mut().zip(sources) {
                 child_fill(&mut child.layout, auto.direction, child_source);
             }
+        }
+        if let Some((kind, opacity)) = behind {
+            let picture = NodeId(self.next_node);
+            self.next_node = self
+                .next_node
+                .checked_add(1)
+                .ok_or(ImportError::TooLarge("node identifier"))?;
+            self.added.push((picture, format!("{own_id}{PICTURE_ID}")));
+            children.insert(
+                0,
+                Node {
+                    id: picture,
+                    name: pick("Imagen de fondo", "Background picture").to_owned(),
+                    kind,
+                    bounds: Rect::new(0.0, 0.0, bounds.width, bounds.height),
+                    fill: None,
+                    gradient: None,
+                    stroke: None,
+                    opacity,
+                    visible: true,
+                    locked: false,
+                    layout: designer_core::NodeLayout {
+                        horizontal: designer_core::HorizontalConstraint::LeftRight,
+                        vertical: designer_core::VerticalConstraint::TopBottom,
+                        absolute: true,
+                        ..Default::default()
+                    },
+                    component: None,
+                    styles: Default::default(),
+                    children: Vec::new(),
+                },
+            );
         }
         Ok(Node {
             stroke: if matches!(kind, NodeKind::Group) {
@@ -708,6 +954,246 @@ impl ImportContext {
             component,
             children,
         })
+    }
+
+    /// The one radius of a layer's corners.
+    fn corner_radius(&mut self, source: &Value, source_path: &str) -> f64 {
+        let corner_radius = number(source, "cornerRadius").unwrap_or(0.0);
+        let corners: Vec<f64> = source["rectangleCornerRadii"]
+            .as_array()
+            .map(|corners| corners.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        if corners.iter().any(|corner| *corner != corners[0]) {
+            self.warn(
+                source_path,
+                pick(
+                    "Las esquinas tienen radios distintos; se usa el mayor en todas.",
+                    "The corners have different radii; the largest is used for all.",
+                )
+                .to_owned(),
+            );
+        }
+        let corner_radius = corners.iter().copied().fold(corner_radius, f64::max);
+        if source.get("cornerRadius").is_some() && number(source, "cornerRadius").is_none() {
+            self.warn(
+                source_path,
+                pick(
+                    "El radio de esquina no es numérico y se reemplazó por cero.",
+                    "The corner radius is not a number and was replaced with zero.",
+                )
+                .to_owned(),
+            );
+        }
+        if corner_radius < 0.0 {
+            self.warn(
+                source_path,
+                pick(
+                    "El radio negativo de esquina se limitó a cero.",
+                    "The negative corner radius was limited to zero.",
+                )
+                .to_owned(),
+            );
+        }
+        corner_radius.max(0.0)
+    }
+
+    /// The picture painted on top of a layer's fills, if it is one.
+    fn picture(&mut self, source: &Value, path: &str) -> Option<Picture> {
+        use designer_core::ImageScaleMode;
+        let paint = source["fills"]
+            .as_array()?
+            .iter()
+            .rfind(|paint| paint["visible"].as_bool() != Some(false))
+            .filter(|paint| paint["type"].as_str() == Some("IMAGE"))?;
+        let scale_mode = match paint["scaleMode"].as_str() {
+            Some("FIT") => ImageScaleMode::Fit,
+            Some("STRETCH") => ImageScaleMode::Stretch,
+            Some("TILE") => {
+                self.warn(
+                    path,
+                    pick(
+                        "La imagen en mosaico se importa cubriendo la capa.",
+                        "The tiled picture is imported covering the layer.",
+                    )
+                    .to_owned(),
+                );
+                ImageScaleMode::Fill
+            }
+            _ => ImageScaleMode::Fill,
+        };
+        if paint["imageTransform"].is_array() || paint["filters"].is_object() {
+            self.warn(
+                path,
+                pick(
+                    "El recorte y los ajustes de la imagen no se importan.",
+                    "The crop and the adjustments of the picture are not imported.",
+                )
+                .to_owned(),
+            );
+        }
+        let reference = paint["imageRef"].as_str().unwrap_or_default();
+        let asset = match self.pictures.get(reference) {
+            Ok(asset) => Some(asset),
+            Err(reason) => {
+                self.warn(path, reason);
+                None
+            }
+        };
+        Some(Picture {
+            asset,
+            scale_mode,
+            opacity: number(paint, "opacity").unwrap_or(1.0).clamp(0.0, 1.0),
+        })
+    }
+
+    /// The outline of a vector, line, star or combined shape.
+    ///
+    /// The REST API gives `fillGeometry` and `strokeGeometry`; the plugin
+    /// API, `vectorPaths`.
+    fn outline(&self, source: &Value, bounds: Rect, stroked: bool) -> Option<Outline> {
+        let list = |key: &str| -> Vec<&Value> {
+            source[key]
+                .as_array()
+                .map(|paths| paths.iter().collect())
+                .unwrap_or_default()
+        };
+        let filled = source["fills"].as_array().is_some_and(|paints| {
+            paints
+                .iter()
+                .any(|paint| paint["visible"].as_bool() != Some(false))
+        });
+        let vector = list("vectorPaths");
+        let area = list("fillGeometry");
+        let line = list("strokeGeometry");
+        let size = source
+            .get("size")
+            .and_then(|size| Some((number(size, "x")?, number(size, "y")?)));
+        let straight = source["type"].as_str() == Some("LINE");
+        let length = size.map_or(bounds.width.hypot(bounds.height), |size| size.0);
+        let line_data = format!("M 0 0 L {length} 0");
+        let (paths, paint): (Vec<&Value>, _) = if !vector.is_empty() {
+            let fills = vector
+                .iter()
+                .any(|path| path["windingRule"].as_str() != Some("NONE"));
+            let paint = if fills {
+                OutlinePaint::Shape
+            } else {
+                OutlinePaint::Line
+            };
+            (vector, paint)
+        } else if filled && !area.is_empty() {
+            (area, OutlinePaint::Shape)
+        } else if stroked && !line.is_empty() {
+            (line, OutlinePaint::Stroke)
+        } else if straight {
+            (Vec::new(), OutlinePaint::Line)
+        } else if !area.is_empty() {
+            (area, OutlinePaint::Shape)
+        } else {
+            return None;
+        };
+        let even_odd = paths
+            .iter()
+            .any(|path| path["windingRule"].as_str() == Some("EVENODD"));
+        let data: Vec<&str> = if paths.is_empty() {
+            vec![&line_data]
+        } else {
+            paths
+                .iter()
+                .filter_map(|path| path["data"].as_str().or_else(|| path["path"].as_str()))
+                .collect()
+        };
+        let placed = figma_path::place(
+            &data,
+            even_odd,
+            self.turn,
+            size,
+            (bounds.width, bounds.height),
+        )?;
+        Some(Outline {
+            path: placed.path,
+            bounds: placed.bounds,
+            paint,
+        })
+    }
+
+    /// Say what a layer has that would otherwise be lost in silence.
+    fn warn_lost(&mut self, source: &Value, path: &str) {
+        let style = &source["style"];
+        let set = |value: &Value, plain: &str| value.as_str().is_some_and(|value| value != plain);
+        if set(&style["textDecoration"], "NONE") {
+            self.warn(
+                path,
+                pick(
+                    "El subrayado y el tachado no se importan.",
+                    "Underlining and strikethrough are not imported.",
+                )
+                .to_owned(),
+            );
+        }
+        if set(&style["textCase"], "ORIGINAL") {
+            self.warn(
+                path,
+                pick(
+                    "El cambio automático a mayúsculas o minúsculas no se importa.",
+                    "Automatic upper or lower case is not imported.",
+                )
+                .to_owned(),
+            );
+        }
+        if source["strokeDashes"]
+            .as_array()
+            .is_some_and(|dashes| !dashes.is_empty())
+        {
+            self.warn(
+                path,
+                pick(
+                    "El trazo discontinuo se importa continuo.",
+                    "The dashed stroke is imported as a solid line.",
+                )
+                .to_owned(),
+            );
+        }
+        let sides: Vec<f64> = ["top", "right", "bottom", "left"]
+            .iter()
+            .filter_map(|side| number(&source["individualStrokeWeights"], side))
+            .filter(|width| *width > 0.0)
+            .collect();
+        if sides.iter().any(|width| *width != sides[0]) {
+            self.warn(
+                path,
+                pick(
+                    "Los bordes de cada lado tienen grosores distintos; se usa el mayor.",
+                    "The sides have borders of different widths; the largest is used.",
+                )
+                .to_owned(),
+            );
+        }
+    }
+
+    /// Adapt the layouts that would move layers from where the source has
+    /// them: it may have rules this one does not.
+    fn keep_places(&mut self, document: &mut Document) {
+        use designer_core::layout::{LayoutLoss, keep_placed};
+        for page in &mut document.pages {
+            for (frame, loss) in keep_placed(&mut page.nodes, LAYOUT_TOLERANCE) {
+                let name = page
+                    .node(frame)
+                    .map(|node| node.name.clone())
+                    .unwrap_or_default();
+                let detail = match loss {
+                    LayoutLoss::Hug => pick(
+                        "El marco se importa con tamaño fijo: ya no se ajusta a su contenido.",
+                        "The frame is imported with a fixed size: it no longer fits its content.",
+                    ),
+                    LayoutLoss::Auto => pick(
+                        "Su auto layout movería las capas, así que se importan con su posición fija.",
+                        "Its auto layout would move the layers, so they are imported with fixed positions.",
+                    ),
+                };
+                self.warn(&name, detail.to_owned());
+            }
+        }
     }
 
     fn bounds(&mut self, source: &Value, parent_origin: (f64, f64), path: &str) -> Rect {
@@ -735,7 +1221,8 @@ impl ImportContext {
         }
     }
 
-    fn fill(&mut self, source: &Value, path: &str) -> Option<Color> {
+    fn fill(&mut self, source: &Value, path: &str, pictured: bool) -> Option<Color> {
+        let skipped = |paint: &Value| pictured && string(paint, "type").as_deref() == Some("IMAGE");
         let fills = source.get("fills")?;
         let Some(paints) = fills.as_array() else {
             self.warn(
@@ -751,6 +1238,7 @@ impl ImportContext {
         let visible_paints = paints
             .iter()
             .filter(|paint| paint.get("visible").and_then(Value::as_bool) != Some(false))
+            .filter(|paint| !skipped(paint))
             .count();
         if visible_paints > 1 {
             self.warn(
@@ -763,7 +1251,7 @@ impl ImportContext {
             );
         }
         for paint in paints {
-            if paint.get("visible").and_then(Value::as_bool) == Some(false) {
+            if paint.get("visible").and_then(Value::as_bool) == Some(false) || skipped(paint) {
                 continue;
             }
             if paint
@@ -900,6 +1388,85 @@ impl ImportContext {
     }
 }
 
+/// Ends the id of the layer that holds a frame's picture.
+const PICTURE_ID: &str = "#picture";
+
+struct Picture {
+    /// None if it is not available.
+    asset: Option<designer_core::AssetId>,
+    scale_mode: designer_core::ImageScaleMode,
+    opacity: f64,
+}
+
+struct Outline {
+    path: designer_core::PathData,
+    /// Relative to the layer's corner.
+    bounds: Rect,
+    paint: OutlinePaint,
+}
+
+/// What an outline is painted with.
+enum OutlinePaint {
+    /// The layer's fill and stroke.
+    Shape,
+    /// Only its stroke.
+    Line,
+    /// Its stroke's color, as a fill.
+    Stroke,
+}
+
+fn page_color(source: &Value) -> Color {
+    let part = |key| {
+        number(&source["backgroundColor"], key)
+            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+    };
+    match (part("r"), part("g"), part("b")) {
+        (Some(r), Some(g), Some(b)) => Color::rgb(r, g, b),
+        _ => Color::rgb(30, 31, 36),
+    }
+}
+
+/// How a layer is turned inside its frame.
+fn own_turn(source: &Value) -> Turn {
+    let cell = |row: usize, column: usize| source["relativeTransform"][row][column].as_f64();
+    match (cell(0, 0), cell(1, 0), cell(0, 1), cell(1, 1)) {
+        (Some(a), Some(b), Some(c), Some(d)) => {
+            let turn = Turn { a, b, c, d };
+            if turn.is_none() { Turn::NONE } else { turn }
+        }
+        _ => match number(source, "rotation") {
+            Some(angle) if angle != 0.0 => Turn::rotation(angle),
+            _ => Turn::NONE,
+        },
+    }
+}
+
+/// Width of a layer's stroke and the sides that have it.
+fn stroke_sides(source: &Value) -> Option<(f64, designer_core::StrokeSides)> {
+    let each = &source["individualStrokeWeights"];
+    let side = |key| number(each, key);
+    match (side("top"), side("right"), side("bottom"), side("left")) {
+        (Some(top), Some(right), Some(bottom), Some(left)) => Some((
+            top.max(right).max(bottom).max(left),
+            designer_core::StrokeSides {
+                top: top > 0.0,
+                right: right > 0.0,
+                bottom: bottom > 0.0,
+                left: left > 0.0,
+            },
+        )),
+        _ => Some((number(source, "strokeWeight")?, Default::default())),
+    }
+}
+
+fn stroke_align(source: &Value) -> designer_core::StrokeAlign {
+    match source["strokeAlign"].as_str() {
+        Some("INSIDE") => designer_core::StrokeAlign::Inside,
+        Some("OUTSIDE") => designer_core::StrokeAlign::Outside,
+        _ => designer_core::StrokeAlign::Center,
+    }
+}
+
 /// Fill and absolute settings of a child of an auto layout frame.
 fn child_fill(
     layout: &mut designer_core::NodeLayout,
@@ -949,11 +1516,15 @@ fn variant_properties(name: &str) -> Option<std::collections::BTreeMap<String, S
 }
 
 /// The Figma id of the main component's layer an instance layer copies:
-/// the last part of "I<instance>;<layer>".
-fn copied_source(figma_id: &str) -> Option<&str> {
-    figma_id
-        .strip_prefix('I')
-        .and_then(|rest| rest.rsplit(';').next())
+/// "I<instance>;<layer>" copies "<layer>", and "I<instance>;<inner>;<layer>",
+/// in an instance that the main holds, copies "I<inner>;<layer>".
+fn copied_source(figma_id: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let (_, layer) = figma_id.strip_prefix('I')?.split_once(';')?;
+    Some(if layer.contains(';') {
+        format!("I{layer}").into()
+    } else {
+        layer.into()
+    })
 }
 
 impl ImportContext {
@@ -968,11 +1539,12 @@ impl ImportContext {
             self.warn(
                 path,
                 pick(
-                    "El auto layout con ajuste de línea se importa en una sola fila.",
-                    "Auto layout with wrapping is imported as a single row.",
+                    "El auto layout con ajuste de línea se importa con las posiciones fijas.",
+                    "Auto layout with wrapping is imported with fixed positions.",
                 )
                 .to_owned(),
             );
+            return None;
         }
         let spacing = |key: &str| {
             number(source, key)
@@ -1069,18 +1641,20 @@ impl ImportContext {
     /// they copy, recording what differs as overrides. Variant properties
     /// come from the names of components inside sets.
     fn resolve_components(&mut self, document: &mut Document) {
-        use designer_core::{ComponentRole, Overridable};
+        use designer_core::ComponentRole;
         let by_figma: HashMap<String, NodeId> = self
             .report
             .id_map
             .iter()
             .map(|m| (m.source_id.clone(), m.node))
+            .chain(self.added.iter().map(|(node, id)| (id.clone(), *node)))
             .collect();
         let figma_of: HashMap<NodeId, String> = self
             .report
             .id_map
             .iter()
             .map(|m| (m.node, m.source_id.clone()))
+            .chain(self.added.iter().cloned())
             .collect();
         // Variant properties from names inside sets.
         for page in &mut document.pages {
@@ -1120,7 +1694,13 @@ impl ImportContext {
             node.children.iter().find_map(|c| find(c, id))
         }
         let instances = std::mem::take(&mut self.instances);
+        // Layers of an instance follow its main, also those that are
+        // instances themselves. The outer ones come first.
+        let mut inside = HashSet::new();
         for (instance, component) in instances {
+            if inside.contains(&instance) {
+                continue;
+            }
             let main = by_figma
                 .get(&component)
                 .copied()
@@ -1149,66 +1729,19 @@ impl ImportContext {
                 continue;
             }
             let node = page.node_mut(instance).expect("found above");
-            node.component = Some(ComponentRole::Instance {
-                main,
-                overridden: Default::default(),
-            });
-            fn link(
-                nodes: &mut [Node],
-                main: &Node,
-                figma_of: &HashMap<NodeId, String>,
-                by_figma: &HashMap<String, NodeId>,
-            ) {
+            let links = Links {
+                figma_of: &figma_of,
+                by_figma: &by_figma,
+            };
+            let overridden = links.link(node, main_node, None);
+            node.component = Some(ComponentRole::Instance { main, overridden });
+            fn mark(nodes: &[Node], inside: &mut HashSet<NodeId>) {
                 for node in nodes {
-                    let source = figma_of
-                        .get(&node.id)
-                        .and_then(|f| copied_source(f))
-                        .and_then(|s| by_figma.get(s))
-                        .copied()
-                        .filter(|s| find(main, *s).is_some());
-                    match source {
-                        Some(source) => {
-                            let original = find(main, source).expect("checked");
-                            let mut overridden = std::collections::BTreeSet::new();
-                            if node.fill != original.fill {
-                                overridden.insert(Overridable::Fill);
-                            }
-                            if node.stroke != original.stroke {
-                                overridden.insert(Overridable::Stroke);
-                            }
-                            if node.opacity != original.opacity {
-                                overridden.insert(Overridable::Opacity);
-                            }
-                            if node.visible != original.visible {
-                                overridden.insert(Overridable::Visible);
-                            }
-                            if let (
-                                NodeKind::Text {
-                                    content: a,
-                                    style: s,
-                                },
-                                NodeKind::Text {
-                                    content: b,
-                                    style: t,
-                                },
-                            ) = (&node.kind, &original.kind)
-                            {
-                                if a != b {
-                                    overridden.insert(Overridable::Text);
-                                }
-                                if s != t {
-                                    overridden.insert(Overridable::TextStyle);
-                                }
-                            }
-                            node.component = Some(ComponentRole::Copy { source, overridden });
-                            link(&mut node.children, main, figma_of, by_figma);
-                        }
-                        // Not linked: the next edit rebuilds it from the main.
-                        None => node.component = None,
-                    }
+                    inside.insert(node.id);
+                    mark(&node.children, inside);
                 }
             }
-            link(&mut node.children, main_node, &figma_of, &by_figma);
+            mark(&node.children, &mut inside);
         }
     }
 
@@ -1275,17 +1808,131 @@ impl ImportContext {
                     id
                 }
             };
+            // A linked layer takes the value of the style, so it must have it.
+            let color = document.styles.colors.get(&id).map(|style| style.color);
             let fits = match slot {
-                StyleSlot::Text => document.styles.texts.contains_key(&id),
-                StyleSlot::Fill => document.styles.colors.contains_key(&id) && node.fill.is_some(),
+                StyleSlot::Text => document.styles.texts.get(&id).is_some_and(|def| {
+                    matches!(&node.kind, NodeKind::Text { style, .. }
+                    if *style == designer_core::TextStyle {
+                        sizing: style.sizing,
+                        ..def.style.clone()
+                    })
+                }),
+                StyleSlot::Fill => color.is_some() && node.fill == color,
                 StyleSlot::Stroke => {
-                    document.styles.colors.contains_key(&id) && node.stroke.is_some()
+                    color.is_some() && node.stroke.map(|stroke| stroke.color) == color
                 }
             };
             if fits {
                 node.styles.set(slot, Some(id));
             }
         }
+    }
+}
+
+/// Which source layer each imported layer is, to pair instances and mains.
+struct Links<'a> {
+    figma_of: &'a HashMap<NodeId, String>,
+    by_figma: &'a HashMap<String, NodeId>,
+}
+
+impl Links<'_> {
+    /// Whether a layer is the picture of the frame that holds it.
+    fn is_picture(&self, layer: NodeId) -> bool {
+        self.figma_of
+            .get(&layer)
+            .is_some_and(|id| id.ends_with(PICTURE_ID))
+    }
+
+    /// The layer of the main that a layer of an instance copies.
+    fn source(&self, copy: NodeId) -> Option<NodeId> {
+        let source = copied_source(self.figma_of.get(&copy)?)?;
+        self.by_figma.get(source.as_ref()).copied()
+    }
+
+    /// Link the layers of `node` to those of `original`, which it copies,
+    /// and return what `node` has of its own. `parent` is the frame that
+    /// holds it inside the instance; the instance itself has none.
+    fn link(
+        &self,
+        node: &mut Node,
+        original: &Node,
+        parent: Option<&designer_core::NodeLayout>,
+    ) -> std::collections::BTreeSet<designer_core::Overridable> {
+        use designer_core::{ComponentRole, Overridable};
+        let mut own = std::collections::BTreeSet::new();
+        let mut differs = |property, differs: bool| {
+            if differs {
+                own.insert(property);
+            }
+        };
+        differs(Overridable::Fill, node.fill != original.fill);
+        differs(Overridable::Stroke, node.stroke != original.stroke);
+        differs(Overridable::Opacity, node.opacity != original.opacity);
+        differs(Overridable::Visible, node.visible != original.visible);
+        match (&node.kind, &original.kind) {
+            (
+                NodeKind::Text { content, style },
+                NodeKind::Text {
+                    content: main_content,
+                    style: main_style,
+                },
+            ) => {
+                differs(Overridable::Text, content != main_content);
+                differs(Overridable::TextStyle, style != main_style);
+            }
+            (kind, main) => differs(Overridable::Shape, kind != main),
+        }
+        match parent {
+            // An instance always keeps its own place and size.
+            None => differs(
+                Overridable::Layout,
+                node.layout.auto != original.layout.auto,
+            ),
+            Some(parent) => {
+                differs(Overridable::Layout, node.layout != original.layout);
+                // The layout places the layer again; only its size is its own.
+                let placed = parent.auto.is_some() && node.visible && !node.layout.absolute;
+                let far = |a: f64, b: f64| (a - b).abs() > 1e-3;
+                let (a, b) = (node.bounds, original.bounds);
+                differs(
+                    Overridable::Bounds,
+                    far(a.width, b.width)
+                        || far(a.height, b.height)
+                        || (!placed && (far(a.x, b.x) || far(a.y, b.y))),
+                );
+            }
+        }
+        let same_layers = node.children.len() == original.children.len()
+            && node
+                .children
+                .iter()
+                .zip(&original.children)
+                .all(|(copy, main)| {
+                    self.source(copy.id) == Some(main.id)
+                        || (self.is_picture(copy.id) && self.is_picture(main.id))
+                });
+        if same_layers {
+            let layout = node.layout;
+            for (copy, main) in node.children.iter_mut().zip(&original.children) {
+                let overridden = self.link(copy, main, Some(&layout));
+                copy.component = Some(ComponentRole::Copy {
+                    source: main.id,
+                    overridden,
+                });
+            }
+        } else {
+            // Such as another icon in place of the main's: it stays as it is.
+            fn unlink(nodes: &mut [Node]) {
+                for node in nodes {
+                    node.component = None;
+                    unlink(&mut node.children);
+                }
+            }
+            unlink(&mut node.children);
+            own.insert(Overridable::Children);
+        }
+        own
     }
 }
 
@@ -1351,6 +1998,8 @@ mod tests {
                     b: 153,
                     a: 64
                 },
+                align: Default::default(),
+                sides: Default::default(),
             })
         );
     }
@@ -1442,7 +2091,7 @@ mod tests {
         for expected in [
             "nombre se acortó",
             "texto se acortó",
-            "rotación",
+            "rotación no",
             "opacidad se limitó",
             "grosor válido",
             "componentes incompletos",
@@ -1527,6 +2176,10 @@ mod tests {
             source_ids: HashSet::new(),
             instances: Vec::new(),
             styled: Vec::new(),
+            pictures: Pictures::default(),
+            added: Vec::new(),
+            turn: Turn::NONE,
+            placed_by_layout: false,
         };
         for index in 0..MAX_WARNINGS + 3 {
             context.warn("page/node", format!("warning {index}"));

@@ -371,6 +371,7 @@ mod tests {
             kind: if frame {
                 NodeKind::Frame {
                     clips_content: true,
+                    corner_radius: 0.0,
                 }
             } else {
                 NodeKind::Rectangle { corner_radius: 0.0 }

@@ -629,3 +629,28 @@ Compared side by side in the application: the catalog and one product screen.
 Four import warnings that were still only in Spanish now have English.
 
 `scripts\verify.ps1`: exit 0 (302 tests, without the graphics ones).
+
+## 2026-12-22 — A faithful Figma import
+
+The same shop design, with its 10 pictures in a folder beside it.
+
+- The first edit moves 0 layers and changes only the edited one (before,
+  1,016). Instances record their own sizes, places, shapes and swapped layers,
+  and an instance inside another is linked through the outer one.
+- 377 of 377 vectors and 124 of 124 pictures are drawn; corners, one-sided
+  borders and page colors are kept.
+- 2,926 of 2,938 layers are within 1 px of Figma. The other 12 are rotated
+  pictures, placed straight with their real size instead of that of the box
+  around them.
+- A first version gave up 158 auto layouts because Figma counted the border as
+  space. Turned into padding, 139 work as they are and 19 with a fixed size. The
+  18 wrapping ones are left out.
+- Still reported as lost: 17 rotations, 5 layers with effects, 6 long names.
+
+Compared side by side with Figma in a release build: the catalog and a product
+screen, equal except for the fonts, which are not installed here, and an
+underline that the test file does not carry. Files from the REST API itself are
+covered only by small hand-written tests, not by a real download.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (321 tests). A first run stopped because the computer ran out
+of memory while compiling; with `CARGO_BUILD_JOBS=4` it did not.

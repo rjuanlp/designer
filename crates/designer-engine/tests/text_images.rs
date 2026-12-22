@@ -32,6 +32,7 @@ fn image_doc() -> Document {
             add(NodeKind::Image {
                 asset: id,
                 scale_mode: ImageScaleMode::Fill,
+                corner_radius: 0.0,
             }),
         ])
         .unwrap()
@@ -144,7 +145,8 @@ fn image_registration_limits_idempotence_and_undo() {
             session
                 .apply(&[add(NodeKind::Image {
                     asset: id.clone(),
-                    scale_mode: ImageScaleMode::Fit
+                    scale_mode: ImageScaleMode::Fit,
+                    corner_radius: 0.0,
                 })])
                 .is_err()
         );
@@ -154,6 +156,7 @@ fn image_registration_limits_idempotence_and_undo() {
                 add(NodeKind::Image {
                     asset: id,
                     scale_mode: ImageScaleMode::Fit,
+                    corner_radius: 0.0,
                 }),
             ])
             .unwrap();

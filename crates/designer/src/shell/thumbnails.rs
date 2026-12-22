@@ -139,7 +139,7 @@ impl Thumbnail {
                 let mask = item
                     .clips
                     .iter()
-                    .fold(bounds, |mask, clip| mask.intersect(&place(*clip)));
+                    .fold(bounds, |mask, clip| mask.intersect(&place(clip.bounds)));
                 window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
                     self.paint_item(item, place(item.bounds), scale, window, cx);
                 });
@@ -168,12 +168,18 @@ impl Thumbnail {
         let stroke = item
             .stroke_width
             .map(|width| px(((width * scale) as f32).max(0.5)));
+        let side = |shown: bool| stroke.filter(|_| shown).unwrap_or(px(0.0));
         let round = |window: &mut Window, radius: Pixels| match stroke {
             Some(width) => window.paint_quad(gpui::quad(
                 at.dilate(width / 2.0),
                 Corners::all(radius + width / 2.0),
                 transparent_black(),
-                gpui::Edges::all(width),
+                gpui::Edges {
+                    top: side(item.stroke_sides.top),
+                    right: side(item.stroke_sides.right),
+                    bottom: side(item.stroke_sides.bottom),
+                    left: side(item.stroke_sides.left),
+                },
                 color,
                 gpui::BorderStyle::Solid,
             )),
@@ -210,25 +216,29 @@ impl Thumbnail {
                     )
                 };
                 let mut path = builder(stroke);
-                path.move_to(to(data.start));
-                for segment in &data.segments {
-                    match *segment {
-                        PathSegment::LineTo { end } => path.line_to(to(end)),
-                        PathSegment::CubicTo {
-                            control1,
-                            control2,
-                            end,
-                        } => path.cubic_bezier_to(to(end), to(control1), to(control2)),
+                for (start, segments, closed) in data.contours() {
+                    path.move_to(to(start));
+                    for segment in segments {
+                        match *segment {
+                            PathSegment::LineTo { end } => path.line_to(to(end)),
+                            PathSegment::CubicTo {
+                                control1,
+                                control2,
+                                end,
+                            } => path.cubic_bezier_to(to(end), to(control1), to(control2)),
+                        }
                     }
-                }
-                if data.closed {
-                    path.close();
+                    if closed {
+                        path.close();
+                    }
                 }
                 if let Ok(path) = path.build() {
                     window.paint_path(path, color);
                 }
             }
-            Shape::Image { asset, scale_mode } => {
+            Shape::Image {
+                asset, scale_mode, ..
+            } => {
                 let decoded = self
                     .images
                     .get(asset)

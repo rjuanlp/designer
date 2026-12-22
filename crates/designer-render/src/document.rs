@@ -5,6 +5,7 @@
 
 use designer_core::{
     Color, Gradient, GradientKind, Node, NodeId, NodeKind, Page, PathData, PathSegment, Rect,
+    StrokeSides,
 };
 use vello::{
     Scene,
@@ -79,6 +80,8 @@ pub enum Shape {
         asset: designer_core::AssetId,
         /// Cover, contain, or stretch.
         scale_mode: designer_core::ImageScaleMode,
+        /// Corner radius.
+        corner_radius: f64,
     },
     /// A rectangle with one corner radius, in document units.
     Rectangle {
@@ -91,11 +94,20 @@ pub enum Shape {
     Path(PathData),
 }
 
+/// The area a clipping frame lets through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clip {
+    /// Bounds in page coordinates.
+    pub bounds: Rect,
+    /// Corner radius.
+    pub corner_radius: f64,
+}
+
 /// One filled shape in page coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawItem {
     /// Ancestor frame clips in page coordinates, outermost first.
-    pub clips: Vec<Rect>,
+    pub clips: Vec<Clip>,
     /// The node that produced the item.
     pub node: NodeId,
     /// Bounds in page coordinates.
@@ -108,6 +120,8 @@ pub struct DrawItem {
     pub gradient: Option<Gradient>,
     /// Outline width when this item paints a stroke instead of a fill.
     pub stroke_width: Option<f64>,
+    /// Sides that have the stroke, of a rectangle.
+    pub stroke_sides: StrokeSides,
 }
 
 /// Maps page coordinates to target pixels: `pixel = point * scale + offset`.
@@ -162,15 +176,21 @@ impl ViewTransform {
 
 fn shape_of(node: &Node) -> Option<Shape> {
     match &node.kind {
-        NodeKind::Frame { .. } => Some(Shape::Rectangle { corner_radius: 0.0 }),
-        NodeKind::Rectangle { corner_radius } => Some(Shape::Rectangle {
-            corner_radius: *corner_radius,
-        }),
+        NodeKind::Frame { corner_radius, .. } | NodeKind::Rectangle { corner_radius } => {
+            Some(Shape::Rectangle {
+                corner_radius: *corner_radius,
+            })
+        }
         NodeKind::Ellipse => Some(Shape::Ellipse),
         NodeKind::Path { path } => Some(Shape::Path(path.clone())),
-        NodeKind::Image { asset, scale_mode } => Some(Shape::Image {
+        NodeKind::Image {
+            asset,
+            scale_mode,
+            corner_radius,
+        } => Some(Shape::Image {
             asset: asset.clone(),
             scale_mode: *scale_mode,
+            corner_radius: *corner_radius,
         }),
         NodeKind::Text { content, style } => Some(Shape::Text {
             content: content.clone(),
@@ -205,7 +225,7 @@ fn collect(
     node: &Node,
     origin: (f64, f64),
     inherited_opacity: f64,
-    clips: &mut Vec<Rect>,
+    clips: &mut Vec<Clip>,
     items: &mut Vec<DrawItem>,
 ) {
     if !node.visible {
@@ -230,16 +250,21 @@ fn collect(
             fill,
             gradient,
             stroke_width: None,
+            stroke_sides: StrokeSides::default(),
         });
     }
     let clipping = matches!(
         node.kind,
         NodeKind::Frame {
-            clips_content: true
+            clips_content: true,
+            ..
         }
     );
     if clipping {
-        clips.push(bounds);
+        clips.push(Clip {
+            bounds,
+            corner_radius: node.kind.corner_radius().unwrap_or(0.0),
+        });
     }
     for child in &node.children {
         collect(child, (bounds.x, bounds.y), opacity, clips, items);
@@ -252,20 +277,83 @@ fn collect(
         && !matches!(shape, Shape::Text { .. })
         && let Some(fill) = fill_with_opacity(stroke.color, opacity)
     {
+        let (shape, bounds) = stroked(shape, bounds, &stroke);
         items.push(DrawItem {
             clips: clips.clone(),
             node: node.id,
             bounds,
-            shape: if matches!(shape, Shape::Image { .. }) {
-                Shape::Rectangle { corner_radius: 0.0 }
-            } else {
-                shape
-            },
+            shape,
             fill,
             gradient: None,
             stroke_width: Some(stroke.width),
+            stroke_sides: stroke.sides,
         });
     }
+}
+
+/// The outline a stroke follows: the shape's, moved in or out by the alignment.
+fn stroked(shape: Shape, bounds: Rect, stroke: &designer_core::Stroke) -> (Shape, Rect) {
+    let shape = match shape {
+        Shape::Image { corner_radius, .. } => Shape::Rectangle { corner_radius },
+        shape => shape,
+    };
+    // Never past the middle of a thin shape.
+    let offset = stroke
+        .align
+        .offset(stroke.width)
+        .max(-bounds.width.min(bounds.height) / 2.0);
+    if offset == 0.0 || matches!(shape, Shape::Path(_)) {
+        return (shape, bounds);
+    }
+    let bounds = Rect::new(
+        bounds.x - offset,
+        bounds.y - offset,
+        bounds.width + 2.0 * offset,
+        bounds.height + 2.0 * offset,
+    );
+    let shape = match shape {
+        Shape::Rectangle { corner_radius } if corner_radius > 0.0 => Shape::Rectangle {
+            corner_radius: (corner_radius + offset).max(0.0),
+        },
+        shape => shape,
+    };
+    (shape, bounds)
+}
+
+/// The lines of a rectangle's stroke on only some of its sides. A rounded
+/// corner is drawn when both of its sides are.
+fn side_lines(bounds: Rect, radius: f64, sides: StrokeSides) -> BezPath {
+    /// Distance of the control points that make a quarter of a circle.
+    const ROUND: f64 = 0.552_284_749_830_793_6;
+    let (x0, y0) = (bounds.x, bounds.y);
+    let (x1, y1) = (x0 + bounds.width, y0 + bounds.height);
+    let r = radius.min(bounds.width.min(bounds.height) / 2.0).max(0.0);
+    // Clockwise from the top: whether it shows, its ends and the corner after.
+    let ring = [
+        (sides.top, (x0 + r, y0), (x1 - r, y0), (x1, y0)),
+        (sides.right, (x1, y0 + r), (x1, y1 - r), (x1, y1)),
+        (sides.bottom, (x1 - r, y1), (x0 + r, y1), (x0, y1)),
+        (sides.left, (x0, y1 - r), (x0, y0 + r), (x0, y0)),
+    ];
+    let mut path = BezPath::new();
+    for (index, (shown, from, to, corner)) in ring.iter().enumerate() {
+        if !shown {
+            continue;
+        }
+        path.move_to(*from);
+        path.line_to(*to);
+        let (next_shown, next, ..) = ring[(index + 1) % 4];
+        if next_shown && r > 0.0 {
+            let toward = |end: (f64, f64)| {
+                (
+                    end.0 + (corner.0 - end.0) * ROUND,
+                    end.1 + (corner.1 - end.1) * ROUND,
+                )
+            };
+            path.curve_to(toward(*to), toward(next), next);
+        }
+    }
+    path
 }
 
 /// Visible, filled shapes of a page in paint order (later items on top).
@@ -305,19 +393,21 @@ fn vello_path(path: &PathData, bounds: Rect) -> BezPath {
         )
     };
     let mut result = BezPath::new();
-    result.move_to(point(path.start));
-    for segment in &path.segments {
-        match *segment {
-            PathSegment::LineTo { end } => result.line_to(point(end)),
-            PathSegment::CubicTo {
-                control1,
-                control2,
-                end,
-            } => result.curve_to(point(control1), point(control2), point(end)),
+    for (start, segments, closed) in path.contours() {
+        result.move_to(point(start));
+        for segment in segments {
+            match *segment {
+                PathSegment::LineTo { end } => result.line_to(point(end)),
+                PathSegment::CubicTo {
+                    control1,
+                    control2,
+                    end,
+                } => result.curve_to(point(control1), point(control2), point(end)),
+            }
         }
-    }
-    if path.closed {
-        result.close_path();
+        if closed {
+            result.close_path();
+        }
     }
     result
 }
@@ -330,10 +420,13 @@ fn outline(shape: &Shape, bounds: Rect) -> BezPath {
         height,
     } = bounds;
     match shape {
-        Shape::Image { .. } | Shape::Text { .. } => {
+        Shape::Text { .. } => vello::kurbo::Rect::new(x, y, x + width, y + height).to_path(0.01),
+        Shape::Rectangle { corner_radius } | Shape::Image { corner_radius, .. }
+            if *corner_radius == 0.0 =>
+        {
             vello::kurbo::Rect::new(x, y, x + width, y + height).to_path(0.01)
         }
-        Shape::Rectangle { corner_radius } => {
+        Shape::Rectangle { corner_radius } | Shape::Image { corner_radius, .. } => {
             RoundedRect::new(x, y, x + width, y + height, *corner_radius).to_path(0.01)
         }
         Shape::Ellipse => Ellipse::new(
@@ -346,8 +439,24 @@ fn outline(shape: &Shape, bounds: Rect) -> BezPath {
     }
 }
 
-fn outline_hit(shape: &Shape, bounds: Rect, x: f64, y: f64, radius: f64) -> bool {
-    let path = outline(shape, bounds);
+/// The outline a stroke is drawn on, already moved by its alignment.
+fn stroke_outline(shape: &Shape, bounds: Rect, sides: StrokeSides) -> BezPath {
+    match shape {
+        Shape::Rectangle { corner_radius } if !sides.is_all() => {
+            side_lines(bounds, *corner_radius, sides)
+        }
+        _ => outline(shape, bounds),
+    }
+}
+
+fn shape_rule(shape: &Shape) -> Fill {
+    match shape {
+        Shape::Path(path) if path.even_odd => Fill::EvenOdd,
+        _ => Fill::NonZero,
+    }
+}
+
+fn outline_hit(path: &BezPath, x: f64, y: f64, radius: f64) -> bool {
     let point = Point::new(x, y);
     let mut start = Point::ZERO;
     let mut previous = Point::ZERO;
@@ -393,75 +502,15 @@ fn contains(shape: &Shape, bounds: Rect, x: f64, y: f64) -> bool {
             let dy = (y - bounds.y - radius_y) / radius_y;
             dx * dx + dy * dy <= 1.0
         }
-        Shape::Path(path) => path_contains(path, bounds, x, y),
-    }
-}
-
-fn path_contains(path: &PathData, bounds: Rect, x: f64, y: f64) -> bool {
-    let mut points = vec![(
-        bounds.x + path.start.x * bounds.width,
-        bounds.y + path.start.y * bounds.height,
-    )];
-    let mut current = points[0];
-    for segment in &path.segments {
-        match *segment {
-            PathSegment::LineTo { end } => {
-                current = (
-                    bounds.x + end.x * bounds.width,
-                    bounds.y + end.y * bounds.height,
-                );
-                points.push(current);
-            }
-            PathSegment::CubicTo {
-                control1,
-                control2,
-                end,
-            } => {
-                let control1 = (
-                    bounds.x + control1.x * bounds.width,
-                    bounds.y + control1.y * bounds.height,
-                );
-                let control2 = (
-                    bounds.x + control2.x * bounds.width,
-                    bounds.y + control2.y * bounds.height,
-                );
-                let end = (
-                    bounds.x + end.x * bounds.width,
-                    bounds.y + end.y * bounds.height,
-                );
-                let start = current;
-                for step in 1..=16 {
-                    let t = f64::from(step) / 16.0;
-                    let inverse = 1.0 - t;
-                    points.push((
-                        inverse.powi(3) * start.0
-                            + 3.0 * inverse.powi(2) * t * control1.0
-                            + 3.0 * inverse * t.powi(2) * control2.0
-                            + t.powi(3) * end.0,
-                        inverse.powi(3) * start.1
-                            + 3.0 * inverse.powi(2) * t * control1.1
-                            + 3.0 * inverse * t.powi(2) * control2.1
-                            + t.powi(3) * end.1,
-                    ));
-                }
-                current = end;
+        Shape::Path(path) => {
+            let point = Point::new(x, y);
+            let path = vello_path(path, bounds);
+            match shape_rule(shape) {
+                Fill::EvenOdd => path.winding(point) % 2 != 0,
+                Fill::NonZero => path.winding(point) != 0,
             }
         }
     }
-    let mut winding = 0_i32;
-    for index in 0..points.len() {
-        let (x1, y1) = points[index];
-        let (x2, y2) = points[(index + 1) % points.len()];
-        let is_left = (x2 - x1) * (y - y1) - (x - x1) * (y2 - y1);
-        if y1 <= y {
-            if y2 > y && is_left > 0.0 {
-                winding += 1;
-            }
-        } else if y2 <= y && is_left < 0.0 {
-            winding -= 1;
-        }
-    }
-    winding != 0
 }
 
 fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) -> Option<NodeId> {
@@ -476,8 +525,11 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
     let stroke_hit = shape_of(node).is_some_and(|shape| {
         !matches!(shape, Shape::Text { .. })
             && node.stroke.is_some_and(|stroke| {
-                fill_with_opacity(stroke.color, opacity).is_some()
-                    && outline_hit(&shape, bounds, x, y, stroke.width / 2.0)
+                fill_with_opacity(stroke.color, opacity).is_some() && {
+                    let (shape, bounds) = stroked(shape, bounds, &stroke);
+                    let outline = stroke_outline(&shape, bounds, stroke.sides);
+                    outline_hit(&outline, x, y, stroke.width / 2.0)
+                }
             })
     });
     // The border is painted over children and outside the frame's own clip.
@@ -487,7 +539,8 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
     let clipped = matches!(
         node.kind,
         NodeKind::Frame {
-            clips_content: true
+            clips_content: true,
+            ..
         }
     ) && !contains(&Shape::Rectangle { corner_radius: 0.0 }, bounds, x, y);
     let child = if clipped {
@@ -668,7 +721,7 @@ pub fn items_scene(
     let transform = view.affine();
     // Consecutive items share their open clips. Opening every ancestor again for
     // each item overflowed the GPU buffers and left large pages blank.
-    let mut open: Vec<Rect> = Vec::new();
+    let mut open: Vec<Clip> = Vec::new();
     for item in items {
         let shared = open
             .iter()
@@ -682,19 +735,38 @@ pub fn items_scene(
             scene.push_clip_layer(
                 Fill::NonZero,
                 transform,
-                &vello::kurbo::Rect::new(clip.x, clip.y, clip.x + clip.width, clip.y + clip.height),
+                &outline(
+                    &Shape::Rectangle {
+                        corner_radius: clip.corner_radius,
+                    },
+                    clip.bounds,
+                ),
             );
             open.push(*clip);
         }
-        let outline = outline(&item.shape, item.bounds);
+        let outline = if item.stroke_width.is_some() {
+            stroke_outline(&item.shape, item.bounds, item.stroke_sides)
+        } else {
+            outline(&item.shape, item.bounds)
+        };
         if let Some(width) = item.stroke_width {
             // Round joins everywhere and round caps on open paths.
             let mut stroke = Stroke::new(width).with_join(Join::Round);
-            if matches!(&item.shape, Shape::Path(path) if !path.closed) {
-                stroke = stroke.with_caps(Cap::Round);
+            match &item.shape {
+                Shape::Path(path) if path.contours().any(|(.., closed)| !closed) => {
+                    stroke = stroke.with_caps(Cap::Round);
+                }
+                // Sharp corners where two of the sides meet.
+                Shape::Rectangle { corner_radius } if *corner_radius == 0.0 => {
+                    stroke = stroke.with_caps(Cap::Square);
+                }
+                _ => {}
             }
             scene.stroke(&stroke, transform, color(item.fill), None, &outline);
-        } else if let Shape::Image { asset, scale_mode } = &item.shape {
+        } else if let Shape::Image {
+            asset, scale_mode, ..
+        } = &item.shape
+        {
             scene.push_layer(
                 Fill::NonZero,
                 peniko::BlendMode::default(),
@@ -752,7 +824,8 @@ pub fn items_scene(
             );
         } else {
             let (brush, brush_transform) = brush(item, item.bounds, context);
-            scene.fill(Fill::NonZero, transform, &brush, brush_transform, &outline);
+            let rule = shape_rule(&item.shape);
+            scene.fill(rule, transform, &brush, brush_transform, &outline);
         }
     }
     for _ in open {

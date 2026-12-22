@@ -165,6 +165,7 @@ fn card(id: &mut impl FnMut() -> NodeId, index: usize, (x, y): (f64, f64)) -> No
         format!("Tarjeta {number}"),
         NodeKind::Frame {
             clips_content: true,
+            corner_radius: 0.0,
         },
         Rect::new(x, y, CARD.0, CARD.1),
         Some(PAPER),
@@ -172,6 +173,8 @@ fn card(id: &mut impl FnMut() -> NodeId, index: usize, (x, y): (f64, f64)) -> No
     frame.stroke = Some(Stroke {
         color: SOFT,
         width: 1.0,
+        align: Default::default(),
+        sides: Default::default(),
     });
     let mut outline = layer(
         id(),
@@ -183,6 +186,8 @@ fn card(id: &mut impl FnMut() -> NodeId, index: usize, (x, y): (f64, f64)) -> No
     outline.stroke = Some(Stroke {
         color: ACCENT,
         width: 2.0,
+        align: Default::default(),
+        sides: Default::default(),
     });
     frame.children = vec![
         layer(

@@ -275,6 +275,79 @@ pub(crate) fn resolve(nodes: &mut [Node]) -> bool {
     changed
 }
 
+/// What a frame lost for its layers to stay where they were.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutLoss {
+    /// Its size no longer follows its content.
+    Hug,
+    /// It has no auto layout.
+    Auto,
+}
+
+/// Adapt the auto layouts that would move or resize a layer by more than
+/// `tolerance`, so everything stays where it is. Returns the frames that lost
+/// something.
+///
+/// For documents that come from another program, whose layout may follow
+/// rules this one does not have. Two are translated: a border that takes
+/// space becomes padding, and a frame with a least size gets a fixed one.
+pub fn keep_placed(nodes: &mut [Node], tolerance: f64) -> Vec<(crate::NodeId, LayoutLoss)> {
+    let mut changed = Vec::new();
+    for node in nodes {
+        changed.extend(keep_placed(&mut node.children, tolerance));
+        let Some(auto) = node.layout.auto else {
+            continue;
+        };
+        let bordered = AutoLayout {
+            padding: node.stroke.map_or(auto.padding, |stroke| {
+                let side = |shown: bool| if shown { stroke.width } else { 0.0 };
+                Padding {
+                    top: auto.padding.top + side(stroke.sides.top),
+                    right: auto.padding.right + side(stroke.sides.right),
+                    bottom: auto.padding.bottom + side(stroke.sides.bottom),
+                    left: auto.padding.left + side(stroke.sides.left),
+                }
+            }),
+            ..auto
+        };
+        let fits = [(true, true), (false, true), (true, false), (false, false)]
+            .iter()
+            .flat_map(|(width, height)| {
+                [auto, bordered].map(|auto| AutoLayout {
+                    hug_width: auto.hug_width && *width,
+                    hug_height: auto.hug_height && *height,
+                    ..auto
+                })
+            })
+            .find(|auto| stays(node, *auto, tolerance));
+        let loss = match fits {
+            None => Some(LayoutLoss::Auto),
+            Some(fits) => ((fits.hug_width, fits.hug_height) != (auto.hug_width, auto.hug_height))
+                .then_some(LayoutLoss::Hug),
+        };
+        node.layout.auto = fits;
+        changed.extend(loss.map(|loss| (node.id, loss)));
+    }
+    changed
+}
+
+/// Whether a layout leaves a frame and its layers where they are.
+fn stays(frame: &Node, auto: AutoLayout, tolerance: f64) -> bool {
+    let mut placed = frame.clone();
+    place(&mut placed, auto);
+    let near = |a: &Rect, b: &Rect| {
+        [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height]
+            .iter()
+            .all(|difference| difference.abs() <= tolerance)
+    };
+    near(&placed.bounds, &frame.bounds)
+        && placed
+            .children
+            .iter()
+            .zip(&frame.children)
+            .all(|(a, b)| near(&a.bounds, &b.bounds))
+}
+
 /// Lay out one frame's children. Returns whether anything moved.
 fn place(frame: &mut Node, auto: AutoLayout) -> bool {
     let horizontal = auto.direction == LayoutDirection::Horizontal;
@@ -446,6 +519,7 @@ mod tests {
             1,
             NodeKind::Frame {
                 clips_content: false,
+                corner_radius: 0.0,
             },
             Rect::new(100.0, 100.0, w, h),
             children,
@@ -521,6 +595,7 @@ mod tests {
             1,
             NodeKind::Frame {
                 clips_content: false,
+                corner_radius: 0.0,
             },
             Rect::new(0.0, 0.0, 100.0, 100.0),
             vec![
@@ -550,9 +625,45 @@ mod tests {
     }
 
     #[test]
+    fn foreign_layouts_are_adapted_to_keep_every_place() {
+        let auto = AutoLayout {
+            padding: Padding::all(10.0),
+            ..AutoLayout::default()
+        };
+        // 1 of border on each side: 22 + 30 wide.
+        let mut bordered = frame(vec![rect(2, 30.0, 10.0)], auto, 52.0, 32.0);
+        bordered.children[0].bounds = Rect::new(11.0, 11.0, 30.0, 10.0);
+        bordered.stroke = Some(crate::Stroke {
+            color: crate::Color::rgb(0, 0, 0),
+            width: 1.0,
+            align: Default::default(),
+            sides: Default::default(),
+        });
+        // Never narrower than 80.
+        let mut wide = frame(vec![rect(4, 30.0, 10.0)], auto, 80.0, 30.0);
+        wide.id = NodeId(3);
+        wide.children[0].bounds = Rect::new(10.0, 10.0, 30.0, 10.0);
+        let mut odd = wide.clone();
+        odd.id = NodeId(5);
+        odd.children[0].bounds.x = 25.0;
+        let mut nodes = vec![bordered, wide, odd];
+        let before = nodes.clone();
+        assert_eq!(
+            keep_placed(&mut nodes, 0.5),
+            [(NodeId(3), LayoutLoss::Hug), (NodeId(5), LayoutLoss::Auto)]
+        );
+        assert_eq!(nodes[0].layout.auto.unwrap().padding, Padding::all(11.0));
+        let kept = nodes[1].layout.auto.unwrap();
+        assert!(!kept.hug_width && kept.hug_height);
+        assert!(!resolve(&mut nodes));
+        assert_eq!(nodes[1].children, before[1].children);
+    }
+
+    #[test]
     fn layout_settings_are_validated_and_serialized_compactly() {
         let frame_kind = NodeKind::Frame {
             clips_content: false,
+            corner_radius: 0.0,
         };
         let mut layout = NodeLayout {
             auto: Some(AutoLayout::default()),
