@@ -780,3 +780,9 @@ went from 24.3 and 24.9 ms to 25.8 and 25.7 ms: about 4 % slower.
 
 Not covered: effects cannot be animated, spread does nothing on text, vectors
 and groups, and miniatures only show the shadows of opaque boxes.
+
+After the user tried it: strong blurs showed the few pixels they are made of.
+They are now enlarged on the GPU along a curve (cubic B-spline) to at least 24
+pixels per deviation, with less than one level of noise against bands. A GPU
+test measures how sharply the slope turns: 2.0 before, 0.9 after. The numbers
+of effects can be dragged by their name like the other properties.

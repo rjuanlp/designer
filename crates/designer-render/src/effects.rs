@@ -18,6 +18,9 @@ use crate::document::{
 
 /// Deviation, in pixels, that blurred pictures are drawn for.
 const DEVIATION: f64 = 6.0;
+/// Deviation, in pixels, of a finished picture. It is stretched to the screen
+/// with straight lines between pixels, and with fewer the pixels would show.
+const FINISHED_DEVIATION: f64 = 24.0;
 /// Longest side of a picture, in pixels.
 const MAX_SIDE: f64 = 2048.0;
 /// Most see-through layers that blur each other, one over another.
@@ -81,10 +84,16 @@ impl Picture {
         let view = view.clamp(1.0 / 64.0, 64.0).log2().ceil().exp2();
         let longest = |area: Rect| area.width.max(area.height).max(1.0);
         let sharp = view.min(MAX_SIDE / longest(self.area));
+        let up_to = |deviation: f64| deviation / self.deviation.max(1e-6);
         let blurred = view
             .min(MAX_SIDE / longest(self.source))
-            .min(DEVIATION / self.deviation.max(1e-6));
-        (blurred, if self.is_sharp() { sharp } else { blurred })
+            .min(up_to(DEVIATION));
+        let finished = if self.is_sharp() {
+            sharp
+        } else {
+            sharp.min(up_to(FINISHED_DEVIATION))
+        };
+        (blurred, finished)
     }
 }
 
@@ -535,6 +544,38 @@ fn blur(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(blurred, at, sum / total);
 }
 
+// The input at a place, following a curve between its pixels when they are
+// larger than those of the output.
+fn curved(place: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(source));
+    if job.scale.x * size.x > 0.75 {
+        return textureSampleLevel(source, smooth_sampler, place, 0.0);
+    }
+    let at = place * size - 0.5;
+    let base = floor(at);
+    let t = at - base;
+    let s = 1.0 - t;
+    // Weights of a cubic B-spline, two by two, as the sampler blends pairs.
+    let w0 = s * s * s / 6.0;
+    let w1 = (4.0 - 6.0 * t * t + 3.0 * t * t * t) / 6.0;
+    let w3 = t * t * t / 6.0;
+    let w2 = 1.0 - w0 - w1 - w3;
+    let low = w0 + w1;
+    let high = w2 + w3;
+    let a = (base - 0.5 + w1 / low) / size;
+    let b = (base + 1.5 + w3 / high) / size;
+    return low.y * (low.x * textureSampleLevel(source, smooth_sampler, a, 0.0)
+            + high.x * textureSampleLevel(source, smooth_sampler, vec2<f32>(b.x, a.y), 0.0))
+        + high.y * (low.x * textureSampleLevel(source, smooth_sampler, vec2<f32>(a.x, b.y), 0.0)
+            + high.x * textureSampleLevel(source, smooth_sampler, b, 0.0));
+}
+
+// Less than one level of noise, so that slow changes do not show as bands.
+fn grain(at: vec2<u32>) -> f32 {
+    let dotted = dot(vec2<f32>(at), vec2<f32>(0.06711056, 0.00583715));
+    return (fract(52.9829189 * fract(dotted)) - 0.5) / 255.0;
+}
+
 @compute @workgroup_size(8, 8)
 fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(finished);
@@ -542,7 +583,7 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let place = (vec2<f32>(id.xy) + 0.5) * job.scale + job.shift;
-    let found = textureSampleLevel(source, smooth_sampler, place, 0.0);
+    let found = curved(place);
     var color = vec4<f32>(found.rgb / max(found.a, 0.0001), found.a);
     if job.finish != 0u {
         var alpha = found.a;
@@ -557,6 +598,13 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
         color = vec4<f32>(job.color.rgb, job.color.a * alpha);
+    }
+    let noise = grain(id.xy);
+    if color.a > 0.001 && color.a < 0.999 {
+        color.a += noise;
+    }
+    if job.finish == 0u {
+        color = vec4<f32>(color.rgb + noise, color.a);
     }
     textureStore(finished, vec2<i32>(id.xy), color);
 }

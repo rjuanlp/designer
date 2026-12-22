@@ -644,6 +644,17 @@ pub(crate) fn numeric_value(field: Field, node: &Node) -> Option<(f64, bool)> {
     value.is_finite().then_some((value, false))
 }
 
+/// How much each unit of a drag counts.
+pub(crate) fn scrub_step(shift: bool, alt: bool) -> f64 {
+    if shift {
+        10.0
+    } else if alt {
+        0.1
+    } else {
+        1.0
+    }
+}
+
 /// The value after adjusting `start` by `delta` units: Shift multiplies the
 /// step by 10 and Alt divides it by 10. The result is clamped to what the
 /// field accepts and rounded to its precision.
@@ -655,14 +666,7 @@ pub(crate) fn adjusted_value(
     shift: bool,
     alt: bool,
 ) -> f64 {
-    let step = if shift {
-        10.0
-    } else if alt {
-        0.1
-    } else {
-        1.0
-    };
-    let value = start + delta * step;
+    let value = start + delta * scrub_step(shift, alt);
     let (min, max) = match field {
         Field::Width | Field::Height | Field::Radius | Field::Padding => (0.0, f64::MAX),
         Field::Opacity => (0.0, 100.0),

@@ -1123,3 +1123,57 @@ fn a_hole_in_a_path_lets_the_click_through() {
     assert_eq!(hit_test(&p, 5.0, 5.0), Some(NodeId(1)));
     assert_eq!(hit_test(&p, 20.0, 20.0), None);
 }
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn strong_blurs_do_not_show_their_pixels() {
+    use designer_core::{Effect, EffectKind};
+    let mut bar = node(
+        1,
+        NodeKind::Rectangle { corner_radius: 0.0 },
+        Rect::new(128.0, -500.0, 1000.0, 1000.0),
+        vec![],
+    );
+    bar.fill = Some(Color::rgb(0, 0, 0));
+    let mut pane = node(
+        2,
+        NodeKind::Rectangle { corner_radius: 0.0 },
+        Rect::new(-40.0, -40.0, 400.0, 300.0),
+        vec![],
+    );
+    pane.fill = Some(Color {
+        a: 0,
+        ..Color::rgb(0, 0, 0)
+    });
+    pane.effects = vec![Effect {
+        blur: 80.0,
+        ..Effect::new(EffectKind::BackgroundBlur)
+    }];
+    let mut page = page(vec![bar, pane]);
+    page.background = Color::rgb(255, 255, 255);
+    let pixels = render_effects(&page, 1.0);
+    let row: Vec<f64> = (0..256)
+        .map(|x| {
+            (32..96)
+                .map(|y| f64::from(gray(&pixels, x, y)))
+                .sum::<f64>()
+                / 64.0
+        })
+        .collect();
+    // The integral of the bell curve, added up in small steps.
+    let bell = |x: f64| (-0.5 * (x / 40.0).powi(2)).exp() / (40.0 * std::f64::consts::TAU.sqrt());
+    let mut covered = (-200..0).map(|x| bell(f64::from(x) - 127.5)).sum::<f64>();
+    let mut worst = (0, 0.0);
+    for (x, value) in row.iter().enumerate() {
+        covered += bell(x as f64 + 0.5 - 128.0);
+        let off = (value - 255.0 * (1.0 - covered)).abs();
+        if off > worst.1 {
+            worst = (x, off);
+        }
+    }
+    // Every change of slope is as gradual as in the curve.
+    let bend = (2..254)
+        .map(|x| (row[x - 2] - 2.0 * row[x] + row[x + 2]).abs())
+        .fold(0.0, f64::max);
+    assert!(worst.1 < 3.0 && bend < 1.2, "{worst:?} {bend}");
+}

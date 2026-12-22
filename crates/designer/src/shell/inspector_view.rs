@@ -125,7 +125,7 @@ impl Field {
 /// the pointer travels [`inspector::SCRUB_THRESHOLD`].
 #[derive(Clone)]
 pub(super) struct Scrub {
-    field: Field,
+    what: Scrubbed,
     page: PageId,
     state: Option<PrototypeStateId>,
     origin_x: f32,
@@ -135,6 +135,14 @@ pub(super) struct Scrub {
     active: bool,
     /// The pointer since the last frame, with Shift and Alt.
     pointer: Option<(f32, bool, bool)>,
+}
+
+/// The number a drag changes.
+#[derive(Clone, Copy)]
+enum Scrubbed {
+    Field(Field),
+    /// One of an effect of the first layer, by its place in the list.
+    Effect(usize, effects_view::Part),
 }
 
 /// The layers the fields edit, the main one first, in one prototype state.
@@ -307,7 +315,7 @@ impl Shell {
         }
         if inspector::numeric_value(field, &node).is_some() {
             self.scrub = Some(Scrub {
-                field,
+                what: Scrubbed::Field(field),
                 page: self.page,
                 state: self.edit_state(),
                 origin_x: x,
@@ -316,6 +324,26 @@ impl Shell {
                 pointer: None,
             });
         }
+    }
+
+    /// Start dragging a number of an effect.
+    pub(super) fn scrub_effect(
+        &mut self,
+        id: NodeId,
+        index: usize,
+        part: effects_view::Part,
+        x: f32,
+    ) {
+        let nodes = self.edited_with(id);
+        self.scrub = Some(Scrub {
+            what: Scrubbed::Effect(index, part),
+            page: self.page,
+            state: None,
+            origin_x: x,
+            starts: self.effect_values(id, &nodes, index, part),
+            active: false,
+            pointer: None,
+        });
     }
 
     /// The operations the scrub stands for with the pointer at `x`.
@@ -327,8 +355,21 @@ impl Shell {
         alt: bool,
     ) -> Option<Vec<Operation>> {
         let delta = f64::from(x - scrub.origin_x).round();
-        let values = inspector::adjusted_texts(scrub.field, &scrub.starts, delta, shift, alt);
-        self.values_operations((scrub.page, scrub.state), scrub.field, &values, false)
+        let field = match scrub.what {
+            Scrubbed::Field(field) => field,
+            Scrubbed::Effect(index, part) => {
+                let page = self.session.document().page(scrub.page)?;
+                let step = inspector::scrub_step(shift, alt);
+                return Some(effects_view::scrubbed(
+                    page,
+                    &scrub.starts,
+                    (index, part),
+                    delta * step,
+                ));
+            }
+        };
+        let values = inspector::adjusted_texts(field, &scrub.starts, delta, shift, alt);
+        self.values_operations((scrub.page, scrub.state), field, &values, false)
             .ok()
     }
 
@@ -404,8 +445,14 @@ impl Shell {
             {
                 self.status = Some(strings::change_failed(&error).into());
             }
-        } else if let Some((_, view)) = self.fields.iter().find(|(f, _)| *f == scrub.field) {
-            window.focus(&view.read(cx).focus);
+        } else {
+            let view = match scrub.what {
+                Scrubbed::Field(field) => self.field_view(field),
+                Scrubbed::Effect(index, part) => self.effect_view(index, part),
+            };
+            if let Some(view) = view {
+                window.focus(&view.read(cx).focus);
+            }
         }
         self.redraw(cx);
         true

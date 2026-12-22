@@ -105,6 +105,29 @@ pub(super) fn operations(
         .collect()
 }
 
+/// The operations that move a number of an effect away from where it was in
+/// each layer, within what the document accepts.
+pub(super) fn scrubbed(
+    page: &Page,
+    starts: &[(NodeId, f64, bool)],
+    (index, part): (usize, Part),
+    delta: f64,
+) -> Vec<Operation> {
+    use designer_core::effects::{MAX_BLUR, MAX_SHADOW_REACH};
+    let most = match part {
+        Part::Blur => MAX_BLUR,
+        _ => MAX_SHADOW_REACH,
+    };
+    let start_of = |id| starts.iter().find(|(node, ..)| *node == id);
+    let nodes: Vec<NodeId> = starts.iter().map(|(id, ..)| *id).collect();
+    operations(page, &nodes, |node, effects| {
+        if let (Some((_, start, _)), Some(effect)) = (start_of(node.id), effects.get_mut(index)) {
+            let value = ((start + delta) * 100.0).round() / 100.0;
+            part.set(effect, value.clamp(-most, most));
+        }
+    })
+}
+
 /// Change one effect in every list that has one of its kind there.
 pub(super) fn at(
     index: usize,
@@ -126,6 +149,30 @@ impl Shell {
     fn effect(&self, id: NodeId, index: usize) -> Option<Effect> {
         let node = self.current_page()?.node(id)?;
         node.effects.get(index).copied()
+    }
+
+    /// The number of an effect in every layer that has one of its kind there.
+    pub(super) fn effect_values(
+        &self,
+        id: NodeId,
+        nodes: &[NodeId],
+        index: usize,
+        part: Part,
+    ) -> Vec<(NodeId, f64, bool)> {
+        let Some(kind) = self.effect(id, index).map(|effect| effect.kind) else {
+            return Vec::new();
+        };
+        nodes
+            .iter()
+            .filter_map(|node| {
+                let effect = self.effect(*node, index)?;
+                (effect.kind == kind).then(|| (*node, part.get(&effect), false))
+            })
+            .collect()
+    }
+
+    pub(super) fn effect_view(&self, index: usize, part: Part) -> Option<gpui::Entity<FieldView>> {
+        self.effect_fields.fields.get(&(index, part)).cloned()
     }
 
     fn change_effects(
@@ -388,6 +435,7 @@ impl Shell {
             };
             div().relative().flex_1().min_w_0().child(value).child(
                 muted(part.label(), palette)
+                    .id(("scrub-effect", index * 4 + part as usize))
                     .absolute()
                     .left(px(metrics::SPACE_S))
                     // Shares its baseline with the larger text of the value.
@@ -395,7 +443,20 @@ impl Shell {
                     .h_full()
                     .flex()
                     .items_center()
-                    .text_size(px(metrics::TEXT_S)),
+                    .text_size(px(metrics::TEXT_S))
+                    .when(enabled, |this| {
+                        this.occlude()
+                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                            .hover(|style| style.text_color(rgb(palette.text)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    this.scrub_effect(id, index, part, event.position.x.into());
+                                }),
+                            )
+                    }),
             )
         };
         div()
@@ -468,6 +529,14 @@ mod tests {
             Part::Blur.set(effect, -3.0)
         })(node, &mut effects);
         assert_eq!(effects[0].blur, 0.0);
+        let (document, _) = document.transact(&added).expect("valid");
+        let page = &document.pages[0];
+        let moved = |delta| scrubbed(page, &[(node.id, 8.0, false)], (0, Part::Blur), delta);
+        for (delta, blur) in [(5.0, 13.0), (-20.0, 0.0), (1e6, 1000.0)] {
+            let (after, _) = document.transact(&moved(delta)).expect("valid");
+            assert_eq!(after.pages[0].nodes[0].effects[0].blur, blur);
+        }
+        assert!(moved(0.0).is_empty());
         at(4, EffectKind::LayerBlur, |effect| effect.blur = 9.0)(node, &mut effects);
         assert_eq!(effects.len(), 1);
     }
