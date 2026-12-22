@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Start in about 0.6 s instead of 13 to 17 s in the release build: the GPU and
+  its shaders are prepared away from the interface thread, and only for the
+  antialiasing mode in use. The canvas follows about 4 s after launch.
+- Show the zoom level as soon as the canvas appears, and stop starting UI
+  Automation from triggering a nested paint (`RefCell already borrowed`).
 - Add strokes to every drawable layer, a pen tool with on-canvas anchor and
   handle editing, shape conversion to paths, shape keys in the timeline and an
   editable cubic-bezier easing curve. Write `.dsg` schema 5.

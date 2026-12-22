@@ -436,6 +436,17 @@ impl Shell {
             }
         })
         .detach();
+        let gpu = cx
+            .background_executor()
+            .spawn(async { crate::canvas::prepare_gpu() });
+        cx.spawn(async move |this, cx| {
+            let gpu = gpu.await;
+            let _ = this.update(cx, |this, cx| {
+                this.canvas.borrow_mut().set_gpu(gpu);
+                cx.notify();
+            });
+        })
+        .detach();
         let shell = Self {
             benchmark,
             session,
@@ -2815,6 +2826,11 @@ impl Shell {
                 muted(error.to_owned(), palette).into_any_element(),
             ]));
         }
+        if self.canvas.borrow().preparing() {
+            return panel.child(centered(vec![
+                muted(strings::CANVAS_PREPARING, palette).into_any_element(),
+            ]));
+        }
         let Some(page) = (if self.screen == Screen::Preview {
             self.preview_page_at(Instant::now())
         } else {
@@ -2876,13 +2892,14 @@ impl Shell {
                     Err(error) => {
                         log::error!("Canvas rendering failed: {error:#}");
                         // Render again so the panel shows the stored error.
-                        window.refresh();
+                        // A refresh requested while drawing is ignored.
+                        window.request_animation_frame();
                     }
                 }
                 // The tool bar shows the zoom, which a first or refitted
                 // frame has just decided.
                 if host.zoom() != zoom_before {
-                    window.refresh();
+                    window.request_animation_frame();
                 }
             },
         )
@@ -3433,6 +3450,7 @@ impl Shell {
         let host = self.canvas.borrow();
         let adapter = match (host.adapter(), host.error()) {
             (Some(name), _) => div().child(name.to_owned()),
+            (None, None) => muted(strings::CANVAS_PREPARING, palette),
             (None, error) => div()
                 .flex()
                 .flex_col()

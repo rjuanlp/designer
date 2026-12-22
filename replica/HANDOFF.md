@@ -94,12 +94,13 @@ Commits posteriores (`4c7bcfe`, `5613885` y el arreglo del temporizador):
 
 Problemas abiertos conocidos:
 
-1. `[ERROR] RefCell already borrowed` al arrancar (ya en `main`). Además, el
-   primer fotograma queda vacío hasta el primer evento de entrada;
-   probablemente es la misma causa.
+1. ~~`RefCell already borrowed` y primer fotograma vacío al arrancar~~:
+   resuelto el 2026-12-21. Eran dos causas: UIA bombeaba un `WM_PAINT`
+   anidado, y la GPU se creaba en el hilo de la interfaz (13–17 s en release).
 2. ~~Clic en la X~~: el usuario lo probó con un clic real y funciona; el
    fallo era de la entrada simulada.
-3. En el layout estrecho la etiqueta de zoom muestra "—".
+3. ~~La etiqueta de zoom muestra "—"~~: resuelto (el repintado se pedía
+   durante el dibujo, y GPUI lo ignora).
 4. ~~Entrada real~~: el usuario probó con teclado latinoamericano y ratón
    reales Ctrl+rueda, Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+1, pan con botón
    central y con Espacio+arrastre, tildes muertas y ñ en los campos. Todo
@@ -108,7 +109,7 @@ Problemas abiertos conocidos:
    resuelto devolviendo el foco al shell al ocultarla; probado (clic en
    1000 ms, Ctrl+T, Ctrl+Mayús+L cambia el tema sin otro clic).
 
-Paquete 1 terminado y fusionado en `main`. Quedan abiertos los puntos 1 y 3.
+Paquete 1 terminado y fusionado en `main`. Sin puntos abiertos.
 
 ## Paquete 2: primer corte
 
@@ -151,8 +152,9 @@ Decisiones tomadas en la revisión:
 Pendiente antes de fusionar:
 
 1. Prueba con entrada real del usuario (lista corta en el informe del chat).
-2. Ningún botón del inspector muestra tooltip (ya pasaba antes; barra, capas y
-   línea de tiempo sí). Causa sin encontrar.
+2. ~~Tooltips del inspector~~: sí funcionan. El fallo era de la entrada
+   simulada, que hace salir el puntero de la ventana; con `WM_MOUSEMOVE`
+   directos salen todos.
 3. La altura fija de la línea de tiempo (`TIMELINE_HEIGHT` 292) obliga a
    desplazar para ver el editor de curva.
 4. Los identificadores de accesibilidad de la línea de tiempo (6000–6023)
@@ -179,11 +181,7 @@ Probado en la app con entrada simulada (detalle en `build-log.md`).
 Pendiente del paquete 3:
 
 1. Prueba con entrada real del usuario (lista corta en el informe del chat).
-2. Tooltips del inspector: los botones de las filas nuevas (Alineación,
-   Cuadro, Ajuste, Tamaño original) sí los muestran; los que están dentro de
-   las filas generadas por el bucle de campos (Visible, Bloqueada, Cursiva,
-   sin relleno) no. Pista firme para encontrar la causa; buen encargo para
-   Codex.
+2. ~~Tooltips del inspector~~: sin defecto (ver paquete 2).
 3. Sección D hecha (`af439a0` y el commit siguiente): catálogo público de
    Google Fonts sin clave, descarga a `<datos>/fonts`, fuentes incrustadas
    en `fonts/<sha256>.ttf` del `.dsg`, buscador en la fila «Fuente». El

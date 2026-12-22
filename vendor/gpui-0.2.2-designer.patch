@@ -1,6 +1,6 @@
-diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/platform/windows/directx_renderer.rs gpui/src/platform/windows/directx_renderer.rs
---- gpui-0.2.2/src/platform/windows/directx_renderer.rs	2006-07-23 22:21:28.000000000 -0300
-+++ gpui/src/platform/windows/directx_renderer.rs	2026-11-16 02:39:24.535765300 -0300
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows/directx_renderer.rs gpui/src/platform/windows/directx_renderer.rs
+--- gpui-0.2.2/src/platform/windows/directx_renderer.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/platform/windows/directx_renderer.rs	2026-12-21 21:30:57.265073300 -0500
 @@ -45,6 +45,8 @@
      pipelines: DirectXRenderPipelines,
      direct_composition: Option<DirectComposition>,
@@ -126,9 +126,53 @@ diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/pl
      pub(crate) fn gpu_specs(&self) -> Result<GpuSpecs> {
          let desc = unsafe { self.devices.adapter.GetDesc1() }?;
          let is_software_emulated = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
-diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/platform/windows/external_texture.rs gpui/src/platform/windows/external_texture.rs
---- gpui-0.2.2/src/platform/windows/external_texture.rs	1969-12-31 21:00:00.000000000 -0300
-+++ gpui/src/platform/windows/external_texture.rs	2026-11-16 02:14:19.480103400 -0300
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows/events.rs gpui/src/platform/windows/events.rs
+--- gpui-0.2.2/src/platform/windows/events.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/platform/windows/events.rs	2026-12-21 21:30:57.283152300 -0500
+@@ -105,6 +105,7 @@
+             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
+             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
+             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
++            WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
+             WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
+             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
+             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
+@@ -746,8 +747,32 @@
+         Some(0)
+     }
+ 
++    fn handle_wm_getobject(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
++        let result = {
++            let mut state = self.state.borrow_mut();
++            let a11y = state.a11y.as_mut()?;
++            a11y.adapter.handle_wm_getobject(
++                accesskit_windows::WPARAM(wparam.0),
++                accesskit_windows::LPARAM(lparam.0),
++                &mut a11y.activation_handler,
++            )?
++        };
++        let result: accesskit_windows::LRESULT = result.into();
++        Some(result.0)
++    }
++
+     fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
+         let activated = wparam.loword() > 0;
++        let accessibility_events = {
++            let mut state = self.state.borrow_mut();
++            state
++                .a11y
++                .as_mut()
++                .and_then(|a11y| a11y.adapter.update_window_focus_state(activated))
++        };
++        if let Some(events) = accessibility_events {
++            events.raise();
++        }
+         let this = self.clone();
+         self.executor
+             .spawn(async move {
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows/external_texture.rs gpui/src/platform/windows/external_texture.rs
+--- gpui-0.2.2/src/platform/windows/external_texture.rs	1969-12-31 19:00:00.000000000 -0500
++++ gpui/src/platform/windows/external_texture.rs	2026-12-21 21:30:57.285146100 -0500
 @@ -0,0 +1,179 @@
 +//! DESIGNER PATCH: opens textures and fences shared by another Direct3D device
 +//! so the window renderer can sample them in scene order.
@@ -309,9 +353,109 @@ diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/pl
 +        last_used: frame,
 +    })
 +}
-diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/platform/windows.rs gpui/src/platform/windows.rs
---- gpui-0.2.2/src/platform/windows.rs	2006-07-23 22:21:28.000000000 -0300
-+++ gpui/src/platform/windows.rs	2026-11-16 02:14:21.288147900 -0300
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows/window.rs gpui/src/platform/windows/window.rs
+--- gpui-0.2.2/src/platform/windows/window.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/platform/windows/window.rs	2026-12-21 21:30:57.257229200 -0500
+@@ -41,6 +41,7 @@
+     pub restore_from_minimized: Option<Box<dyn FnMut(RequestFrameOptions)>>,
+ 
+     pub callbacks: Callbacks,
++    pub(crate) a11y: Option<A11yState>,
+     pub input_handler: Option<PlatformInputHandler>,
+     pub pending_surrogate: Option<u16>,
+     pub last_reported_modifiers: Option<Modifiers>,
+@@ -108,6 +109,7 @@
+         let renderer = DirectXRenderer::new(hwnd, directx_devices, disable_direct_composition)
+             .context("Creating DirectX renderer")?;
+         let callbacks = Callbacks::default();
++        let a11y = None;
+         let input_handler = None;
+         let pending_surrogate = None;
+         let last_reported_modifiers = None;
+@@ -129,6 +131,7 @@
+             restore_from_minimized,
+             min_size,
+             callbacks,
++            a11y,
+             input_handler,
+             pending_surrogate,
+             last_reported_modifiers,
+@@ -845,6 +848,42 @@
+         self.0.state.borrow_mut().renderer.draw(scene).log_err();
+     }
+ 
++    fn init_accessibility(
++        &mut self,
++        action_handler: Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>,
++    ) {
++        let hwnd = self.0.hwnd;
++        // DESIGNER PATCH: starting UI Automation pumps window messages. A
++        // WM_PAINT handled there would draw while the app is borrowed, so
++        // drawing waits until the adapter exists.
++        let request_frame = self.0.state.borrow_mut().callbacks.request_frame.take();
++        let adapter = accesskit_windows::Adapter::new(
++            accesskit_windows::HWND(hwnd.0),
++            unsafe { GetForegroundWindow() == hwnd },
++            A11yActionHandler(action_handler),
++        );
++        if request_frame.is_some() {
++            self.0.state.borrow_mut().callbacks.request_frame = request_frame;
++        }
++        self.0.state.borrow_mut().a11y = Some(A11yState {
++            adapter,
++            activation_handler: A11yActivationHandler { tree: None },
++        });
++    }
++
++    fn update_accessibility_tree(&mut self, tree: accesskit::TreeUpdate) {
++        let events = {
++            let mut state = self.0.state.borrow_mut();
++            state.a11y.as_mut().and_then(|a11y| {
++                a11y.activation_handler.tree = Some(tree.clone());
++                a11y.adapter.update_if_active(|| tree)
++            })
++        };
++        if let Some(events) = events {
++            events.raise();
++        }
++    }
++
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+         self.0.state.borrow().renderer.sprite_atlas()
+     }
+@@ -862,6 +901,29 @@
+     }
+ }
+ 
++pub(crate) struct A11yState {
++    pub(crate) adapter: accesskit_windows::Adapter,
++    pub(crate) activation_handler: A11yActivationHandler,
++}
++
++pub(crate) struct A11yActivationHandler {
++    tree: Option<accesskit::TreeUpdate>,
++}
++
++impl accesskit::ActivationHandler for A11yActivationHandler {
++    fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
++        self.tree.clone()
++    }
++}
++
++struct A11yActionHandler(Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>);
++
++impl accesskit::ActionHandler for A11yActionHandler {
++    fn do_action(&mut self, request: accesskit::ActionRequest) {
++        (self.0)(request);
++    }
++}
++
+ #[implement(IDropTarget)]
+ struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
+ 
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform/windows.rs gpui/src/platform/windows.rs
+--- gpui-0.2.2/src/platform/windows.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/platform/windows.rs	2026-12-21 21:30:57.208737100 -0500
 @@ -7,6 +7,8 @@
  mod dispatcher;
  mod display;
@@ -321,9 +465,25 @@ diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/pl
  mod keyboard;
  mod platform;
  mod system_settings;
-diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/scene.rs gpui/src/scene.rs
---- gpui-0.2.2/src/scene.rs	2006-07-23 22:21:28.000000000 -0300
-+++ gpui/src/scene.rs	2026-11-16 02:39:24.536789900 -0300
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/platform.rs gpui/src/platform.rs
+--- gpui-0.2.2/src/platform.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/platform.rs	2026-12-21 21:30:57.339060200 -0500
+@@ -500,6 +500,12 @@
+     fn draw(&self, scene: &Scene);
+     fn completed_frame(&self) {}
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
++    fn init_accessibility(
++        &mut self,
++        _action_handler: Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>,
++    ) {
++    }
++    fn update_accessibility_tree(&mut self, _tree: accesskit::TreeUpdate) {}
+ 
+     // macOS specific methods
+     fn get_title(&self) -> String {
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/scene.rs gpui/src/scene.rs
+--- gpui-0.2.2/src/scene.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/scene.rs	2026-12-21 21:30:57.323110100 -0500
 @@ -660,8 +660,52 @@
      pub content_mask: ContentMask<ScaledPixels>,
      #[cfg(target_os = "macos")]
@@ -377,10 +537,65 @@ diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/sc
  impl From<PaintSurface> for Primitive {
      fn from(surface: PaintSurface) -> Self {
          Primitive::Surface(surface)
-diff -ruN -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml gpui-0.2.2/src/window.rs gpui/src/window.rs
---- gpui-0.2.2/src/window.rs	2006-07-23 22:21:28.000000000 -0300
-+++ gpui/src/window.rs	2026-11-16 02:39:24.536789900 -0300
-@@ -3194,6 +3194,45 @@
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/taffy.rs gpui/src/taffy.rs
+--- gpui-0.2.2/src/taffy.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/taffy.rs	2026-12-21 21:30:57.342578600 -0500
+@@ -309,7 +309,7 @@
+             unit: &Option<u16>,
+         ) -> Vec<taffy::GridTemplateComponent<T>> {
+             // grid-template-columns: repeat(<number>, minmax(0, 1fr));
+-            unit.map(|count| vec![repeat(count, vec![minmax(length(0.0), fr(1.0))])])
++            unit.map(|count| vec![repeat(count, vec![minmax(length(0.0_f32), fr(1.0_f32))])])
+                 .unwrap_or_default()
+         }
+ 
+diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/window.rs gpui/src/window.rs
+--- gpui-0.2.2/src/window.rs	2006-07-23 20:21:28.000000000 -0500
++++ gpui/src/window.rs	2026-12-21 21:30:57.341060400 -0500
+@@ -821,6 +821,7 @@
+     pub(crate) invalidator: WindowInvalidator,
+     pub(crate) removed: bool,
+     pub(crate) platform_window: Box<dyn PlatformWindow>,
++    accessibility_initialized: bool,
+     display_id: Option<DisplayId>,
+     sprite_atlas: Arc<dyn PlatformAtlas>,
+     text_system: Arc<WindowTextSystem>,
+@@ -1209,6 +1210,7 @@
+             invalidator,
+             removed: false,
+             platform_window,
++            accessibility_initialized: false,
+             display_id,
+             sprite_atlas,
+             text_system,
+@@ -1301,6 +1303,26 @@
+ }
+ 
+ impl Window {
++    /// Initialize the platform accessibility adapter once for this window.
++    pub fn init_accessibility(
++        &mut self,
++        action_handler: impl Fn(accesskit::ActionRequest) + Send + 'static,
++    ) {
++        if self.accessibility_initialized {
++            return;
++        }
++        self.platform_window
++            .init_accessibility(Box::new(action_handler));
++        self.accessibility_initialized = true;
++    }
++
++    /// Update the semantic tree exposed to platform assistive technology.
++    pub fn update_accessibility_tree(&mut self, tree: accesskit::TreeUpdate) {
++        if self.accessibility_initialized {
++            self.platform_window.update_accessibility_tree(tree);
++        }
++    }
++
+     fn mark_view_dirty(&mut self, view_id: EntityId) {
+         // Mark ancestor views as dirty. If already in the `dirty_views` set, then all its ancestors
+         // should already be dirty.
+@@ -3194,6 +3216,45 @@
          });
      }
  

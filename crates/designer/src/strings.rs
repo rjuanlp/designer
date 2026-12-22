@@ -284,6 +284,7 @@ pub const REDO: &str = "Rehacer";
 pub const DELETE_SELECTION: &str = "Eliminar capa seleccionada";
 pub const SAVE: &str = "Guardar";
 
+pub const CANVAS_PREPARING: &str = "Preparando el lienzo…";
 pub const CANVAS_UNAVAILABLE: &str = "No se puede mostrar el lienzo";
 pub const EMPTY_PAGE: &str = "Página vacía";
 

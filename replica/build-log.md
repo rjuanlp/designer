@@ -343,3 +343,36 @@ hover on the watch card, click "Añadir", then hover on the headphones keeps
 `docs/mcp.md` no longer says images, components, styles and auto layout are
 unavailable, and documents `render_snapshot`'s parameters, id allocation and
 event bubbling. `scripts\verify.ps1`: exit 0 (223 tests).
+
+## 2026-12-21 — Release checks and startup time
+
+Clean checkout: `verify.ps1 -Gpu` on a fresh clone of `6083456`, exit 0, 227
+tests, composited probe 6.94 ms mean over 300 frames (RTX 4050 Laptop).
+
+Fork: a clone renamed to "Trazo" through the four constants of `identity.rs`
+ran beside Designer. Each had its own title and pipe; a document created
+through Trazo's MCP server did not appear in Designer; with only Designer open
+Trazo's client failed to connect; Trazo wrote to `%APPDATA%\Trazo` (removed
+afterwards). A few messages still named Designer directly; they now follow the
+identity module (`4a29aca`).
+
+Startup: the "empty first frame" was a blocked interface thread. In the
+release build `Renderer::new` took about 10.5 s (Vello's three antialiasing
+modes through FXC, inside `block_on`) and the first render landed 13 to 17 s
+after launch. With area antialiasing only and the GPU prepared on a background
+thread, the interface renders at about 0.6 s and the canvas at about 4.3 s
+(two runs). `RefCell already borrowed` was separate: a backtrace showed UI
+Automation pumping a `WM_PAINT` inside the first draw; the vendored GPUI now
+suspends drawing while the adapter starts, and the message is gone. The zoom
+label stayed at "—" because its refresh was requested while drawing; it now
+asks for the next frame. Checked with window captures and no input at all.
+
+Inspector tooltips: no defect. A trace showed that computer-use's simulated
+pointer enters and leaves the window without delivering `WM_MOUSEMOVE`.
+Messages posted to the window show the tooltips of Visible, Bloqueada, Sin
+relleno, Añadir trazo and the style button.
+
+`gpui-0.2.2-designer.patch` was regenerated against the pristine crate; the
+old file lacked the accessibility changes.
+
+`scripts\verify.ps1` with these changes: exit 0.
