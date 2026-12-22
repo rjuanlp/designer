@@ -794,3 +794,12 @@ glass panes near it, asked for their pictures with few pixels and replaced the
 sharp ones of the page until the next redraw. The picture of a picture now
 takes a sharper one when there is one. The GPU test differed by 28 levels
 before the fix and by 1 at most after it.
+
+## 2026-12-22 — Preview 4 package (not published)
+
+Version `0.1.0-preview.4`. `scripts\verify.ps1 -Gpu`: exit 0 (350 tests) on the
+tree of `fcef1a4`. `scripts\package.ps1` built the zip from that commit
+(SHA-256 `ca0b71f737f0ef4789d02149b01bcf1a110c0d9b471d02300a5d24069a4f821d`,
+no missing licenses). Extracted to an empty folder: every checksum matches,
+`designer.exe` opens the start window and a document with glass, whose blur was
+changed by dragging, and `designer-mcp.exe` lists its 10 tools.
