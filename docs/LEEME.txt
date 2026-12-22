@@ -6,15 +6,20 @@ Designer: versión preliminar para probar
 2. Necesitas Windows de 64 bits y una tarjeta gráfica con DirectX 12. El lienzo
    puede tardar unos segundos en aparecer.
 3. El formato .dsg todavía puede cambiar: guarda copias de lo que te importe.
+4. Guarda con Ctrl+S antes de cerrar: a veces la aplicación termina con un
+   error al cerrarse.
 
 Qué probar:
 - Dibuja formas y un trazado con la pluma. Con doble clic editas sus puntos y
   con Esc sales.
+- Selecciona varias capas arrastrando o con Ctrl, y alinéalas o ponlas en fila.
+- Rellena una forma con un degradado y mueve sus colores.
+- Cambia el tema en Configuración.
 - Escribe un texto, cambia su fuente e inserta una imagen.
 - Crea, renombra (doble clic) y borra páginas.
 - Selecciona un marco, activa auto layout y añade capas.
 - Crea un componente e inserta copias desde "Componentes y estilos".
-- En Vista previa, crea un estado al pulsar una capa y pruébalo.
+- En Prototipar, crea un estado al pulsar una capa y pruébalo.
 - Arrastra los bordes de los paneles para cambiar su tamaño.
 
 Si algo falla, cuenta qué hiciste justo antes, qué esperabas y qué tarjeta

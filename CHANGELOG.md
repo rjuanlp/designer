@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.1.0-preview.3 — 2026-12-22
+
+- Redesign the interface around three modes, Diseñar, Animar and Prototipar,
+  each with its color. Documents, Import and Settings float over the project,
+  and a plain start opens the last document behind Documents.
+- Gather the drawing tools in one bar that docks to any edge or stays anywhere
+  on the canvas.
+- New logo and start screen, and motion that follows the system's animation
+  setting.
+- Show one row per animated property in the timeline, and set the duration and
+  curve of prototype interactions.
+- Select several layers by dragging on the canvas or over the layers panel, or
+  with Ctrl, and move, edit, reorder, duplicate or delete them in one undo
+  step. Fold layers with content and use a right-click menu; new MCP operation
+  `duplicate_node`.
+- Fix large pages with nested clipping frames that rendered blank.
+- Fix a crash with long names cut by the width of a panel.
 - Move layers in the hierarchy by dragging them in the layers panel, which
   scrolls near its edges.
 - Group and ungroup layers (Ctrl+G, Ctrl+Shift+G, the layers panel and the
@@ -23,8 +40,8 @@
 - Align several layers and lay them out in a centered row or column with a
   gap, or spread them evenly.
 - Repaint only the moving layers while dragging on pages with many layers.
-- Ten color themes, each light and dark: the four existing ones redrawn, and
-  Bosque, Cobalto, Medianoche, Grafito, Arcilla and Lavanda. A theme now tints
+- Ten color themes, each light and dark: Ciruela, Mar, Frambuesa, Crema,
+  Bosque, Cobalto, Medianoche, Grafito, Arcilla and Lavanda. A theme tints
   the panels and the canvas surroundings too; Crema and Lavanda have a light
   header.
 - A button in the layers panel folds the whole tree down to its outermost

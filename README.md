@@ -4,7 +4,7 @@ An independent, MIT-licensed native design and animation editor written in
 Rust for Windows. GPUI draws the interface and Vello renders the vector canvas
 on the GPU. Documents are local **`.dsg`** files. The interface is in Spanish.
 
-![Designer with the sample document](replica/clone-screens/S02-preview2-dark.png)
+![Designer with the sample document](replica/clone-screens/S02-preview3-dark.png)
 
 ## Project status
 
@@ -29,6 +29,8 @@ What works today:
   the preview.
 - **Files:** save, open, recovery after an unexpected exit, and import of
   structured Figma JSON with a report of what was lost.
+- **Interface:** three modes (design, animate, prototype), a movable tool bar
+  and ten color themes, each light and dark.
 - **Agents:** an [MCP server](docs/mcp.md) that edits the open document or a
   file with the same undoable operations as the interface.
 
@@ -38,11 +40,12 @@ Known limitations:
   Inside auto layout they are reordered in the layers panel, not on the canvas.
 - Only fills take gradients, and gradients of imported Figma files are not read.
   The color palette's areas are not exposed to screen readers.
-- The interface creates interactions from the initial state only, with a fixed
-  duration. Longer chains need MCP.
+- The interface creates interactions from the initial state only. Longer chains need MCP.
 - Performance has been measured on one machine only (RTX 4050 Laptop); see the
   [benchmark](docs/benchmark.md). Integrated, hybrid and other vendors' GPUs
   are untested, and so are changes of display scale while running.
+- The application can end with an access violation (`0xC0000005`) when it is
+  closed. The cause is not known yet; save before closing.
 - Screen-reader speech has not been validated.
 - The executables are not signed, so Windows shows a warning.
 

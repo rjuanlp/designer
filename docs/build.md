@@ -53,7 +53,7 @@ Launch options set the initial state, mainly for screenshots:
 | `--screen NAME` | A mode (`design`, `animate` or `preview`) or a window over it (`documents`, `import` or `settings`). |
 | `--page N` | Zero-based page index. |
 | `--select ID` | Node id to select on that page. |
-| `--panel NAME` | `layers`, `canvas` or `inspector`; used below 760 logical pixels of width. |
+| `--panel NAME` | `layers`, `canvas` or `inspector`; used below 840 logical pixels of width. |
 | `--timeline` | Start in the animate mode, as `--screen animate`. |
 | `--light` | Start with the light theme. |
 | `--open FILE.dsg` | Open a local document instead of the sample. |
