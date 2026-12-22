@@ -786,3 +786,11 @@ They are now enlarged on the GPU along a curve (cubic B-spline) to at least 24
 pixels per deviation, with less than one level of noise against bands. A GPU
 test measures how sharply the slope turns: 2.0 before, 0.9 after. The numbers
 of effects can be dragged by their name like the other properties.
+
+## 2026-12-22 — Preview 4: a strong blur spoiled the ones near it
+
+Found when starting the packaged executable. A strong background blur sees the
+glass panes near it, asked for their pictures with few pixels and replaced the
+sharp ones of the page until the next redraw. The picture of a picture now
+takes a sharper one when there is one. The GPU test differed by 28 levels
+before the fix and by 1 at most after it.

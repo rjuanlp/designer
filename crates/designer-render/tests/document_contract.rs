@@ -1177,3 +1177,47 @@ fn strong_blurs_do_not_show_their_pixels() {
         .fold(0.0, f64::max);
     assert!(worst.1 < 3.0 && bend < 1.2, "{worst:?} {bend}");
 }
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn a_strong_blur_leaves_the_ones_near_it_as_they_are() {
+    use designer_core::{Effect, EffectKind};
+    let mut bar = node(
+        1,
+        NodeKind::Rectangle { corner_radius: 0.0 },
+        Rect::new(40.0, 0.0, 30.0, 256.0),
+        vec![],
+    );
+    bar.fill = Some(Color::rgb(0, 0, 0));
+    let glass = |id, bounds, blur| {
+        let mut pane = node(
+            id,
+            NodeKind::Rectangle { corner_radius: 0.0 },
+            bounds,
+            vec![],
+        );
+        pane.fill = Some(Color {
+            a: 0,
+            ..Color::rgb(0, 0, 0)
+        });
+        pane.effects = vec![Effect {
+            blur,
+            ..Effect::new(EffectKind::BackgroundBlur)
+        }];
+        pane
+    };
+    let weak = glass(2, Rect::new(10.0, 10.0, 100.0, 60.0), 10.0);
+    let strong = glass(3, Rect::new(10.0, 90.0, 100.0, 60.0), 140.0);
+    let show = |nodes| {
+        let mut page = page(nodes);
+        page.background = Color::rgb(255, 255, 255);
+        render_effects(&page, 1.0)
+    };
+    let alone = show(vec![bar.clone(), weak.clone()]);
+    let both = show(vec![bar, weak, strong]);
+    let worst = (12..68)
+        .flat_map(|y| (12..108).map(move |x| (x, y)))
+        .map(|(x, y)| (f64::from(gray(&alone, x, y)) - f64::from(gray(&both, x, y))).abs())
+        .fold(0.0, f64::max);
+    assert!(worst <= 1.0, "{worst}");
+}

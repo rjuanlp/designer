@@ -673,7 +673,7 @@ impl EffectPainter {
         context: &mut crate::RenderContext,
     ) -> Result<(), vello::Error> {
         context.effects.frame += 1;
-        self.make(tools, items, view, (width, height), context)?;
+        self.make(tools, items, view, (width, height), false, context)?;
         let cache = &mut context.effects;
         let frame = cache.frame;
         let (mut idle, mut room) = (0, MAX_IDLE_PIXELS);
@@ -696,12 +696,15 @@ impl EffectPainter {
         Ok(())
     }
 
+    /// `inner` is for the items of another picture. It is drawn with few
+    /// pixels, and must not take the sharper pictures away from the page.
     fn make(
         &self,
         tools: &mut Tools,
         items: &[DrawItem],
         view: ViewTransform,
         size: (u32, u32),
+        inner: bool,
         context: &mut crate::RenderContext,
     ) -> Result<(), vello::Error> {
         let (left, top) = view.to_page(0.0, 0.0);
@@ -721,7 +724,7 @@ impl EffectPainter {
             let frame = context.effects.frame;
             if let Some(at) = context.effects.position(picture) {
                 let known = &mut context.effects.finished[at];
-                if known.scale == scale {
+                if known.scale == scale || (inner && known.scale > scale) {
                     known.used = frame;
                     // Next time it is found without comparing the items.
                     known.picture = picture.clone();
@@ -756,7 +759,7 @@ impl EffectPainter {
             offset_x: -area.x * scale,
             offset_y: -area.y * scale,
         };
-        self.make(tools, &picture.items, view, (width, height), context)?;
+        self.make(tools, &picture.items, view, (width, height), true, context)?;
         let scene = items_scene(&picture.items, view, tools.assets, context);
         let texture = texture(
             tools.device,
