@@ -14,6 +14,7 @@ use designer_render::document::CanvasOverlay;
 use designer_render::document::{
     DrawItem, ViewTransform, content_bounds, display_list, draw_overlay, fit_view, items_scene,
 };
+use designer_render::effects::{EffectPainter, Tools};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
 
 use crate::{
@@ -31,6 +32,7 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: Renderer,
+    effects: EffectPainter,
     adapter: String,
     driver: String,
 }
@@ -428,6 +430,18 @@ impl CanvasHost {
         context.keep_images(assets);
         let items = display_list(page);
         let large = items.len() >= MIN_ITEMS;
+        gpu.effects.prepare(
+            &mut Tools {
+                device: &gpu.device,
+                queue: &gpu.queue,
+                renderer: &mut gpu.renderer,
+                assets,
+            },
+            &items,
+            view,
+            (width, height),
+            context,
+        )?;
         let mut layered = false;
         if large
             && changing
@@ -526,6 +540,7 @@ async fn create_gpu() -> Result<Gpu> {
     let renderer =
         Renderer::new(&device, options).context("The Vello renderer could not be created")?;
     Ok(Gpu {
+        effects: EffectPainter::new(&device),
         device,
         queue,
         renderer,

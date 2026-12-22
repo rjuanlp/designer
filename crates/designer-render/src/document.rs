@@ -3,6 +3,7 @@
 //! The display list is pure data, so paint order, visibility and transforms
 //! can be tested without a GPU.
 
+use crate::effects::{Effects, Picture};
 use designer_core::{
     Color, Gradient, GradientKind, Node, NodeId, NodeKind, Page, PathData, PathSegment, Rect,
     StrokeSides,
@@ -92,6 +93,37 @@ pub enum Shape {
     Ellipse,
     /// A path in normalized item coordinates.
     Path(PathData),
+    /// The shadow of a box: the item bounds, blurred.
+    BoxShadow {
+        /// Corner radius of the bounds.
+        corner_radius: f64,
+        /// Standard deviation of the blur.
+        deviation: f64,
+        /// The box that casts it, and its corner radius.
+        caster: Rect,
+        /// Corner radius of the box that casts it.
+        caster_radius: f64,
+        /// Where it shows around that box.
+        place: ShadowPlace,
+    },
+    /// A shadow or blur worked out from other items.
+    Effect {
+        /// What it is made of.
+        picture: std::sync::Arc<Picture>,
+        /// Shape and bounds it is limited to.
+        within: Option<Box<(Shape, Rect)>>,
+    },
+}
+
+/// Where a shadow shows around the box that casts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShadowPlace {
+    /// Everywhere, as the box covers its part.
+    Behind,
+    /// Only out of the box, which is see-through.
+    Around,
+    /// In the box, coming from its edges.
+    Inside,
 }
 
 /// The area a clipping frame lets through.
@@ -169,12 +201,32 @@ impl ViewTransform {
         )
     }
 
-    fn affine(&self) -> Affine {
+    pub(crate) fn affine(&self) -> Affine {
         Affine::translate((self.offset_x, self.offset_y)) * Affine::scale(self.scale)
     }
 }
 
-fn shape_of(node: &Node) -> Option<Shape> {
+impl DrawItem {
+    /// The same item in another place.
+    pub(crate) fn translated(&self, x: f64, y: f64) -> Self {
+        let mut item = self.clone();
+        item.bounds = item.bounds.translated(x, y);
+        for clip in &mut item.clips {
+            clip.bounds = clip.bounds.translated(x, y);
+        }
+        match &mut item.shape {
+            Shape::BoxShadow { caster, .. } => *caster = caster.translated(x, y),
+            Shape::Effect {
+                within: Some(within),
+                ..
+            } => within.1 = within.1.translated(x, y),
+            _ => {}
+        }
+        item
+    }
+}
+
+pub(crate) fn shape_of(node: &Node) -> Option<Shape> {
     match &node.kind {
         NodeKind::Frame { corner_radius, .. } | NodeKind::Rectangle { corner_radius } => {
             Some(Shape::Rectangle {
@@ -206,7 +258,7 @@ fn fill_with_opacity(mut fill: Color, opacity: f64) -> Option<Color> {
 }
 
 /// What a node is filled with at an opacity, if any of it shows.
-fn paint_with_opacity(node: &Node, opacity: f64) -> Option<(Color, Option<Gradient>)> {
+pub(crate) fn paint_with_opacity(node: &Node, opacity: f64) -> Option<(Color, Option<Gradient>)> {
     let Some(gradient) = &node.gradient else {
         return Some((fill_with_opacity(node.fill?, opacity)?, None));
     };
@@ -221,10 +273,13 @@ fn paint_with_opacity(node: &Node, opacity: f64) -> Option<(Color, Option<Gradie
         .then(|| (faded.first_color(), Some(faded)))
 }
 
-fn collect(
+/// Add what a node and its descendants paint. `base` is the color behind
+/// everything, if there is any.
+pub(crate) fn collect(
     node: &Node,
     origin: (f64, f64),
     inherited_opacity: f64,
+    base: Option<Color>,
     clips: &mut Vec<Clip>,
     items: &mut Vec<DrawItem>,
 ) {
@@ -236,6 +291,15 @@ fn collect(
         return;
     }
     let bounds = node.bounds.translated(origin.0, origin.1);
+    // Most layers have none, and this runs for every one.
+    let effects = (!node.effects.is_empty()).then(|| Effects::new(node, bounds, opacity));
+    if let Some(effects) = &effects {
+        if let Some(item) = effects.blurred(clips) {
+            items.push(item);
+            return;
+        }
+        effects.behind(base, clips, items);
+    }
     let paint = if matches!(node.kind, NodeKind::Image { .. }) {
         fill_with_opacity(Color::rgb(255, 255, 255), opacity).map(|fill| (fill, None))
     } else {
@@ -253,6 +317,9 @@ fn collect(
             stroke_sides: StrokeSides::default(),
         });
     }
+    if let Some(effects) = &effects {
+        effects.over(true, clips, items);
+    }
     let clipping = matches!(
         node.kind,
         NodeKind::Frame {
@@ -267,10 +334,13 @@ fn collect(
         });
     }
     for child in &node.children {
-        collect(child, (bounds.x, bounds.y), opacity, clips, items);
+        collect(child, (bounds.x, bounds.y), opacity, base, clips, items);
     }
     if clipping {
         clips.pop();
+    }
+    if let Some(effects) = &effects {
+        effects.over(false, clips, items);
     }
     // Borders follow children and use only ancestor clips.
     if let (Some(shape), Some(stroke)) = (shape_of(node), node.stroke)
@@ -362,8 +432,9 @@ fn side_lines(bounds: Rect, radius: f64, sides: StrokeSides) -> BezPath {
 /// parent's origin.
 pub fn display_list(page: &Page) -> Vec<DrawItem> {
     let mut items = Vec::new();
+    let base = Some(page.background);
     for node in &page.nodes {
-        collect(node, (0.0, 0.0), 1.0, &mut Vec::new(), &mut items);
+        collect(node, (0.0, 0.0), 1.0, base, &mut Vec::new(), &mut items);
     }
     items
 }
@@ -420,7 +491,9 @@ fn outline(shape: &Shape, bounds: Rect) -> BezPath {
         height,
     } = bounds;
     match shape {
-        Shape::Text { .. } => vello::kurbo::Rect::new(x, y, x + width, y + height).to_path(0.01),
+        Shape::Text { .. } | Shape::BoxShadow { .. } | Shape::Effect { .. } => {
+            vello::kurbo::Rect::new(x, y, x + width, y + height).to_path(0.01)
+        }
         Shape::Rectangle { corner_radius } | Shape::Image { corner_radius, .. }
             if *corner_radius == 0.0 =>
         {
@@ -492,7 +565,11 @@ fn contains(shape: &Shape, bounds: Rect, x: f64, y: f64) -> bool {
         && y <= bounds.y + bounds.height;
     match shape {
         // Rounded corners are ignored: the miss area is a few units at most.
-        Shape::Rectangle { .. } | Shape::Image { .. } | Shape::Text { .. } => inside,
+        Shape::Rectangle { .. }
+        | Shape::Image { .. }
+        | Shape::Text { .. }
+        | Shape::BoxShadow { .. }
+        | Shape::Effect { .. } => inside,
         Shape::Ellipse => {
             let (radius_x, radius_y) = (bounds.width / 2.0, bounds.height / 2.0);
             if !inside || radius_x <= 0.0 || radius_y <= 0.0 {
@@ -619,7 +696,7 @@ pub fn fit_view(
     }
 }
 
-fn color(color: Color) -> peniko::Color {
+pub(crate) fn color(color: Color) -> peniko::Color {
     peniko::Color::from_rgba8(color.r, color.g, color.b, color.a)
 }
 
@@ -715,7 +792,7 @@ pub fn page_scene(
 /// Vello 0.12 drops the texture with the pictures when it draws a scene of
 /// only plain colors, but still takes them as uploaded, so no picture shows
 /// from then on. A gradient with no size prevents it.
-fn new_scene() -> Scene {
+pub(crate) fn new_scene() -> Scene {
     let mut scene = Scene::new();
     let gradient = peniko::Gradient::new_linear((0.0, 0.0), (1.0, 0.0))
         .with_stops([peniko::Color::BLACK, peniko::Color::WHITE]);
@@ -723,6 +800,80 @@ fn new_scene() -> Scene {
     let place = Affine::IDENTITY;
     scene.fill(Fill::NonZero, place, &gradient, None, &nowhere);
     scene
+}
+
+fn box_shadow(scene: &mut Scene, item: &DrawItem, transform: Affine) {
+    let Shape::BoxShadow {
+        corner_radius,
+        deviation,
+        caster,
+        caster_radius,
+        place,
+    } = &item.shape
+    else {
+        return;
+    };
+    let b = item.bounds;
+    // Vello looks at the corner of each pixel here, instead of its center.
+    let half = 0.5 / transform.as_coeffs()[0];
+    let shadow = vello::kurbo::Rect::new(b.x, b.y, b.x + b.width, b.y + b.height)
+        - vello::kurbo::Vec2::new(half, half);
+    let ink = color(item.fill);
+    let caster = outline(
+        &Shape::Rectangle {
+            corner_radius: *caster_radius,
+        },
+        *caster,
+    );
+    let reach = 3.0 * deviation;
+    // Vello 0.12 blurs less than it is asked to, by the square root of two,
+    // and does not support no blur at all.
+    let deviation = deviation.max(0.05) * std::f64::consts::SQRT_2;
+    match place {
+        ShadowPlace::Behind => {
+            let area = shadow.inflate(reach, reach);
+            scene.draw_blurred_rounded_rect_in(
+                &area,
+                transform,
+                shadow,
+                ink,
+                *corner_radius,
+                deviation,
+                false,
+            );
+        }
+        ShadowPlace::Around => {
+            let area = shadow.inflate(reach, reach);
+            let mut around = area
+                .union(vello::kurbo::Shape::bounding_box(&caster))
+                .to_path(0.01);
+            around.extend(caster.reverse_subpaths());
+            scene.push_clip_layer(Fill::NonZero, transform, &around);
+            scene.draw_blurred_rounded_rect_in(
+                &area,
+                transform,
+                shadow,
+                ink,
+                *corner_radius,
+                deviation,
+                false,
+            );
+            scene.pop_layer();
+        }
+        ShadowPlace::Inside if b.width > 0.0 && b.height > 0.0 => {
+            scene.draw_blurred_rounded_rect_in(
+                &caster,
+                transform,
+                shadow,
+                ink,
+                *corner_radius,
+                deviation,
+                true,
+            );
+        }
+        // The shadow of every side covers the whole box.
+        ShadowPlace::Inside => scene.fill(Fill::NonZero, transform, ink, None, &caster),
+    }
 }
 
 /// The Vello scene of some consecutive items of a display list.
@@ -733,6 +884,17 @@ pub fn items_scene(
     context: &mut crate::RenderContext,
 ) -> Scene {
     let mut scene = new_scene();
+    add_items(&mut scene, items, view, assets, context);
+    scene
+}
+
+fn add_items(
+    scene: &mut Scene,
+    items: &[DrawItem],
+    view: ViewTransform,
+    assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
+    context: &mut crate::RenderContext,
+) {
     let transform = view.affine();
     // Consecutive items share their open clips. Opening every ancestor again for
     // each item overflowed the GPU buffers and left large pages blank.
@@ -758,6 +920,40 @@ pub fn items_scene(
                 ),
             );
             open.push(*clip);
+        }
+        match &item.shape {
+            Shape::BoxShadow { .. } => {
+                box_shadow(scene, item, transform);
+                continue;
+            }
+            Shape::Effect { picture, within } => {
+                match context.effects.image(picture) {
+                    Some((image, scale)) => {
+                        let limit = within
+                            .as_deref()
+                            .unwrap_or(&(item.shape.clone(), item.bounds))
+                            .clone();
+                        scene.push_layer(
+                            shape_rule(&limit.0),
+                            peniko::BlendMode::default(),
+                            f32::from(item.fill.a) / 255.0,
+                            transform,
+                            &outline(&limit.0, limit.1),
+                        );
+                        let place = Affine::translate((item.bounds.x, item.bounds.y))
+                            * Affine::scale(1.0 / scale);
+                        scene.draw_image(&image, transform * place);
+                        scene.pop_layer();
+                    }
+                    // Without a GPU the layer is shown in focus.
+                    None => {
+                        let plain = crate::effects::plain(std::slice::from_ref(item));
+                        add_items(scene, &plain, view, assets, context);
+                    }
+                }
+                continue;
+            }
+            _ => {}
         }
         let outline = if item.stroke_width.is_some() {
             stroke_outline(&item.shape, item.bounds, item.stroke_sides)
@@ -829,7 +1025,7 @@ pub fn items_scene(
             let own = Rect::new(0.0, 0.0, item.bounds.width, item.bounds.height);
             let (brush, brush_transform) = brush(item, own, context);
             crate::text::draw(
-                &mut scene,
+                scene,
                 context,
                 content,
                 style,
@@ -846,7 +1042,6 @@ pub fn items_scene(
     for _ in open {
         scene.pop_layer();
     }
-    scene
 }
 
 /// A scene with only the selection and the other marks.

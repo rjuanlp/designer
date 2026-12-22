@@ -148,6 +148,7 @@ fn layer(id: NodeId, name: String, kind: NodeKind, bounds: Rect, fill: Option<Co
         fill,
         stroke: None,
         gradient: None,
+        effects: Vec::new(),
         opacity: 1.0,
         visible: true,
         locked: false,

@@ -1500,6 +1500,7 @@ impl Shell {
             };
             sections.push(paint(Field::StrokeColor, rows, cx));
         }
+        sections.extend(self.effects_section(node, palette, cx));
         let resizing: Vec<AnyElement> = [
             (strings::layout_width(), &Choice::WIDTHS[..]),
             (strings::layout_height(), &Choice::HEIGHTS[..]),

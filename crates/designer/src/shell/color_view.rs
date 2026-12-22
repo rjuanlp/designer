@@ -37,6 +37,8 @@ const BASE: [u32; 18] = [
 pub(super) enum PickTarget {
     Fill(Target),
     Stroke(Target),
+    /// The shadow at this place in the effects of some layers.
+    Effect(Target, usize),
     /// The new text being typed, which is not in the document yet.
     Draft,
     Canvas(PageId),
@@ -355,6 +357,9 @@ impl Shell {
             PickTarget::Stroke(target) => first(target)?
                 .stroke
                 .map(|stroke| Paint::Solid(stroke.color)),
+            PickTarget::Effect(target, index) => {
+                self.effect_color(target, *index).map(Paint::Solid)
+            }
             PickTarget::Draft => {
                 let edit = self.text_edit.as_ref()?;
                 Some(Paint::Solid(edit.fill))
@@ -401,6 +406,12 @@ impl Shell {
                             name: known.name.clone(),
                             color,
                         }])
+                    }
+                    PickTarget::Effect(layers, index) => {
+                        let page = self.session.document().page(layers.page)?;
+                        let kind = page.node(*layers.nodes.first()?)?.effects.get(*index)?.kind;
+                        let change = effects_view::at(*index, kind, |effect| effect.color = color);
+                        Some(effects_view::operations(page, &layers.nodes, change))
                     }
                     _ => None,
                 };
@@ -764,7 +775,9 @@ impl Shell {
     /// edits is gone.
     pub(super) fn sync_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let still = |this: &Self, picker: &Picker| match &picker.target {
-            PickTarget::Fill(target) | PickTarget::Stroke(target) => this
+            PickTarget::Fill(target)
+            | PickTarget::Stroke(target)
+            | PickTarget::Effect(target, _) => this
                 .selection
                 .is_some_and(|_| target.nodes == this.selected_nodes()),
             PickTarget::Draft => this.typing_new_text(),

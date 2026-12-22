@@ -5,6 +5,7 @@
 //! here touches a GPU; building a scene is not evidence of presentation.
 
 pub mod document;
+pub mod effects;
 pub mod images;
 pub mod text;
 
@@ -13,6 +14,7 @@ pub mod text;
 pub struct RenderContext {
     images: images::ImageCache,
     text: text::TextContext,
+    effects: effects::EffectCache,
 }
 
 impl RenderContext {

@@ -950,6 +950,7 @@ mod tests {
                 bounds: Rect::new(10.0, 20.0, 30.0, 40.0),
                 fill: None,
                 gradient: None,
+                effects: Vec::new(),
                 opacity: 1.0,
                 visible: true,
                 locked: false,

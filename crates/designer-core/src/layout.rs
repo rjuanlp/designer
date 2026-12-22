@@ -495,6 +495,7 @@ mod tests {
             fill: None,
             stroke: None,
             gradient: None,
+            effects: Vec::new(),
             opacity: 1.0,
             visible: true,
             locked: false,

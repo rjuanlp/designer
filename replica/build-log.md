@@ -750,3 +750,33 @@ pipe and it kept working; two `.fig` files were imported and edited without
 moving a layer.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (339 tests).
+
+## 2026-12-22 — Dragging pictures, shadows and blurs
+
+Two faults found by the user while trying the imported files:
+
+- Pictures vanished while dragging. A scene with only plain colors, like the
+  one of the selection marks, made Vello drop the texture that holds the
+  pictures while its cache believed they were still there. Every scene now
+  starts with an invisible gradient. The GPU test failed before the fix.
+- A layer dragged out of a clipping frame was hidden by it. It now goes to the
+  frame under the pointer or to the page. Dragging a part of an instance moves
+  the whole instance.
+
+Shadows and blurs: model, `set_effects`, instances and overrides, prototype
+transitions, canvas, properties, color palette and Figma import. Shadows of
+frames, rectangles and circles with a fill are drawn by Vello; the rest are
+small pictures blurred by a compute shader and kept until their content
+changes. A GPU test compares both ways: Vello 0.12 blurred less than asked, by
+the square root of two, and half a pixel aside; both are compensated.
+
+Checked in the real app with a page of every kind and with four real files,
+which bring 5, 84, 17 and 23 effects. Preparing the effects takes 50 to 140 ms
+in the first frame, about 10 ms when a blurred background changes and less than
+0.1 ms when nothing does. With 10,000 layers and no effects the frame median
+went from 24.3 and 24.9 ms to 25.8 and 25.7 ms: about 4 % slower.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (348 tests).
+
+Not covered: effects cannot be animated, spread does nothing on text, vectors
+and groups, and miniatures only show the shadows of opaque boxes.

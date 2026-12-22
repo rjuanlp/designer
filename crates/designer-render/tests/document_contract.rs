@@ -85,6 +85,7 @@ fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
         bounds,
         fill: Some(Color::rgb(1, 2, 3)),
         gradient: None,
+        effects: Vec::new(),
         opacity: 1.0,
         visible: true,
         locked: false,
@@ -172,6 +173,47 @@ fn render_pixels(scene: &vello::Scene) -> Vec<u8> {
 
 /// Paint some scenes with the same renderer and read the last one back.
 fn render_last(scenes: &[&vello::Scene]) -> Vec<u8> {
+    with_gpu(|_, _, _| scenes.iter().map(|scene| (*scene).clone()).collect())
+}
+
+/// Paint a page with its effects at a zoom.
+fn render_effects(page: &Page, scale: f64) -> Vec<u8> {
+    use designer_render::effects::{EffectPainter, Tools};
+    let view = ViewTransform {
+        scale,
+        ..ViewTransform::IDENTITY
+    };
+    with_gpu(|device, queue, renderer| {
+        let mut context = designer_render::RenderContext::default();
+        let assets = Default::default();
+        let mut tools = Tools {
+            device,
+            queue,
+            renderer,
+            assets: &assets,
+        };
+        let items = display_list(page);
+        let painter = EffectPainter::new(device);
+        painter
+            .prepare(&mut tools, &items, view, (256, 128), &mut context)
+            .unwrap();
+        vec![designer_render::document::items_scene(
+            &items,
+            view,
+            &assets,
+            &mut context,
+        )]
+    })
+}
+
+/// Paint the scenes made with a renderer and read the last one back.
+fn with_gpu(
+    scenes: impl FnOnce(
+        &vello::wgpu::Device,
+        &vello::wgpu::Queue,
+        &mut vello::Renderer,
+    ) -> Vec<vello::Scene>,
+) -> Vec<u8> {
     use vello::{AaConfig, RenderParams, Renderer, RendererOptions, wgpu};
     let (device, queue) = pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -199,7 +241,7 @@ fn render_last(scenes: &[&vello::Scene]) -> Vec<u8> {
         view_formats: &[],
     });
     let mut renderer = Renderer::new(&device, RendererOptions::default()).unwrap();
-    for scene in scenes {
+    for scene in &scenes(&device, &queue, &mut renderer) {
         renderer
             .render_to_texture(
                 &device,
@@ -327,6 +369,124 @@ fn text_and_image_render_to_pixels() {
     );
     assert!(changed(175, 35), "image box is blank");
     assert!(!changed(240, 100), "background changed");
+}
+
+/// The gray of a pixel painted by [`with_gpu`].
+fn gray(pixels: &[u8], x: usize, y: usize) -> u8 {
+    pixels[(y * 256 + x) * 4]
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn shadows_of_boxes_and_of_other_shapes_look_alike() {
+    use designer_core::{Effect, EffectKind};
+    let black = Color::rgb(0, 0, 0);
+    let square = Rect::new(80.0, 30.0, 60.0, 60.0);
+    let drawn = |kind: NodeKind, effect: Effect, fill: Color, scale: f64| {
+        let mut layer = node(1, kind, square, vec![]);
+        layer.fill = Some(fill);
+        layer.effects = vec![effect];
+        render_effects(&page(vec![layer]), scale)
+    };
+    let corner = |x, y| PathSegment::LineTo {
+        end: PathPoint { x, y },
+    };
+    let path = || NodeKind::Path {
+        path: PathData {
+            start: PathPoint { x: 0.0, y: 0.0 },
+            segments: vec![corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)],
+            closed: true,
+            even_odd: false,
+            more: vec![],
+        },
+    };
+    let white = Color::rgb(255, 255, 255);
+    let faint = Color { a: 3, ..white };
+    for kind in [EffectKind::DropShadow, EffectKind::InnerShadow] {
+        for (fill, scale) in [(white, 1.0), (faint, 1.0), (white, 0.5)] {
+            let effect = Effect {
+                blur: 16.0,
+                color: black,
+                x: 10.0,
+                y: 6.0,
+                ..Effect::new(kind)
+            };
+            // A faint layer casts a faint shadow, so nothing to compare.
+            if fill == faint && kind == EffectKind::InnerShadow {
+                continue;
+            }
+            let boxed = drawn(
+                NodeKind::Rectangle { corner_radius: 0.0 },
+                effect,
+                fill,
+                scale,
+            );
+            let other = drawn(path(), effect, fill, scale);
+            for y in (2..126).step_by(4) {
+                for x in (2..254).step_by(4) {
+                    let (a, b) = (gray(&boxed, x, y), gray(&other, x, y));
+                    assert!(
+                        a.abs_diff(b) <= 10,
+                        "{kind:?} {scale} at {x},{y}: {a} for a box, {b} for a path"
+                    );
+                }
+            }
+            if fill == white {
+                let at = |x: f64, y: f64| gray(&boxed, (x * scale) as usize, (y * scale) as usize);
+                let (inside, outside) = (at(84.0, 60.0), at(144.0, 70.0));
+                if kind == EffectKind::DropShadow {
+                    assert!(inside == 255 && outside < 120, "{inside} {outside}");
+                } else {
+                    assert!(inside < 120 && outside == 255, "{inside} {outside}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn blurs_soften_the_layer_or_what_is_behind_it() {
+    use designer_core::{Effect, EffectKind};
+    let black = Color::rgb(0, 0, 0);
+    let bar = |id| {
+        let mut bar = node(
+            id,
+            NodeKind::Rectangle { corner_radius: 0.0 },
+            Rect::new(100.0, 0.0, 200.0, 128.0),
+            vec![],
+        );
+        bar.fill = Some(black);
+        bar
+    };
+    let blur = |kind| Effect {
+        blur: 16.0,
+        ..Effect::new(kind)
+    };
+    let mut soft = bar(1);
+    soft.effects = vec![blur(EffectKind::LayerBlur)];
+    let pixels = render_effects(&page(vec![soft]), 1.0);
+    // The edge is at half, and it fades on both sides.
+    assert!(gray(&pixels, 100, 64).abs_diff(128) < 16);
+    assert!(gray(&pixels, 92, 64).abs_diff(214) < 12);
+    assert!(gray(&pixels, 108, 64).abs_diff(41) < 12);
+    assert!(gray(&pixels, 60, 64) > 252 && gray(&pixels, 140, 64) < 4);
+
+    // Behind a pane, only where the pane is.
+    let mut pane = node(
+        2,
+        NodeKind::Rectangle { corner_radius: 0.0 },
+        Rect::new(60.0, 40.0, 80.0, 40.0),
+        vec![],
+    );
+    pane.fill = Some(Color { a: 0, ..black });
+    pane.effects = vec![blur(EffectKind::BackgroundBlur)];
+    let mut page = page(vec![bar(1), pane]);
+    page.background = Color::rgb(255, 255, 255);
+    let pixels = render_effects(&page, 1.0);
+    assert!(gray(&pixels, 92, 60).abs_diff(214) < 12);
+    assert!(gray(&pixels, 108, 60).abs_diff(41) < 12);
+    assert_eq!((gray(&pixels, 92, 20), gray(&pixels, 108, 20)), (255, 0));
 }
 
 #[test]

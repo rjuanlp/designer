@@ -349,6 +349,9 @@ fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {
             progress,
         );
     }
+    if target.effects != source.effects {
+        target.effects = crate::effects::between(&target.effects, &source.effects, progress);
+    }
     if target.fill != source.fill {
         target.fill = interpolate_fill(target.fill, source.fill, progress);
     }
@@ -486,6 +489,7 @@ mod tests {
                 bounds: Rect::new(0.0, 0.0, 100.0, 80.0),
                 fill: Some(Color::rgb(0, 0, 0)),
                 gradient: None,
+                effects: Vec::new(),
                 opacity: 1.0,
                 visible: true,
                 locked: false,
@@ -570,6 +574,7 @@ mod tests {
             bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
             fill: None,
             gradient: None,
+            effects: Vec::new(),
             opacity: 1.0,
             visible: true,
             locked: false,

@@ -574,20 +574,7 @@ impl ImportContext {
             // Its outline is read below, once the colors are known.
             _ => NodeKind::Group,
         };
-        if source.get("effects").is_some_and(|effects| {
-            effects
-                .as_array()
-                .is_some_and(|effects| !effects.is_empty())
-        }) {
-            self.warn(
-                source_path,
-                pick(
-                    "Los efectos visuales no se importan.",
-                    "Visual effects are not imported.",
-                )
-                .to_owned(),
-            );
-        }
+        let effects = self.effects(source, source_path);
         if source
             .get("blendMode")
             .and_then(Value::as_str)
@@ -967,6 +954,7 @@ impl ImportContext {
                     bounds: Rect::new(0.0, 0.0, bounds.width, bounds.height),
                     fill: None,
                     gradient: None,
+                    effects: Vec::new(),
                     stroke: None,
                     opacity,
                     visible: true,
@@ -992,6 +980,7 @@ impl ImportContext {
             bounds,
             fill,
             gradient: gradient.filter(|_| !group),
+            effects,
             opacity,
             visible,
             locked,
@@ -1000,6 +989,67 @@ impl ImportContext {
             component,
             children,
         })
+    }
+
+    /// The shadows and blurs of a layer. Hidden ones are left out.
+    fn effects(&mut self, source: &Value, path: &str) -> Vec<designer_core::Effect> {
+        use designer_core::{Effect, EffectKind, MAX_EFFECTS, effects};
+        let mut lost = false;
+        let mut found: Vec<Effect> = source["effects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|effect| effect["visible"].as_bool() != Some(false))
+            .filter_map(|effect| {
+                let kind = match effect["type"].as_str() {
+                    Some("DROP_SHADOW") => EffectKind::DropShadow,
+                    Some("INNER_SHADOW") => EffectKind::InnerShadow,
+                    // The name in `.fig` files, and everywhere else.
+                    Some("FOREGROUND_BLUR" | "LAYER_BLUR") => EffectKind::LayerBlur,
+                    Some("BACKGROUND_BLUR") => EffectKind::BackgroundBlur,
+                    _ => {
+                        lost = true;
+                        return None;
+                    }
+                };
+                let reach = |value: Option<f64>| {
+                    let most = effects::MAX_SHADOW_REACH;
+                    value.unwrap_or(0.0).clamp(-most, most)
+                };
+                let part = |key: &str, usual: f64| {
+                    let value = number(&effect["color"], key).unwrap_or(usual);
+                    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+                };
+                Some(Effect {
+                    blur: number(effect, "radius")
+                        .unwrap_or(0.0)
+                        .clamp(0.0, effects::MAX_BLUR),
+                    color: designer_core::Color {
+                        r: part("r", 0.0),
+                        g: part("g", 0.0),
+                        b: part("b", 0.0),
+                        a: part("a", 1.0),
+                    },
+                    x: reach(number(&effect["offset"], "x")),
+                    y: reach(number(&effect["offset"], "y")),
+                    spread: reach(number(effect, "spread")),
+                    ..Effect::new(kind)
+                })
+            })
+            .collect();
+        lost |= found.len() > MAX_EFFECTS;
+        found.truncate(MAX_EFFECTS);
+        if lost {
+            self.warn(
+                path,
+                pick(
+                    "Solo se importan sombras y desenfoques, hasta ocho por capa.",
+                    "Only shadows and blurs are imported, up to eight per layer.",
+                )
+                .to_owned(),
+            );
+        }
+        found
     }
 
     /// The one radius of a layer's corners.
@@ -1947,6 +1997,7 @@ impl Links<'_> {
             node.fill != original.fill || node.gradient != original.gradient,
         );
         differs(Overridable::Stroke, node.stroke != original.stroke);
+        differs(Overridable::Effects, node.effects != original.effects);
         differs(Overridable::Opacity, node.opacity != original.opacity);
         differs(Overridable::Visible, node.visible != original.visible);
         match (&node.kind, &original.kind) {
@@ -2081,6 +2132,54 @@ mod tests {
                 sides: Default::default(),
             })
         );
+    }
+
+    #[test]
+    fn imports_shadows_and_blurs() {
+        use designer_core::{Effect, EffectKind};
+        let mut root: Value = serde_json::from_str(SOURCE).unwrap();
+        let node = &mut root["document"]["children"][0]["children"][0];
+        node["effects"] = serde_json::json!([
+            {"type":"DROP_SHADOW","visible":true,"radius":12.0,"spread":-2.0,
+             "offset":{"x":3.0,"y":5.0},"color":{"r":1.0,"g":0.0,"b":0.0,"a":0.5}},
+            {"type":"INNER_SHADOW","visible":false,"radius":1.0},
+            {"type":"FOREGROUND_BLUR","radius":4000.0},
+            {"type":"BACKGROUND_BLUR","radius":7.0}
+        ]);
+        let result = import_figma_json(root.to_string().as_bytes()).unwrap();
+        let effects = &result.document.pages[0].nodes[0].effects;
+        assert_eq!(
+            effects[0],
+            Effect {
+                kind: EffectKind::DropShadow,
+                visible: true,
+                blur: 12.0,
+                color: Color {
+                    r: 255,
+                    g: 0,
+                    b: 0,
+                    a: 128
+                },
+                x: 3.0,
+                y: 5.0,
+                spread: -2.0,
+            }
+        );
+        let rest: Vec<_> = effects[1..].iter().map(|e| (e.kind, e.blur)).collect();
+        assert_eq!(
+            rest,
+            [
+                (EffectKind::LayerBlur, 1000.0),
+                (EffectKind::BackgroundBlur, 7.0)
+            ]
+        );
+        assert!(result.report.warnings.is_empty());
+
+        let node = &mut root["document"]["children"][0]["children"][0];
+        node["effects"] = serde_json::json!([{"type":"NOISE","radius":1.0}]);
+        let result = import_figma_json(root.to_string().as_bytes()).unwrap();
+        assert!(result.document.pages[0].nodes[0].effects.is_empty());
+        assert_eq!(result.report.warnings.len(), 1);
     }
 
     #[test]

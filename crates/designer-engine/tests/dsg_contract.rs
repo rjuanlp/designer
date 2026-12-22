@@ -392,3 +392,34 @@ fn gradients_survive_save_and_open() {
     let opened = dsg::from_bytes(&dsg::to_bytes(&document).unwrap()).unwrap();
     assert_eq!(opened, document);
 }
+
+#[test]
+fn effects_survive_saving_and_bad_ones_are_refused() {
+    use designer_core::{Effect, EffectKind, MAX_EFFECTS, Operation};
+    let document = designer_core::sample_document();
+    let page = &document.pages[0];
+    let set = |effects| {
+        document.transact(&[Operation::SetEffects {
+            page: page.id,
+            node: page.nodes[0].id,
+            effects,
+        }])
+    };
+    let shadow = Effect {
+        visible: false,
+        x: -3.0,
+        ..Effect::new(EffectKind::InnerShadow)
+    };
+    let (changed, _) = set(vec![shadow, Effect::new(EffectKind::BackgroundBlur)]).unwrap();
+    assert_eq!(changed.pages[0].nodes[0].effects[0], shadow);
+    let opened = dsg::from_bytes(&dsg::to_bytes(&changed).unwrap()).unwrap();
+    assert_eq!(opened, changed);
+    assert!(set(vec![shadow; MAX_EFFECTS + 1]).is_err());
+    assert!(
+        set(vec![Effect {
+            blur: -1.0,
+            ..shadow
+        }])
+        .is_err()
+    );
+}

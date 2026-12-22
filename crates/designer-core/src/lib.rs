@@ -10,6 +10,7 @@ mod animation;
 pub mod benchmark;
 mod command;
 pub mod components;
+pub mod effects;
 pub mod fonts;
 mod gradient;
 pub mod images;
@@ -21,6 +22,7 @@ mod structure;
 pub mod styles;
 mod text;
 pub use components::{ComponentRole, Overridable};
+pub use effects::{Effect, EffectKind, MAX_EFFECTS};
 pub use fonts::{FontAsset, FontFormat, MAX_FONT_BYTES, MAX_FONTS};
 pub use gradient::{Gradient, GradientKind, GradientStop, MAX_GRADIENT_STOPS};
 pub use images::{

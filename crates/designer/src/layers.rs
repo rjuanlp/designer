@@ -407,7 +407,7 @@ fn clips(node: &Node) -> bool {
 }
 
 /// The innermost frame that contains a layer.
-fn home<'a>(page: &'a Page, id: NodeId) -> Option<&'a Node> {
+fn home(page: &Page, id: NodeId) -> Option<&Node> {
     ancestors(&page.nodes, id)
         .into_iter()
         .rev()

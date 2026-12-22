@@ -456,6 +456,9 @@ pub struct Node {
     /// Centered outline, if present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<Stroke>,
+    /// Shadows and blurs. The first of several shadows is at the bottom.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<crate::Effect>,
     /// Opacity of the node and its descendants, 0 to 1.
     pub opacity: f64,
     /// Hidden nodes and their descendants are not drawn.
@@ -578,6 +581,8 @@ pub enum ModelError {
     InvalidStroke(NodeId),
     /// A gradient with unsupported stops, or on a node that paints no fill.
     InvalidGradient(NodeId),
+    /// Too many effects, or one with unsupported numbers.
+    InvalidEffect(NodeId),
     /// Two pages share an identifier.
     DuplicatePage(PageId),
     /// Two nodes share an identifier.
@@ -604,6 +609,11 @@ impl fmt::Display for ModelError {
             Self::InvalidGradient(id) => write!(
                 f,
                 "node {} has an invalid gradient (2 to 16 stops in order between 0 and 1, on a node that paints a fill)",
+                id.0
+            ),
+            Self::InvalidEffect(id) => write!(
+                f,
+                "node {} has an invalid effect (at most 8; blur between 0 and 1000, offsets and spread within 10000)",
                 id.0
             ),
             Self::InvalidStroke(id) => write!(
@@ -672,6 +682,11 @@ impl Node {
                 || matches!(self.kind, NodeKind::Group | NodeKind::Image { .. })
         }) {
             return Err(ModelError::InvalidGradient(self.id));
+        }
+        if self.effects.len() > crate::MAX_EFFECTS
+            || !self.effects.iter().all(crate::Effect::is_valid)
+        {
+            return Err(ModelError::InvalidEffect(self.id));
         }
         let radius_valid = self
             .kind
@@ -978,6 +993,7 @@ mod tests {
             bounds,
             fill: None,
             gradient: None,
+            effects: Vec::new(),
             opacity: 1.0,
             visible: true,
             locked: false,

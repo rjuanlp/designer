@@ -1,0 +1,474 @@
+//! The inspector section with the shadows and blurs of the selection.
+use super::inspector_view::{Target, paint_swatch, section};
+use super::*;
+use crate::inspector;
+use crate::text_field::view::FieldView;
+use designer_core::{Effect, EffectKind, MAX_EFFECTS};
+
+const KINDS: [EffectKind; 4] = [
+    EffectKind::DropShadow,
+    EffectKind::InnerShadow,
+    EffectKind::LayerBlur,
+    EffectKind::BackgroundBlur,
+];
+
+/// A number of an effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Part {
+    X,
+    Y,
+    Blur,
+    Spread,
+}
+
+impl Part {
+    /// The numbers that change something in a layer.
+    fn of(node: &NodeKind, kind: EffectKind) -> &'static [Self] {
+        let spreads = matches!(
+            node,
+            NodeKind::Frame { .. } | NodeKind::Rectangle { .. } | NodeKind::Ellipse
+        );
+        if kind.is_shadow() && spreads {
+            &[Self::X, Self::Y, Self::Blur, Self::Spread]
+        } else if kind.is_shadow() {
+            &[Self::X, Self::Y, Self::Blur]
+        } else {
+            &[Self::Blur]
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Blur => strings::effect_blur(),
+            Self::Spread => strings::effect_spread(),
+        }
+    }
+
+    /// Room for the label inside the field.
+    fn inset(self) -> f32 {
+        2.0 * metrics::SPACE_S + self.label().chars().count() as f32 * 6.6
+    }
+
+    fn get(self, effect: &Effect) -> f64 {
+        match self {
+            Self::X => effect.x,
+            Self::Y => effect.y,
+            Self::Blur => effect.blur,
+            Self::Spread => effect.spread,
+        }
+    }
+
+    fn set(self, effect: &mut Effect, value: f64) {
+        match self {
+            Self::X => effect.x = value,
+            Self::Y => effect.y = value,
+            Self::Blur => effect.blur = value.max(0.0),
+            Self::Spread => effect.spread = value,
+        }
+    }
+}
+
+/// The number fields of the effects of a layer.
+#[derive(Default)]
+pub(super) struct EffectFields {
+    node: Option<NodeId>,
+    fields: HashMap<(usize, Part), gpui::Entity<FieldView>>,
+}
+
+/// Whether a layer can have an effect that would be seen.
+fn fits(node: &Node, kind: EffectKind) -> bool {
+    kind != EffectKind::BackgroundBlur
+        || !matches!(node.kind, NodeKind::Group | NodeKind::Text { .. })
+}
+
+/// The operations that change the effects of several layers, each its own.
+pub(super) fn operations(
+    page: &Page,
+    nodes: &[NodeId],
+    change: impl Fn(&Node, &mut Vec<Effect>),
+) -> Vec<Operation> {
+    nodes
+        .iter()
+        .filter_map(|id| page.node(*id))
+        .filter(|node| !node.locked)
+        .filter_map(|node| {
+            let mut effects = node.effects.clone();
+            change(node, &mut effects);
+            (effects != node.effects).then_some(Operation::SetEffects {
+                page: page.id,
+                node: node.id,
+                effects,
+            })
+        })
+        .collect()
+}
+
+/// Change one effect in every list that has one of its kind there.
+pub(super) fn at(
+    index: usize,
+    kind: EffectKind,
+    change: impl Fn(&mut Effect),
+) -> impl Fn(&Node, &mut Vec<Effect>) {
+    move |_, effects| {
+        if let Some(effect) = effects.get_mut(index).filter(|effect| effect.kind == kind) {
+            change(effect);
+        }
+    }
+}
+
+impl Shell {
+    fn shows_effects(&self) -> bool {
+        self.screen.edits() && !self.showing_moment() && self.edit_state().is_none()
+    }
+
+    fn effect(&self, id: NodeId, index: usize) -> Option<Effect> {
+        let node = self.current_page()?.node(id)?;
+        node.effects.get(index).copied()
+    }
+
+    fn change_effects(
+        &mut self,
+        id: NodeId,
+        change: impl Fn(&Node, &mut Vec<Effect>),
+        cx: &mut Context<Self>,
+    ) {
+        let nodes = self.edited_with(id);
+        let Some(page) = self.current_page() else {
+            return;
+        };
+        let operations = operations(page, &nodes, change);
+        self.apply_edit(&operations, cx);
+    }
+
+    fn commit_effect(
+        &mut self,
+        id: NodeId,
+        index: usize,
+        part: Part,
+        value: Option<f64>,
+        cx: &mut Context<Self>,
+    ) -> String {
+        if let Some(effect) = self.effect(id, index) {
+            match value.filter(|value| value.is_finite()) {
+                Some(value) => {
+                    let change = at(index, effect.kind, |effect| part.set(effect, value));
+                    self.change_effects(id, change, cx);
+                }
+                None => {
+                    self.status = Some(strings::invalid_property().into());
+                    cx.notify();
+                }
+            }
+        }
+        self.effect(id, index)
+            .map(|effect| inspector::number(part.get(&effect)))
+            .unwrap_or_default()
+    }
+
+    /// Keep a field for every number shown.
+    pub(super) fn sync_effect_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self
+            .selection
+            .filter(|_| self.shows_effects())
+            .and_then(|id| self.current_page()?.node(id))
+            .filter(|node| !node.locked);
+        let id = node.map(|node| node.id);
+        let shape = node.map(|node| node.kind.clone());
+        let effects = node.map(|node| node.effects.clone()).unwrap_or_default();
+        if self.effect_fields.node != id {
+            self.effect_fields = EffectFields {
+                node: id,
+                ..Default::default()
+            };
+        }
+        let (Some(id), Some(shape)) = (id, shape) else {
+            return;
+        };
+        self.effect_fields.fields.retain(|(index, part), _| {
+            effects
+                .get(*index)
+                .is_some_and(|effect| Part::of(&shape, effect.kind).contains(part))
+        });
+        let palette = self.palette();
+        for (index, effect) in effects.iter().enumerate() {
+            for part in Part::of(&shape, effect.kind).iter().copied() {
+                let value = inspector::number(part.get(effect));
+                if let Some(view) = self.effect_fields.fields.get(&(index, part)) {
+                    view.update(cx, |view, _| view.sync(value, palette));
+                    continue;
+                }
+                let shell = cx.weak_entity();
+                let nudged = shell.clone();
+                let view = cx.new(|cx| {
+                    FieldView::new(value, palette, window, cx, move |text, _, cx| {
+                        let value = text.trim().replace(',', ".").parse().ok();
+                        shell
+                            .update(cx, |this, cx| {
+                                this.commit_effect(id, index, part, value, cx)
+                            })
+                            .unwrap_or(text)
+                    })
+                    .with_nudge(move |delta, shift, _, cx| {
+                        nudged
+                            .update(cx, |this, cx| {
+                                let step = if shift { 10.0 } else { 1.0 };
+                                let value = part.get(&this.effect(id, index)?) + delta * step;
+                                Some(this.commit_effect(id, index, part, Some(value), cx))
+                            })
+                            .ok()
+                            .flatten()
+                    })
+                    .with_inset(part.inset())
+                });
+                self.effect_fields.fields.insert((index, part), view);
+            }
+        }
+    }
+
+    /// The shadows and blurs of the selected layers.
+    pub(super) fn effects_section(
+        &self,
+        node: &Node,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.shows_effects() {
+            return None;
+        }
+        let id = node.id;
+        let add = command(
+            "add-effect",
+            Icon::Plus,
+            strings::add_effect(),
+            !node.locked && node.effects.len() < MAX_EFFECTS,
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                this.change_effects(
+                    id,
+                    |_, effects| {
+                        if effects.len() < MAX_EFFECTS {
+                            effects.push(Effect::new(EffectKind::DropShadow));
+                        }
+                    },
+                    cx,
+                );
+            }),
+        );
+        let rows = node
+            .effects
+            .iter()
+            .enumerate()
+            .map(|(index, effect)| self.effect_row(node, index, *effect, palette, cx))
+            .collect();
+        Some(section(strings::effects(), Some(add), rows, palette))
+    }
+
+    fn effect_row(
+        &self,
+        node: &Node,
+        index: usize,
+        effect: Effect,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (id, kind, enabled) = (node.id, effect.kind, !node.locked);
+        let swatch = kind.is_shadow().then(|| {
+            paint_swatch(effect.color, None, palette)
+                .id(("effect-color", index))
+                .when(enabled, |this| {
+                    this.cursor_pointer()
+                        .hover(|style| style.border_color(rgb(palette.accent)))
+                        .tooltip(tooltip(strings::open_palette(), palette))
+                        .on_click(
+                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                                let target =
+                                    color_view::PickTarget::Effect(this.target_with(id), index);
+                                this.open_picker(target, event.position(), window, cx);
+                            }),
+                        )
+                })
+        });
+        let kinds = KINDS
+            .into_iter()
+            .filter(|kind| fits(node, *kind) || *kind == effect.kind)
+            .map(|to| {
+                let (icon, name) = strings::effect_kind(to);
+                command_choice(
+                    ("effect-kind", (index * KINDS.len() + to as usize) as u64),
+                    icon,
+                    name,
+                    to == kind,
+                    enabled,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        let change = at(index, kind, |effect| {
+                            // Between shadows, or between blurs, it keeps
+                            // its values.
+                            *effect = if to.is_shadow() == kind.is_shadow() {
+                                Effect {
+                                    kind: to,
+                                    ..*effect
+                                }
+                            } else {
+                                Effect {
+                                    visible: effect.visible,
+                                    ..Effect::new(to)
+                                }
+                            };
+                        });
+                        this.change_effects(id, change, cx);
+                    }),
+                )
+            });
+        let visible = command(
+            ("effect-visible", index),
+            if effect.visible {
+                Icon::Eye
+            } else {
+                Icon::EyeOff
+            },
+            if effect.visible {
+                strings::hide_effect()
+            } else {
+                strings::show_effect()
+            },
+            enabled,
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                let shown = !effect.visible;
+                let change = at(index, kind, |effect| effect.visible = shown);
+                this.change_effects(id, change, cx);
+            }),
+        );
+        let remove = command(
+            ("effect-remove", index),
+            Icon::Trash,
+            strings::remove_effect(),
+            enabled,
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                this.change_effects(
+                    id,
+                    |_, effects| {
+                        if effects.get(index).is_some_and(|effect| effect.kind == kind) {
+                            effects.remove(index);
+                        }
+                    },
+                    cx,
+                );
+            }),
+        );
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(div().flex().items_center().gap(px(2.0)).children(kinds))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .children(swatch)
+                    .child(visible)
+                    .child(remove),
+            );
+        let cell = |part: Part| {
+            let value = match self.effect_fields.fields.get(&(index, part)) {
+                Some(view) => view.clone().into_any_element(),
+                None => muted(inspector::number(part.get(&effect)), palette)
+                    .flex()
+                    .items_center()
+                    .h(px(metrics::ROW_HEIGHT))
+                    .pl(px(part.inset()))
+                    .rounded(px(metrics::RADIUS_FIELD))
+                    .bg(rgb(palette.well))
+                    .into_any_element(),
+            };
+            div().relative().flex_1().min_w_0().child(value).child(
+                muted(part.label(), palette)
+                    .absolute()
+                    .left(px(metrics::SPACE_S))
+                    // Shares its baseline with the larger text of the value.
+                    .top(px(1.0))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .text_size(px(metrics::TEXT_S)),
+            )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(metrics::SPACE_XS))
+            .pb(px(metrics::SPACE_XS))
+            .child(head)
+            .children(Part::of(&node.kind, kind).chunks(2).map(|parts| {
+                div()
+                    .flex()
+                    .gap(px(metrics::SPACE_S))
+                    .children(parts.iter().map(|part| cell(*part)))
+            }))
+            .into_any_element()
+    }
+
+    /// The color of an effect of the first of some layers.
+    pub(super) fn effect_color(&self, target: &Target, index: usize) -> Option<Color> {
+        if target.page != self.page || !self.shows_effects() {
+            return None;
+        }
+        let effect = self.effect(*target.nodes.first()?, index)?;
+        effect.kind.is_shadow().then_some(effect.color)
+    }
+}
+
+/// An icon that is one of several choices.
+fn command_choice(
+    id: impl Into<gpui::ElementId>,
+    icon: Icon,
+    label: &'static str,
+    active: bool,
+    enabled: bool,
+    palette: &Palette,
+    choose: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    segment(id, palette, active)
+        .w(px(metrics::ROW_HEIGHT))
+        .px(px(0.0))
+        .child(icon_image(icon, palette.text))
+        .tooltip(tooltip(label, palette))
+        .map(|this| {
+            if enabled {
+                this.on_click(choose)
+            } else {
+                this.opacity(0.4)
+            }
+        })
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_only_reaches_effects_of_its_kind() {
+        let document = designer_core::sample_document();
+        let page = &document.pages[0];
+        let node = &page.nodes[0];
+        let added = operations(page, &[node.id], |_, effects| {
+            effects.push(Effect::new(EffectKind::LayerBlur));
+        });
+        assert_eq!(added.len(), 1);
+        let mut effects = vec![Effect::new(EffectKind::LayerBlur)];
+        at(0, EffectKind::DropShadow, |effect| effect.blur = 1.0)(node, &mut effects);
+        assert_eq!(effects[0].blur, 8.0);
+        at(0, EffectKind::LayerBlur, |effect| {
+            Part::Blur.set(effect, -3.0)
+        })(node, &mut effects);
+        assert_eq!(effects[0].blur, 0.0);
+        at(4, EffectKind::LayerBlur, |effect| effect.blur = 9.0)(node, &mut effects);
+        assert_eq!(effects.len(), 1);
+    }
+}

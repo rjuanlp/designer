@@ -42,6 +42,16 @@ all from 0 to 1. A `free` gradient ignores `position` and blends the colors by
 their distance to `x` and `y`, which the other kinds ignore. Strokes, the
 canvas, saved colors and prototype states have plain colors only.
 
+## Effects (schema 9)
+
+A layer's optional `effects` lists up to eight shadows and blurs. Each has a
+`kind` (`drop_shadow`, `inner_shadow`, `layer_blur` or `background_blur`) and a
+`blur` radius from 0 to 1000, twice the standard deviation; shadows also have a
+`color`, an `x` and `y` offset and a `spread`, which only frames, rectangles
+and ellipses use. `visible: false` keeps one without drawing it.
+
+## Validation
+
 Documents are validated before writing and before becoming active. The reader
 rejects malformed ZIP or JSON, missing entries, unsafe archive paths, invalid
 model values, and assets or fonts whose hash does not match. Limits: 256 MiB for the

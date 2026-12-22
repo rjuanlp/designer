@@ -418,6 +418,15 @@ pub enum Operation {
         /// The gradient.
         gradient: crate::Gradient,
     },
+    /// Replace the shadows and blurs of a node; none removes them.
+    SetEffects {
+        /// Target page.
+        page: PageId,
+        /// Target node.
+        node: NodeId,
+        /// All of its effects.
+        effects: Vec<crate::Effect>,
+    },
     /// Replace the geometry of a path node without changing its bounds.
     SetPath {
         /// Target page.
@@ -603,6 +612,7 @@ impl Operation {
                 (*page, *node, O::Fill)
             }
             Self::SetStroke { page, node, .. } => (*page, *node, O::Stroke),
+            Self::SetEffects { page, node, .. } => (*page, *node, O::Effects),
             Self::SetOpacity { page, node, .. } => (*page, *node, O::Opacity),
             Self::SetVisible { page, node, .. } => (*page, *node, O::Visible),
             Self::SetText { page, node, .. } => (*page, *node, O::Text),
@@ -615,7 +625,7 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 51] = [
+    pub const NAMES: [&'static str; 52] = [
         "add_color_style",
         "add_text_style",
         "update_color_style",
@@ -650,6 +660,7 @@ impl Operation {
         "set_name",
         "set_fill",
         "set_gradient",
+        "set_effects",
         "set_stroke",
         "convert_to_path",
         "set_path",
@@ -1201,6 +1212,7 @@ impl Document {
                         *fill
                     },
                     gradient: None,
+                    effects: Vec::new(),
                     opacity: 1.0,
                     visible: true,
                     locked: false,
@@ -1380,6 +1392,14 @@ impl Document {
                 }
                 target.fill = Some(gradient.first_color());
                 target.gradient = Some(gradient.clone());
+                affected.push(*node);
+            }
+            Operation::SetEffects {
+                page,
+                node,
+                effects,
+            } => {
+                self.node_mut(*page, *node)?.effects.clone_from(effects);
                 affected.push(*node);
             }
             Operation::SetPath { page, node, path } => {
@@ -1831,6 +1851,7 @@ impl Document {
                     fill: source.fill,
                     stroke: source.stroke,
                     gradient: None,
+                    effects: Vec::new(),
                     opacity: source.opacity,
                     visible: true,
                     locked: false,
@@ -1964,6 +1985,7 @@ impl Document {
                                 sides: Default::default(),
                             }),
                             gradient: None,
+                            effects: Vec::new(),
                             opacity: 1.0,
                             visible: true,
                             locked: false,
@@ -2190,6 +2212,7 @@ impl Operation {
         "reorder_page",
         "set_page_background",
         "set_gradient",
+        "set_effects",
         "insert_node",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
@@ -2236,6 +2259,7 @@ impl Operation {
             Self::SetName { .. } => Self::DISCRIMINATORS[3],
             Self::SetFill { .. } => Self::DISCRIMINATORS[4],
             Self::SetGradient { .. } => "set_gradient",
+            Self::SetEffects { .. } => "set_effects",
             Self::SetOpacity { .. } => Self::DISCRIMINATORS[5],
             Self::SetKeyframe { .. } => Self::DISCRIMINATORS[6],
             Self::RemoveKeyframe { .. } => Self::DISCRIMINATORS[7],
@@ -3031,6 +3055,11 @@ mod tests {
                     Color::rgb(1, 2, 3),
                     Color::rgb(4, 5, 6),
                 ),
+            },
+            Operation::SetEffects {
+                page: PageId(1),
+                node: NodeId(1),
+                effects: vec![crate::Effect::new(crate::EffectKind::DropShadow)],
             },
             Operation::SetStroke {
                 page: PAGE,

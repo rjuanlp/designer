@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add shadows and blurs: drop and inner shadows, blurring a layer and blurring
+  what is behind it. They are in the properties, in the MCP operation
+  `set_effects` and in what is imported from Figma.
+- Fix pictures that vanished while dragging a layer.
+- A layer dragged out of its frame goes to the frame under the pointer, or to
+  the page, so it is no longer hidden. Dragging a part of an instance moves the
+  whole instance.
 - Fix the access violation when closing with unsaved changes and discarding
   them.
 - Resize layers on the canvas by their corners and edges, several at once.

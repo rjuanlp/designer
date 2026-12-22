@@ -6,6 +6,7 @@ mod clipboard_view;
 mod color_view;
 mod component_view;
 mod dialogs;
+mod effects_view;
 mod floating;
 mod font_view;
 mod header;
@@ -337,6 +338,8 @@ pub struct Shell {
     /// Room left between arranged layers, and its field.
     arrange_gap: f64,
     arrange_field: Option<gpui::Entity<crate::text_field::view::FieldView>>,
+    /// Fields for the numbers of shadows and blurs.
+    effect_fields: effects_view::EffectFields,
     /// What the drag preview was worked out from, if its layers may be moved
     /// in it directly.
     drag_base: Option<DragBase>,
@@ -608,6 +611,7 @@ impl Shell {
             picker: None,
             arrange_gap: arrange_view::DEFAULT_GAP,
             arrange_field: None,
+            effect_fields: Default::default(),
             drag_base: None,
             catalogs: Default::default(),
             font_download: None,
@@ -3464,6 +3468,7 @@ impl Render for Shell {
         self.sync_page_field(window, cx);
         self.sync_canvas_field(window, cx);
         self.sync_arrange_field(window, cx);
+        self.sync_effect_fields(window, cx);
         self.sync_picker(window, cx);
         self.keep_text_focus(window, cx);
         // Under the opaque start screen there is nothing to draw.

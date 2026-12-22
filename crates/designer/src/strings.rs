@@ -1268,6 +1268,41 @@ pub fn add_stroke() -> &'static str {
 pub fn remove_stroke() -> &'static str {
     pick("Quitar trazo", "Remove stroke")
 }
+pub fn effects() -> &'static str {
+    pick("Efectos", "Effects")
+}
+pub fn add_effect() -> &'static str {
+    pick("A\u{00f1}adir efecto", "Add effect")
+}
+pub fn remove_effect() -> &'static str {
+    pick("Quitar efecto", "Remove effect")
+}
+pub fn hide_effect() -> &'static str {
+    pick("Ocultar efecto", "Hide effect")
+}
+pub fn show_effect() -> &'static str {
+    pick("Mostrar efecto", "Show effect")
+}
+pub fn effect_blur() -> &'static str {
+    pick("Desenfoque", "Blur")
+}
+pub fn effect_spread() -> &'static str {
+    pick("Extensi\u{00f3}n", "Spread")
+}
+/// The icon and name of a kind of effect.
+pub fn effect_kind(kind: designer_core::EffectKind) -> (crate::icons::Icon, &'static str) {
+    use crate::icons::Icon;
+    use designer_core::EffectKind;
+    match kind {
+        EffectKind::DropShadow => (Icon::DropShadow, pick("Sombra", "Drop shadow")),
+        EffectKind::InnerShadow => (Icon::InnerShadow, pick("Sombra interior", "Inner shadow")),
+        EffectKind::LayerBlur => (Icon::LayerBlur, pick("Desenfocar la capa", "Layer blur")),
+        EffectKind::BackgroundBlur => (
+            Icon::BackgroundBlur,
+            pick("Desenfocar lo de detr\u{00e1}s", "Background blur"),
+        ),
+    }
+}
 pub fn convert_path() -> &'static str {
     pick("Convertir en trazado", "Convert to path")
 }

@@ -256,6 +256,7 @@ mod tests {
                 bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
                 fill: Some(Color::rgb(10, 10, 10)),
                 gradient: None,
+                effects: Vec::new(),
                 opacity: 1.0,
                 visible: true,
                 locked: false,

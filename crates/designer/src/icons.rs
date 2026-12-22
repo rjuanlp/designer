@@ -206,11 +206,23 @@ pub enum Icon {
     FoldAll,
     /// Unfold the whole tree.
     UnfoldAll,
+    /// A shadow behind a layer.
+    DropShadow,
+    /// A shadow inside a layer.
+    InnerShadow,
+    /// A layer out of focus.
+    LayerBlur,
+    /// What is behind a layer, out of focus.
+    BackgroundBlur,
 }
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 98] = [
+    pub const ALL: [Self; 102] = [
+        Self::DropShadow,
+        Self::InnerShadow,
+        Self::LayerBlur,
+        Self::BackgroundBlur,
         Self::FoldAll,
         Self::UnfoldAll,
         Self::FillSolid,
@@ -603,6 +615,22 @@ impl Icon {
             Self::SpreadX => (
                 "icons/spread-x.svg",
                 r##"<path d="M2 2v12M14 2v12M6.5 4.5h3v7h-3Z"/>"##,
+            ),
+            Self::DropShadow => (
+                "icons/drop-shadow.svg",
+                r#"<path d="M2.5 2.5h8v8h-8Z"/><path d="M13.5 5.500v8h-8" stroke-width="2.4"/>"#,
+            ),
+            Self::InnerShadow => (
+                "icons/inner-shadow.svg",
+                r#"<path d="M2.5 2.5h11v11h-11Z"/><path d="M5.500 11.500v-6h6" stroke-width="2.4"/>"#,
+            ),
+            Self::LayerBlur => (
+                "icons/layer-blur.svg",
+                r#"<circle cx="8" cy="8" r="2.5"/><circle cx="8" cy="8" r="5.8" stroke-dasharray="1.2 2.4"/>"#,
+            ),
+            Self::BackgroundBlur => (
+                "icons/background-blur.svg",
+                r#"<path d="M6 6h7.500v7.500h-7.500Z"/><path d="M2.500 9.500v-7h7" stroke-dasharray="1.2 2.2"/>"#,
             ),
             Self::SpreadY => (
                 "icons/spread-y.svg",

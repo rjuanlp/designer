@@ -104,7 +104,7 @@ pub fn execute_session_request(
             "prototype_triggers": ["hover", "hover_leave", "click"],
             "unsupported": [
                 "per-character text styles",
-                "effects", "boolean operations"
+                "boolean operations"
             ]
         })),
         SessionRequest::ReadDocument => {

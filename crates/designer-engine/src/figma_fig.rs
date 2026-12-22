@@ -212,7 +212,10 @@ fn wanted(type_name: &str, field: &str) -> bool {
                 | "imageScaleMode"
                 | "paintFilter"
         ),
-        "Effect" => matches!(field, "type" | "visible"),
+        "Effect" => matches!(
+            field,
+            "type" | "visible" | "color" | "offset" | "radius" | "spread"
+        ),
         "ComponentPropAssignment" => field != "legacyDerivedTextData",
         "ComponentPropDef" => matches!(field, "id" | "parentPropDefId"),
         _ => true,

@@ -37,8 +37,8 @@ importer supports frames, groups, rectangles, ellipses, text with its layer
 style, vectors, lines and combined shapes, pictures, corner radii, clipping,
 bounds, the first visible solid or gradient fill, the first visible solid stroke with its alignment and sides,
 the page color, auto layout, constraints, components, variants, instances with
-overrides, and local styles. It warns about missing drawings and pictures,
-gradients that can only be approximated, effects, per-character text styles, underlines, automatic case,
+overrides, local styles, and shadows and blurs. It warns about missing drawings and pictures,
+gradients that can only be approximated, effects other than shadows and blurs, per-character text styles, underlines, automatic case,
 dashes, uneven corners or borders, rotation and wrapping auto layout; missing or
 unrepresentable values are normalized and reported. Oversized names and
 text are truncated with a warning. Preserve editable hierarchy; never silently
@@ -55,7 +55,7 @@ inside Designer and do not imply round-trip compatibility with Figma.
 
 A successful migration includes the resulting .dsg, mapping/loss report, reopened
 document validation and before/after screenshots. This importer is a migration starting point, not a round-trip Figma bridge.
-Font files, effects, rotation and animation are not imported. Turned rectangles,
+Font files, rotation and animation are not imported. Turned rectangles,
 ellipses and vectors keep their look because their outline is imported.
 
 ## What changes on the way

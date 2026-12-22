@@ -151,6 +151,7 @@ mod tests {
             fill: Some(Color::rgb(255, 255, 255)),
             stroke: None,
             gradient: None,
+            effects: Vec::new(),
             opacity: 1.0,
             visible: true,
             locked: false,

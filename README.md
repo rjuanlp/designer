@@ -15,8 +15,8 @@ anything you care about: the `.dsg` format can still change.
 What works today:
 
 - **Drawing:** frames, rectangles, ellipses, pen paths with editable anchors
-  and handles, strokes, linear, radial, angular and custom gradients, aligning
-  and spacing several layers, zoom and pan, undo and redo.
+  and handles, strokes, linear, radial, angular and custom gradients, shadows
+  and blurs, aligning and spacing several layers, zoom and pan, undo and redo.
 - **Text and images:** system fonts, optional online catalogs, Google Fonts and
   Fontsource, whose fonts are embedded in the document, and PNG/JPEG images.
 - **Layout:** pages, auto layout and resize constraints.
@@ -38,7 +38,7 @@ Known limitations:
 
 - Layers cannot be rotated. Inside auto layout they are reordered in the layers
   panel, not on the canvas.
-- Only fills take gradients, and gradients of imported Figma files are not read.
+- Only fills take gradients. Shadows and blurs cannot be animated.
   The color palette's areas are not exposed to screen readers.
 - The interface creates interactions from the initial state only. Longer chains need MCP.
 - Performance has been measured on one machine only (RTX 4050 Laptop); see the

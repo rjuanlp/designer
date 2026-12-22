@@ -30,6 +30,8 @@ pub enum Overridable {
     Fill,
     /// Stroke.
     Stroke,
+    /// Shadows and blurs.
+    Effects,
     /// Opacity.
     Opacity,
     /// Visibility.
@@ -183,6 +185,7 @@ fn copy_property(from: &Node, to: &mut Node, property: Overridable) {
             to.stroke = from.stroke;
             to.styles.stroke = from.styles.stroke;
         }
+        Overridable::Effects => to.effects.clone_from(&from.effects),
         Overridable::Opacity => to.opacity = from.opacity,
         Overridable::Visible => to.visible = from.visible,
         Overridable::Text => {
@@ -316,6 +319,7 @@ fn sync_instance(
     instance.fill = main.fill;
     instance.gradient.clone_from(&main.gradient);
     instance.stroke = main.stroke;
+    instance.effects.clone_from(&main.effects);
     instance.opacity = main.opacity;
     instance.visible = main.visible;
     instance.layout.auto = main.layout.auto;

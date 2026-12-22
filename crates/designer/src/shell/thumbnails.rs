@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::*;
 use designer_core::{AssetId, ImageAsset, ImageScaleMode, LineHeight, PathSegment, TextAlign};
-use designer_render::document::{DrawItem, Shape, content_bounds, display_list};
+use designer_render::document::{DrawItem, ShadowPlace, Shape, content_bounds, display_list};
 use gpui::{ContentMask, Corners, PathBuilder, RenderImage, TextRun, point, size};
 
 /// Shapes drawn at most; the smallest ones are left out first.
@@ -116,7 +116,9 @@ impl Thumbnail {
         let region = page
             .and_then(|page| region(page))
             .unwrap_or(Rect::new(0.0, 0.0, 1440.0, 900.0));
-        let mut items: Vec<DrawItem> = page.map(|page| display_list(page)).unwrap_or_default();
+        let mut items: Vec<DrawItem> = page
+            .map(|page| designer_render::effects::plain(&display_list(page)))
+            .unwrap_or_default();
         items.retain(|item| touches(item.bounds, region));
         if items.len() > MAX_ITEMS {
             let area = |item: &DrawItem| item.bounds.width * item.bounds.height;
@@ -242,6 +244,23 @@ impl Thumbnail {
             None => window.paint_quad(gpui::fill(at, paint).corner_radii(Corners::all(radius))),
         };
         match &item.shape {
+            Shape::BoxShadow {
+                corner_radius,
+                deviation,
+                place: ShadowPlace::Behind,
+                ..
+            } => window.paint_shadows(
+                at,
+                Corners::all(px((*corner_radius * scale) as f32)),
+                &[gpui::BoxShadow {
+                    color,
+                    offset: point(px(0.0), px(0.0)),
+                    blur_radius: px((*deviation * scale) as f32),
+                    spread_radius: px(0.0),
+                }],
+            ),
+            // Too small to miss them.
+            Shape::BoxShadow { .. } | Shape::Effect { .. } => {}
             Shape::Rectangle { corner_radius } => {
                 let most = at.size.width.min(at.size.height) / 2.0;
                 round(window, px((*corner_radius * scale) as f32).min(most));
