@@ -31,6 +31,17 @@ cargo doc --workspace --no-deps --locked
 cargo run --locked -p designer
 ```
 
+Cargo never deletes what it built before, so `target` grows to tens of
+gigabytes. To keep only the two release executables, close Designer and run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
+```
+
+It builds them into `target\release` and, if that worked, deletes everything
+else in `target` except `target\package`. The next build starts from nothing;
+`-KeepCache` skips the cleaning while changing code.
+
 The application opens the sample document. Ctrl+N creates an empty document;
 Frame, Rectangle and Ellipse draw shapes by clicking or dragging, Pen draws
 paths and Text writes on the canvas. A double click edits a path or a text and
