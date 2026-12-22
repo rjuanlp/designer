@@ -1,55 +1,77 @@
 # Designer
 
-An independent, MIT-licensed native design and animation editor being built in
-Rust. Windows is the first target. GPUI owns the interface; Vello will render
-the vector canvas. Native documents will use **`.dsg`**.
+An independent, MIT-licensed native design and animation editor written in
+Rust for Windows. GPUI draws the interface and Vello renders the vector canvas
+on the GPU. Documents are local **`.dsg`** files. The interface is in Spanish.
+
+![Designer with the sample document](replica/clone-screens/S02-preview2-dark.png)
 
 ## Project status
 
-**Pre-alpha: basic shape editing and local document files. No release yet.**
-The Windows GPUI application composites a Vello canvas through shared GPU
-textures. Create documents, draw frames/rectangles/ellipses, select and move
-layers, delete, undo/redo, and save/open `.dsg` files. The timeline supports
-basic keyframe editing and playback with constant, linear, ease-in, ease-out,
-and ease-in-out curves, plus nested sequences that hold their final state.
-The inspector remains read-only. Text rendering, pen editing, recovery,
-advanced animation, and MCP remain unimplemented.
-No 60 FPS result has been established.
+**Pre-alpha. Preview builds are available for testing** on the
+[releases page](https://github.com/rjuanlp/designer/releases). Keep copies of
+anything you care about: the `.dsg` format can still change.
 
-![Application shell with the sample document](replica/clone-screens/S02-wide-dark.png)
+What works today:
 
-The project must finish validating Vello texture composition inside GPUI without
-a per-frame CPU readback before expanding the editor; the remaining checks are
-listed in [GPU interop](docs/gpu-interop.md). See the
-[feature matrix](replica/features.csv) and [build log](replica/build-log.md).
+- **Drawing:** frames, rectangles, ellipses, pen paths with editable anchors
+  and handles, strokes, zoom and pan, undo and redo.
+- **Text and images:** system fonts, an optional Google Fonts catalog whose
+  fonts are embedded in the document, and PNG/JPEG images.
+- **Layout:** pages, auto layout and resize constraints.
+- **Components:** main components, variants, instances with overrides, and
+  local color and text styles. They belong to one document; there is no shared
+  library.
+- **Animation:** a keyframe timeline with editable curves, path morphing
+  between matching shapes, and nested sequences.
+- **Interaction:** hover and click states with animated transitions, played in
+  the preview.
+- **Files:** save, open, recovery after an unexpected exit, and import of
+  structured Figma JSON with a report of what was lost.
+- **Agents:** an [MCP server](docs/mcp.md) that edits the open document or a
+  file with the same undoable operations as the interface.
+
+Known limitations:
+
+- Layers cannot be resized by handles on the canvas or reordered by dragging
+  inside auto layout; use the properties panel.
+- The interface creates interactions from the initial state only, with a fixed
+  duration. Longer chains need MCP.
+- Performance has been measured on one machine only (RTX 4050 Laptop); see the
+  [benchmark](docs/benchmark.md). Integrated, hybrid and other vendors' GPUs
+  are untested, and so are changes of display scale while running.
+- Screen-reader speech has not been validated.
+- The executables are not signed, so Windows shows a warning.
+
+The [feature matrix](replica/features.csv) and the
+[build log](replica/build-log.md) record what was checked and how.
+
+## Requirements
+
+64-bit Windows 10 (1703 or later) or Windows 11 and a DirectX 12 graphics card.
+Development and testing have only been done on Windows 11.
 
 ## Documentation
 
-- [Build and verify](docs/build.md)
-- [Architecture and graphics gate](replica/architecture.md)
-- [Document format specification (draft)](docs/dsg-format.md)
-- [Agent integration contract (draft)](docs/mcp.md)
+- [Build, run and keyboard shortcuts](docs/build.md)
+- [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md)
+- [Agent integration (MCP)](docs/mcp.md)
 - [Migration from Figma](docs/figma-migration.md)
+- [Document format](docs/dsg-format.md): [text and images](docs/text-images-format.md),
+  [layout](docs/layout-format.md), [components and styles](docs/components-format.md)
+- [Architecture](replica/architecture.md) and [GPU interop](docs/gpu-interop.md)
+- [Benchmark](docs/benchmark.md)
+- [Release procedure](docs/releases.md)
 - [Forking and maintaining a derivative](docs/forking.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security](SECURITY.md)
-- [Roadmap](ROADMAP.md)
+- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-## Product direction
+## Scope
 
-Local vector design, typography, auto layout, components, a keyframe timeline,
-path morphing, nested sequences and visual interaction states. The application
-will initially use Spanish UI labels; all public documentation is in English.
-Agents will use the same transactional commands as the interface, live or
-headlessly. There is no developer mode, code generation, cloud collaboration,
-or animation export in scope.
-
-The current animation implementation includes keyframes, easing presets,
-nested sequences, and core path rendering/morph evaluation for matching
-topologies. Path editing and morph-key authoring are not yet exposed in the UI.
+There is no developer mode, code generation, cloud collaboration, animation
+export or binary `.fig` compatibility in scope. The application works offline;
+it uses the network only when you browse or pick a font of the online catalog.
 
 Designer is independent of Figma and is not endorsed by it. Original project
 code and documentation are [MIT licensed](LICENSE). Dependencies retain their
-own licenses. Screenshots are captured from the running application and show
-only what it does today.
+own licenses.

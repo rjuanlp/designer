@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.1.0-preview.2 — 2026-12-21
+
+- Keep the builder's folders out of the packaged executables.
 - Fix Esc, Delete, Backspace and Shift+A doing nothing after a click on the
   canvas: it kept the keyboard focus of a text field even when not typing.
 - Move components and styles from their own screen to a collapsible panel under
@@ -36,7 +39,7 @@
   filling children) and resize constraints. Write `.dsg` schema 7; versions 1
   to 6 remain readable.
 - Add components, variant sets and instances with overrides, reset and detach,
-  and linked local color and text styles, with a Components screen.
+  and linked local color and text styles.
 - Import Figma auto layout, constraints, components, instances, local styles and
   solid strokes, and offer all of the above through MCP transactions.
 - Add a hardware benchmark through the application's own canvas path:

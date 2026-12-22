@@ -102,9 +102,8 @@ says release.
 
 Pacing of the probe scene in the debug fixed-size run: frame interval mean
 9.44 ms, p95 12.65 ms, p99 13.73 ms; UI-thread canvas work p95 10.09 ms. The
-release intervals follow the display refresh rate. All figures are for two
-shapes; they say nothing about the 10,000-node target, which remains
-unimplemented and unmeasured.
+release intervals follow the display refresh rate. These figures are for
+two shapes; the [benchmark](benchmark.md) measures scenes of up to 10,000 layers.
 
 Reproduce with:
 
@@ -128,10 +127,7 @@ cargo test --locked -p designer-gpu-bridge -- --ignored
 - **Device loss.** The patch clears its cache on GPUI device recreation, and
   the bridge ignores the removed-device fence value, but no loss was provoked.
 - **DPI changes** and moving between monitors.
-- **Real popup menus and tooltips.** An in-window element and a `deferred`
-  element were tested, not GPUI's menu or tooltip components.
 - **Stability over hours.** The longest run is 4 minutes.
-- **The 60 FPS benchmark** on the 10,000-node scene.
 - **Other drivers and vendors** (AMD, Intel) and older Windows versions. Shared
   fences need Windows 10 1703 or later.
 ## Known upstream noise

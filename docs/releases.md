@@ -1,6 +1,7 @@
 # Release procedure
 
-No release has been published. This page is the procedure and the checklist;
+Only previews have been published
+([releases](https://github.com/rjuanlp/designer/releases)). This page is the procedure and the checklist;
 [the release review](../replica/release-review.md) records where the project
 stands against it.
 
@@ -14,7 +15,7 @@ contains:
   console program: MCP clients talk to it over stdio). The script checks the
   PE subsystem of both.
 - `LICENSE`, `README.md`, `CHANGELOG.md`, `SECURITY.md`,
-  `THIRD_PARTY_NOTICES.md`.
+  `THIRD_PARTY_NOTICES.md`, and `LEEME.txt` with instructions for testers.
 - `THIRD_PARTY_LICENSES.md`: every crate linked into either executable, from
   `Cargo.lock`, with its license and where its text is; `licenses/<crate>-<version>/`
   holds the license files from the crate's own source. Crates that publish no
@@ -26,8 +27,18 @@ contains:
   compiler and build time.
 - `SHA256SUMS.txt` for every file in the package.
 
+The build remaps source paths, and the script stops if an executable still
+contains the builder's user folder. The version comes from `Cargo.toml`.
+
 The script refuses a dirty working tree unless `-AllowDirty` is given. It
 publishes, uploads and tags nothing.
+
+## Previews
+
+A preview (`v<version>-preview.N`, marked as a pre-release) does not need the
+whole checklist below. It needs `verify.ps1` green on the released commit, a
+package from `package.ps1` whose executables were started, and notes under
+`docs/release-notes/` that state the open limitations.
 
 ## Checklist before a release
 

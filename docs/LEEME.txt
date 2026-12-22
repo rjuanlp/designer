@@ -1,0 +1,21 @@
+Designer: versión preliminar para probar
+
+1. Extrae la carpeta completa y abre designer.exe. La aplicación no está
+   firmada: si Windows muestra "Windows protegió su PC", pulsa "Más
+   información" y "Ejecutar de todas formas".
+2. Necesitas Windows de 64 bits y una tarjeta gráfica con DirectX 12. El lienzo
+   puede tardar unos segundos en aparecer.
+3. El formato .dsg todavía puede cambiar: guarda copias de lo que te importe.
+
+Qué probar:
+- Dibuja formas y un trazado con la pluma. Con doble clic editas sus puntos y
+  con Esc sales.
+- Escribe un texto, cambia su fuente e inserta una imagen.
+- Crea, renombra (doble clic) y borra páginas.
+- Selecciona un marco, activa auto layout y añade capas.
+- Crea un componente e inserta copias desde "Componentes y estilos".
+- En Vista previa, crea un estado al pulsar una capa y pruébalo.
+- Arrastra los bordes de los paneles para cambiar su tamaño.
+
+Si algo falla, cuenta qué hiciste justo antes, qué esperabas y qué tarjeta
+gráfica tienes: https://github.com/rjuanlp/designer/issues

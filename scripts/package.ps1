@@ -46,6 +46,7 @@ function Get-PeSubsystem([string]$Path) {
     return [System.BitConverter]::ToUInt16($bytes, $pe + 24 + 68)
 }
 
+$savedFlags = $env:CARGO_ENCODED_RUSTFLAGS
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $root
 try {
@@ -56,6 +57,16 @@ try {
     }
     $commit = (& git rev-parse --short=12 HEAD).Trim()
 
+    # Keep the builder's folders (and user name) out of the executables: panic
+    # locations are remapped and the PDB is referenced by file name only.
+    $cargoHome = $env:CARGO_HOME
+    if (-not $cargoHome) { $cargoHome = Join-Path $env:USERPROFILE '.cargo' }
+    $env:CARGO_ENCODED_RUSTFLAGS = @(
+        "--remap-path-prefix=$env:USERPROFILE=home",
+        "--remap-path-prefix=$cargoHome=cargo",
+        "--remap-path-prefix=$root=designer",
+        '-Clink-arg=/PDBALTPATH:%_PDB%'
+    ) -join [char]0x1f
     Invoke-Checked 'cargo' (@('build', '--release', '--locked') + ($binaries | ForEach-Object { @('-p', $_) }))
 
     $metadata = (& cargo metadata --format-version 1 --locked --filter-platform $target) -join "`n" |
@@ -76,11 +87,18 @@ try {
         if ($subsystem -ne $expectedSubsystem[$binary]) {
             throw "$binary.exe has PE subsystem $subsystem, expected $($expectedSubsystem[$binary])"
         }
+        $content = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($exe))
+        foreach ($private in @($env:USERPROFILE, $env:USERPROFILE.Replace('\', '/'))) {
+            if ($content.IndexOf($private, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "$binary.exe contains the builder's folder"
+            }
+        }
         Copy-Item $exe $stage
     }
     foreach ($file in @('LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', 'SECURITY.md')) {
         Copy-Item (Join-Path $root $file) $stage
     }
+    Copy-Item (Join-Path $root 'docs\LEEME.txt') $stage
     Copy-Item (Join-Path $root 'vendor\README.md') (Join-Path $stage 'licenses\gpui-patch-README.md')
     New-Item -ItemType Directory -Force (Join-Path $stage 'licenses\common') | Out-Null
     Copy-Item (Join-Path $root 'licenses\*.txt') (Join-Path $stage 'licenses\common')
@@ -202,4 +220,7 @@ try {
     Write-Output "Package: $zip"
     Write-Output "SHA-256: $zipHash"
     Write-Output "Third-party crates: $($rows.Count); standard text: $($generated.Count); missing: $($missing.Count)"
-} finally { Pop-Location }
+} finally {
+    $env:CARGO_ENCODED_RUSTFLAGS = $savedFlags
+    Pop-Location
+}

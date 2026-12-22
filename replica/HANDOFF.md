@@ -21,10 +21,10 @@ Instrucciones posteriores del usuario, todas vigentes:
 | # | Paquete | Estado |
 | --- | --- | --- |
 | 1 | Editor base: identidad, operaciones nuevas, recorte de marcos, inspector editable, iconos, zoom/pan, flechas, preferencias, recuperación | **hecho** (fusionado; ver abajo) |
-| 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **implementado, pendiente de prueba real** (rama `codex/paths-and-strokes`) |
-| 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **A, B, C y D implementadas, pendiente de prueba real** (rama `codex/text-and-images`) |
-| 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, pantalla S03, cobertura MCP e importación Figma de todo ello | **A–D implementadas y probadas en la app** con entrada simulada; pendiente de prueba real (rama `codex/layout-components`) |
-| 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | **hecho en `codex/layout-components`**; el benchmark revela que la interfaz no escala (ver abajo) |
+| 2 | Pluma, edición de trazados, claves de morph en la UI, curvas Bézier editables, trazo (`stroke`) | **fusionado** (2026-12-21); prueba real del usuario sin completar |
+| 3 | Tipografía (render de texto con parley + fuentes del sistema, herramienta de texto) e imágenes (assets PNG/JPEG dentro del `.dsg`) | **fusionado** (2026-12-21); prueba real del usuario sin completar |
+| 4 | Auto layout y restricciones, componentes/variantes/instancias, estilos locales, panel S03, cobertura MCP e importación Figma de todo ello | **fusionado** (2026-12-21); prueba real del usuario sin completar |
+| 5 | **Hito 6**: benchmark de hardware, empaquetado, onboarding de forks, revisión de release | **fusionado** (2026-12-21); quedan puntos abiertos en `release-review.md` |
 
 Los encargos redactados para Codex (paquete 1 completo y la sección del
 inspector) están en el directorio temporal de la sesión y pueden perderse; su

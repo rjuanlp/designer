@@ -1,31 +1,35 @@
-# DSG format — current v4 subset
+# DSG format — schema 7
 
-The engine reads and writes ZIP archives containing UTF-8 `manifest.json`
-and `document.json`. The manifest has `format: "designer-dsg"`,
-`schema_version: 4` and a generator string. Document IDs survive save/open.
-The reader remains compatible with versions 1 to 3; new writes use version 4
-for frame clipping. Frame kinds contain `clips_content: bool`; an absent field
-defaults to false, preserving unclipped rendering of older documents.
-Interactive prototype states and transitions remain supported. Documents are validated
-before writing and before becoming active state.
+A `.dsg` file is a ZIP archive with:
 
-Contract coverage includes reading a generated version 3 archive with the
-clipping field omitted, and a version 4 write/read round trip with clipping
-enabled. Text-field editing state is transient and adds no archive fields.
+| Entry | Content |
+| --- | --- |
+| `manifest.json` | `format: "designer-dsg"`, `schema_version: 7` and a generator string. |
+| `document.json` | The document in UTF-8. Identifiers survive save and open. |
+| `assets/<sha256>.png`, `.jpg` | Images used by the document. |
+| `fonts/<sha256>.ttf`, `.otf` | Embedded fonts used by the document. |
 
-The reader rejects malformed ZIP/JSON, missing entries, unsafe archive paths,
-invalid model values and future schema versions. Limits: 256 MiB for an on-disk
-archive, 64 MiB uncompressed document, 64 KiB manifest, 4096 entries.
+Details are in [text and images](text-images-format.md),
+[layout](layout-format.md) and [components and styles](components-format.md).
+
+Writes always use schema 7. Versions 1 to 6 remain readable; missing fields
+take defaults that keep older documents looking the same. A newer schema is
+refused. **The format is not frozen**: until it is, a new version may write
+files that older builds cannot open. Do not use simultaneous writers.
+
+Documents are validated before writing and before becoming active. The reader
+rejects malformed ZIP or JSON, missing entries, unsafe archive paths, invalid
+model values, and assets or fonts whose hash does not match. Limits: 256 MiB for the
+archive, 64 MiB for the uncompressed document, 64 KiB for the manifest and
+4096 entries; each asset and font read is also bounded.
+
 Save writes a sibling temporary file, flushes it and renames it over the
-previous destination. Failed saves leave the session dirty and preserve the
-previous destination. Contract tests cover replacement and failed writes.
+previous destination. A failed save leaves the session dirty and keeps the
+previous file. Unsaved work is also kept in recovery snapshots, which use this
+same format outside the document's folder. There is no published JSON schema.
 
-This is a partial implementation: assets, recovery snapshots,
-migration, published JSON schemas and interrupted-save recovery are not
-implemented. Do not treat the format as frozen or use simultaneous writers.
-
-See `crates/designer-engine/tests/dsg_contract.rs` for generated fixtures and
-round-trip, corrupt, future-version, invalid-model and unsafe-path tests.
+See `crates/designer-engine/tests/dsg_contract.rs` for round-trip, corrupt,
+future-version, invalid-model and unsafe-path tests.
 
 ## `Session` locks
 

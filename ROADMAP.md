@@ -1,18 +1,24 @@
 # Roadmap
 
-1. Reproducible Rust/MSVC build and GPUI–Vello graphics feasibility. Works on
-   one machine; DPI change, device loss and hybrid-GPU checks remain open.
-2. **Active:** native shell (read-only structure done) and the
-   create/draw/animate/save/reopen/MCP/undo vertical slice.
-3. Vector tools, typography, layout, components and local styles.
-4. Advanced animation, nested sequences and morphing.
-5. Interactive states, structured Figma migration, accessibility and complete
-   MCP capability coverage.
-6. Hardware benchmark, packaging, fork onboarding and release review.
+| # | Milestone | State |
+| --- | --- | --- |
+| 1 | Reproducible Windows build and GPUI–Vello graphics | Works on one machine. DPI change, device loss and hybrid GPUs are open. |
+| 2 | Shell and the create, draw, animate, save, reopen, MCP and undo slice | Done. |
+| 3 | Vector tools, typography, layout, components and local styles | Implemented; being tested by users. |
+| 4 | Advanced animation, nested sequences and morphing | Implemented; being tested by users. |
+| 5 | Interactive states, Figma migration, accessibility and MCP coverage | Partial: screen-reader speech, chaining states in the interface and non-Windows live MCP are open. |
+| 6 | Benchmark, packaging, fork onboarding and release review | Partial: see the [release review](replica/release-review.md). |
 
-These are milestones, not completed capabilities or promised dates. See
-[features](replica/features.csv) for current status. No cloud, developer mode,
-code generation, animation export or binary .fig compatibility is planned.
+Next, in no fixed order and without promised dates: resize handles on the
+canvas, drag reordering in auto layout, duration and curve controls for
+transitions, interactions from any state, tests on other GPUs, and a frozen
+`.dsg` format. No cloud, developer mode, code generation, animation export or
+binary .fig compatibility is planned. [Features](replica/features.csv) has the
+status in detail.
+
+## History
+
+The notes below were written as each part landed and describe that moment.
 
 Implementation checkpoint **hito 3** (separate from roadmap item 3): basic
 create/draw/save/reopen/undo is implemented. Text, animation UI and MCP in the
@@ -47,8 +53,7 @@ previewing) and a draggable cubic-bezier plot with numeric fields. These were
 exercised in the running app with simulated input; a check with real input and
 the inspector tooltip problem remain open, so the related items stay partial.
 
-Package 3 (branch `codex/text-and-images`, implemented, awaiting the user's
-real-input check): text styles and rendering with system fonts, PNG/JPEG image
+Package 3 (merged 2026-12-21): text styles and rendering with system fonts, PNG/JPEG image
 assets inside `.dsg` (schema v6), text tool and image insertion. Section D,
 requested by the user, adds an online font catalog (Google Fonts) whose families are
 downloaded on demand, cached per user and embedded in the `.dsg` when used,
@@ -61,18 +66,17 @@ After package 5 and before the release review, a visual polish pass over the
 whole interface (depth, hierarchy, interaction states, spacing) was requested
 by the user: the current UI looks too flat.
 
-Package 4 (branch `codex/layout-components`, implemented and exercised in
-the running app with simulated input, awaiting the user's real-input check): auto layout and resize constraints (schema 7); main
+Package 4 (merged 2026-12-21, exercised with simulated input): auto layout and resize constraints (schema 7); main
 components, variant sets and instances rebuilt in every transaction with
 automatic overrides, detach, reset and variant swaps; local color and text
 styles linked from layers; the Components panel (S03) with components,
 styles, missing dependencies and overrides; Figma import of all of the
 above; MCP capabilities cover the new operations.
 
-Package 5 (**hito 6**, roadmap item 6, same branch): a hardware benchmark
+Package 5 (**hito 6**, roadmap item 6, merged 2026-12-21): a hardware benchmark
 through the real canvas path (`designer --benchmark N`,
 [results](docs/benchmark.md)), `scripts/package.ps1` with license inventory
-and checksums (written, not yet run), a fork guide built on the identity
+and checksums, a fork guide built on the identity
 module and a [release review](replica/release-review.md). On an RTX 4050 Laptop,
 after virtualizing the layers panel and caching the accessibility tree,
 panning keeps a 7 ms mean frame interval up to 1,000 layers and 19 ms at

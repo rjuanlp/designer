@@ -30,4 +30,4 @@ AutoWidth measures both dimensions without wrapping; AutoHeight measures height
 at the current width; Fixed retains bounds. Non-finite measurements retain the
 previous draft bounds. No measurer means no automatic bounds changes. The MCP
 bridge calls this same session commit path. Replacement sessions retain the
-host measurer. Text and image rendering and editing UI remain pending.
+host measurer.

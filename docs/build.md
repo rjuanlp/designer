@@ -23,7 +23,7 @@ cargo doc --workspace --no-deps --locked
 ```
 
 `Cargo.lock` and `rust-toolchain.toml` are checked in and every command uses
-`--locked`. There is no installable application or file association yet.
+`--locked`. There is no installer or file association yet; previews are zip files.
 
 ## Running the application shell
 
@@ -32,7 +32,9 @@ cargo run --locked -p designer
 ```
 
 The application opens the sample document. Ctrl+N creates an empty document;
-Frame, Rectangle and Ellipse draw shapes by clicking or dragging. Move selects
+Frame, Rectangle and Ellipse draw shapes by clicking or dragging, Pen draws
+paths and Text writes on the canvas. A double click edits a path or a text and
+Escape leaves it. Move selects
 and drags layers. Delete removes an unlocked selection. The inspector edits names,
 bounds, rectangle radius, opacity, fill, visibility, locking and frame clipping.
 Enter or focus loss commits one undoable transaction; Escape restores the value.
@@ -40,16 +42,15 @@ Numbers accept a decimal comma or point, and fills accept `#RRGGBB` or
 `#RRGGBBAA`. Invalid values revert with a Spanish status message. Layer controls
 toggle visibility and locking, and raise/lower within the sibling paint order.
 In Preview, bounds, fill and opacity edit the selected state's overrides;
-reset controls restore inheritance from the base node. A debug build
-takes several seconds to show its first frame while the GPU device and Vello
-shaders are prepared; the window is empty until then.
+reset controls restore inheritance from the base node. The canvas
+appears a few seconds after the window, while its shaders are prepared.
 
 Launch options set the initial state, mainly for screenshots:
 
 | Option | Meaning |
 | --- | --- |
 | `--size 1440x900` | Window size in logical pixels, at least 390x560. |
-| `--screen NAME` | `documents`, `design`, `components`, `preview`, `import` or `preferences`. |
+| `--screen NAME` | `documents`, `design`, `preview`, `import` or `preferences`. |
 | `--page N` | Zero-based page index. |
 | `--select ID` | Node id to select on that page. |
 | `--panel NAME` | `layers`, `canvas` or `inspector`; used below 760 logical pixels of width. |
@@ -67,14 +68,13 @@ Left/Right moves between the top-level sections.
 
 In the timeline, select a layer and property, seek to a time, then add or
 adjust a keyframe. The curve button cycles through constant, linear, ease-in,
-ease-out, and ease-in-out presets; the adjacent graph previews the selected
-curve. Playback loops for the page duration. `Editar base` returns the canvas
+ease-out, and ease-in-out presets; the adjacent graph shows the curve, and its
+handles and numeric fields edit it. Playback loops for the page duration. `Editar base` returns the canvas
 to its unanimated values. Nested sequences can be added at the current playhead
 and selected from the timeline. A child sequence uses an offset and duration
-relative to its parent, plays once, then holds its last values. Direct curve
-editing and path/morph-key authoring are not yet available in the UI. The
-document model and renderer support paths and morph keyframes between paths
-with matching segment topology.
+relative to its parent, plays once, then holds its last values. The
+Shape channel sets morph keys between paths with matching segment topology;
+edit the shape on the canvas at the playhead.
 
 Application identity is centralized in `designer_engine::identity`: display
 name, storage directory, named pipe prefix and recovery directory name.
