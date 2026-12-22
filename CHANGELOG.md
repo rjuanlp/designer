@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+## 0.1.0-preview.4 — 2026-12-22
+
 - Add shadows and blurs: drop and inner shadows, blurring a layer and blurring
   what is behind it. They are in the properties, in the MCP operation
   `set_effects` and in what is imported from Figma.
+- Add `scripts\build.ps1`, which builds the two executables and deletes the
+  rest of what Cargo leaves in `target`.
 - Fix pictures that vanished while dragging a layer.
 - A layer dragged out of its frame goes to the frame under the pointer, or to
   the page, so it is no longer hidden. Dragging a part of an instance moves the

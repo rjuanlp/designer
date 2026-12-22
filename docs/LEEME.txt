@@ -13,7 +13,11 @@ Qué probar:
   con Esc sales.
 - Selecciona varias capas arrastrando o con Ctrl, y alinéalas o ponlas en fila.
 - Rellena una forma con un degradado y mueve sus colores.
-- Cambia el tema en Configuración.
+- Pon una sombra a una capa, o un vidrio: relleno casi transparente y el
+  efecto "Desenfocar lo de detrás".
+- Cambia de tamaño una capa desde sus esquinas y cópiala en otra página.
+- Abre un archivo .fig de Figma desde Importar o soltándolo en el lienzo.
+- Cambia el tema y el idioma en Configuración.
 - Escribe un texto, cambia su fuente e inserta una imagen.
 - Crea, renombra (doble clic) y borra páginas.
 - Selecciona un marco, activa auto layout y añade capas.

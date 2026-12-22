@@ -2,7 +2,8 @@
 
 An independent, MIT-licensed native design and animation editor written in
 Rust for Windows. GPUI draws the interface and Vello renders the vector canvas
-on the GPU. Documents are local **`.dsg`** files. The interface is in Spanish.
+on the GPU. Documents are local **`.dsg`** files. The interface is in
+Spanish or English.
 
 ![Designer with the sample document](replica/clone-screens/S02-preview3-dark.png)
 
@@ -44,8 +45,6 @@ Known limitations:
 - Performance has been measured on one machine only (RTX 4050 Laptop); see the
   [benchmark](docs/benchmark.md). Integrated, hybrid and other vendors' GPUs
   are untested, and so are changes of display scale while running.
-- Preview 3 can end with an access violation (`0xC0000005`) when it is closed
-  with unsaved changes. This is fixed for the next preview.
 - Screen-reader speech has not been validated.
 - The executables are not signed, so Windows shows a warning.
 
