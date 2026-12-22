@@ -455,3 +455,10 @@ input, and the smoothness of the animations, which captures do not show.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (258 tests; composited probe at a 6.9 ms mean
 frame interval).
+
+Opening a page with a long name containing «·» then closed the app: the new
+measurement of truncated text reused runs that the first one had shortened.
+Fixed in the vendored patch and checked in the app with that same document, at
+the default width and while resizing the panel; no automated test covers it.
+Empty pages no longer say that they are empty, at the user's request. Verified
+again with the same command: exit 0.

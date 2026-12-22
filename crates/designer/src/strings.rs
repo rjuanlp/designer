@@ -276,7 +276,6 @@ pub fn page_name(number: usize) -> String {
     format!("Página {number}")
 }
 pub const LAYERS: &str = "Capas";
-pub const NO_LAYERS: &str = "Esta página todavía no tiene capas.";
 pub const LOCKED: &str = "Bloqueada";
 
 pub const NOTHING_SELECTED: &str = "Selecciona una capa para ver sus propiedades.";
@@ -399,7 +398,6 @@ pub const SAVE: &str = "Guardar";
 
 pub const CANVAS_PREPARING: &str = "Preparando el lienzo…";
 pub const CANVAS_UNAVAILABLE: &str = "No se puede mostrar el lienzo";
-pub const EMPTY_PAGE: &str = "Página vacía";
 
 /// Name of a document that has no file yet.
 pub const UNTITLED: &str = "Sin título";

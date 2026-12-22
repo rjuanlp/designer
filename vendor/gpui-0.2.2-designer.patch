@@ -1,6 +1,6 @@
 diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.toml -x Cargo.toml.orig gpui-0.2.2/src/elements/text.rs gpui/src/elements/text.rs
 --- gpui-0.2.2/src/elements/text.rs	2006-07-23 20:21:28.000000000 -0500
-+++ gpui/src/elements/text.rs	2026-12-22 00:13:42.120541900 -0500
++++ gpui/src/elements/text.rs	2026-12-22 00:18:52.065907800 -0500
 @@ -316,6 +316,7 @@
      lines: SmallVec<[WrappedLine; 1]>,
      line_height: Pixels,
@@ -9,7 +9,16 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
      size: Option<Size<Pixels>>,
      bounds: Option<Bounds<Pixels>>,
  }
-@@ -373,6 +374,9 @@
+@@ -334,7 +335,7 @@
+             .line_height
+             .to_pixels(font_size.into(), window.rem_size());
+ 
+-        let mut runs = if let Some(runs) = runs {
++        let runs = if let Some(runs) = runs {
+             runs
+         } else {
+             vec![text_style.to_run(text.len())]
+@@ -373,11 +374,17 @@
                  if let Some(text_layout) = element_state.0.borrow().as_ref()
                      && text_layout.size.is_some()
                      && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
@@ -19,7 +28,15 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
                  {
                      return text_layout.size.unwrap();
                  }
-@@ -406,6 +410,7 @@
+ 
+                 let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
++                // DESIGNER PATCH: truncation shortens the runs, and the next
++                // measurement starts from the whole text again.
++                let mut runs = runs.clone();
+                 let text = if let Some(truncate_width) = truncate_width {
+                     line_wrapper.truncate_line(
+                         text.clone(),
+@@ -406,6 +413,7 @@
                          len: 0,
                          line_height,
                          wrap_width,
@@ -27,7 +44,7 @@ diff -ruN --strip-trailing-cr -x examples -x Cargo.lock -x .cargo-ok -x Cargo.to
                          size: Some(Size::default()),
                          bounds: None,
                      });
-@@ -424,6 +429,7 @@
+@@ -424,6 +432,7 @@
                      len,
                      line_height,
                      wrap_width,

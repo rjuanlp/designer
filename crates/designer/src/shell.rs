@@ -2747,40 +2747,32 @@ impl Shell {
             .collect();
         // Only the rows in view are built: a page can have thousands of
         // layers, and every built row costs layout and paint on each frame.
-        let layers = if rows.is_empty() {
-            muted(strings::NO_LAYERS, palette)
-                .px(px(metrics::SPACE_M))
-                .py(px(metrics::SPACE_S))
-                .into_any_element()
-        } else {
-            gpui::uniform_list(
-                "layer-rows",
-                rows.len(),
-                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                    let palette = this.palette();
-                    let mut rows = Vec::new();
-                    if let Some(page) = this.current_page() {
-                        flatten(&page.nodes, 0, &mut rows);
-                    }
-                    let end = range.end.min(rows.len());
-                    rows[range.start.min(end)..end]
-                        .iter()
-                        .map(|(depth, node)| {
-                            // List items are sized to their content; the
-                            // column makes the row span the panel width.
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .child(this.layer_row(*depth, node, &palette, cx))
-                        })
-                        .collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(self.layers_scroll.clone())
-            .size_full()
-            .into_any_element()
-        };
+        let layers = gpui::uniform_list(
+            "layer-rows",
+            rows.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                let palette = this.palette();
+                let mut rows = Vec::new();
+                if let Some(page) = this.current_page() {
+                    flatten(&page.nodes, 0, &mut rows);
+                }
+                let end = range.end.min(rows.len());
+                rows[range.start.min(end)..end]
+                    .iter()
+                    .map(|(depth, node)| {
+                        // List items are sized to their content; the
+                        // column makes the row span the panel width.
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .child(this.layer_row(*depth, node, &palette, cx))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.layers_scroll.clone())
+        .size_full();
 
         div()
             .flex()
@@ -2947,7 +2939,6 @@ impl Shell {
         };
         let mut page = page;
         self.show_path_edit(&mut page);
-        let empty = page.nodes.is_empty();
         let selection = (self.screen != Screen::Preview)
             .then(|| self.shown_selection())
             .flatten();
@@ -3007,20 +2998,7 @@ impl Shell {
         )
         .absolute()
         .size_full();
-        panel.child(vello_canvas).when(empty, |this| {
-            this.child(centered(vec![
-                // The page background comes from the document, so use a
-                // label with its own surface to stay readable on it.
-                div()
-                    .px(px(metrics::SPACE_M))
-                    .py(px(metrics::SPACE_S))
-                    .rounded(px(metrics::RADIUS))
-                    .bg(rgb(palette.panel))
-                    .text_color(rgb(palette.text_muted))
-                    .child(strings::EMPTY_PAGE)
-                    .into_any_element(),
-            ]))
-        })
+        panel.child(vello_canvas)
     }
 
     fn workspace(

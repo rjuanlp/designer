@@ -36,7 +36,8 @@
 
 4. **Ellipsis.** `src/elements/text.rs` measures truncated text again when the
    width it is given changes; upstream kept the first measurement, which cut
-   names in rows with other controls without their ellipsis.
+   names in rows with other controls without their ellipsis. Each measurement
+   starts from a copy of the text runs, since truncating shortens them.
 
 The texture changes and later fixes are marked with a `DESIGNER PATCH` comment.
 `gpui-0.2.2-designer.patch` is the same change as a unified diff against the
