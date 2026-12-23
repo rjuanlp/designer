@@ -16,7 +16,7 @@ fn key(transition: &PrototypeTransition) -> InteractionKey {
 }
 
 /// Name of a state; the initial one is named by the interface.
-fn state_name(prototype: &Prototype, id: PrototypeStateId) -> String {
+pub(super) fn state_name(prototype: &Prototype, id: PrototypeStateId) -> String {
     if id == INITIAL_STATE {
         return strings::preview_initial().to_owned();
     }

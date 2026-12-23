@@ -92,6 +92,12 @@ pub struct CanvasHost {
     overlay: Option<CanvasOverlay>,
     view: Option<(u64, PageId, ViewTransform)>,
     placement: Option<Placement>,
+    /// What is covered at each side of the canvas, in logical pixels: left,
+    /// top, right and bottom.
+    stage: [f32; 4],
+    /// Whether the content has to stay where it is in the window when the
+    /// canvas moves.
+    hold: bool,
     /// Changes whenever the view is zoomed, panned or fitted by the user.
     view_revision: u64,
     /// Frame measurements while the hardware benchmark runs.
@@ -136,6 +142,8 @@ impl CanvasHost {
             overlay: None,
             view: None,
             placement: None,
+            stage: [0.0; 4],
+            hold: false,
             view_revision: 0,
             benchmark: None,
             benchmark_base: None,
@@ -179,6 +187,11 @@ impl CanvasHost {
 
     /// Record where the canvas element was painted, for [`Self::page_point`].
     pub fn set_placement(&mut self, x: f32, y: f32, scale: f32, width: u32, height: u32) {
+        if std::mem::take(&mut self.hold)
+            && let Some(before) = self.placement
+        {
+            self.pan(before.x - x, before.y - y);
+        }
         self.placement = Some(Placement {
             x,
             y,
@@ -186,6 +199,18 @@ impl CanvasHost {
             width,
             height,
         });
+    }
+
+    /// Leave the content where it is in the window the next time the canvas is
+    /// placed.
+    pub fn hold_in_window(&mut self) {
+        self.hold = true;
+    }
+
+    /// Say what is covered at each side of the canvas, in logical pixels, so
+    /// that what is fitted or zoomed is in the part that is seen.
+    pub fn set_stage(&mut self, covered: [f32; 4]) {
+        self.stage = covered;
     }
 
     /// The page point under a position in logical window pixels, once the
@@ -252,8 +277,9 @@ impl CanvasHost {
                 f64::from(y - placement.y) * dpi,
             ),
             None => (
-                f64::from(placement.width) / 2.0,
-                f64::from(placement.height) / 2.0,
+                (f64::from(placement.width) + f64::from(self.stage[0] - self.stage[2]) * dpi) / 2.0,
+                (f64::from(placement.height) + f64::from(self.stage[1] - self.stage[3]) * dpi)
+                    / 2.0,
             ),
         };
         let before = view;
@@ -278,7 +304,8 @@ impl CanvasHost {
         let (Some(placement), Some((epoch, _, _))) = (self.placement, self.view) else {
             return;
         };
-        let view = fitted_view(page, placement.width, placement.height);
+        let covered = self.stage.map(|side| side * placement.scale);
+        let view = fitted_view(page, placement.width, placement.height, covered);
         self.view = Some((epoch, page.id, view));
         self.view_revision += 1;
     }
@@ -498,7 +525,9 @@ impl CanvasHost {
         let view = match self.view {
             Some((epoch, id, view)) if epoch == view_epoch && id == page.id => view,
             _ => {
-                let view = fitted_view(page, width, height);
+                let scale = self.placement.map_or(1.0, |placement| placement.scale);
+                let covered = self.stage.map(|side| side * scale);
+                let view = fitted_view(page, width, height, covered);
                 self.view = Some((view_epoch, page.id, view));
                 view
             }
@@ -589,13 +618,14 @@ impl CanvasHost {
 
 /// The view that shows all the content of a page in a canvas of a physical
 /// size.
-fn fitted_view(page: &Page, width: u32, height: u32) -> ViewTransform {
-    content_bounds(page)
+fn fitted_view(page: &Page, width: u32, height: u32, covered: [f32; 4]) -> ViewTransform {
+    let [left, top, right, bottom] = covered.map(f64::from);
+    let mut view = content_bounds(page)
         .map(|bounds| {
             fit_view(
                 bounds,
-                f64::from(width),
-                f64::from(height),
+                (f64::from(width) - left - right).max(1.0),
+                (f64::from(height) - top - bottom).max(1.0),
                 metrics::CANVAS_MARGIN,
             )
         })
@@ -604,5 +634,8 @@ fn fitted_view(page: &Page, width: u32, height: u32) -> ViewTransform {
             scale: 1.0,
             offset_x: metrics::CANVAS_MARGIN,
             offset_y: metrics::CANVAS_MARGIN,
-        })
+        });
+    view.offset_x += left;
+    view.offset_y += top;
+    view
 }

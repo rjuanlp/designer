@@ -873,7 +873,14 @@ impl Shell {
             }
         }
     }
-    pub(super) fn inspector(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    /// The properties, filling their column or, floating, as tall as what they
+    /// have up to `most`.
+    pub(super) fn inspector(
+        &self,
+        most: Option<f32>,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let prototype = self.screen == Screen::Preview;
         let many = self.many_selected();
         let node = self.selection.and_then(|id| self.effective_node(id));
@@ -886,7 +893,11 @@ impl Shell {
             .px(px(metrics::SPACE_M))
             .border_b_1()
             .border_color(rgb(palette.border));
-        let panel = div().flex().flex_col().size_full().bg(rgb(palette.panel));
+        let panel = div().flex().flex_col().bg(rgb(palette.panel));
+        let panel = match most {
+            Some(most) => panel.w_full().max_h(px(most)),
+            None => panel.size_full(),
+        };
         let mut sections = Vec::new();
         let header = match &node {
             Some(node) => {
@@ -954,7 +965,7 @@ impl Shell {
         panel.child(header).child(
             div()
                 .id("inspector-scroll")
-                .flex_1()
+                .when(most.is_none(), |this| this.flex_1())
                 .min_h_0()
                 .overflow_y_scroll()
                 .relative()

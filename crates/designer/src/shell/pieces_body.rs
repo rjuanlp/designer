@@ -80,6 +80,8 @@ enum SampleOf {
     Saved(u8, u64),
     Component(NodeId),
     Map,
+    Page(PageId),
+    State(PageId, designer_core::PrototypeStateId),
 }
 
 struct Kept {
@@ -906,7 +908,8 @@ impl Shell {
         let shown = !self.home
             && [P::Images, P::Components, P::Map, P::Live]
                 .into_iter()
-                .any(|kind| self.piece_shown(kind));
+                .any(|kind| self.piece_shown(kind))
+            || !self.home && self.shows_miniatures();
         let inside = &mut self.pieces.inside;
         if !shown {
             if !inside.asked.is_empty() && !inside.decoding {
@@ -989,6 +992,29 @@ impl Shell {
                 0.14,
             );
             Some(Thumbnail::of(Some(&page), region, opaque(back)))
+        })
+    }
+
+    /// The miniature of a page or, with one, of a state of it.
+    pub(super) fn page_sample(
+        &self,
+        page: &SharedPage,
+        state: Option<designer_core::PrototypeStateId>,
+        aspect: f64,
+    ) -> Option<Arc<Thumbnail>> {
+        let of = match state {
+            Some(state) => SampleOf::State(page.id, state),
+            None => SampleOf::Page(page.id),
+        };
+        self.sample(of, Source::Page(page.clone()), 0, |_| {
+            let shown = state.and_then(|state| page.in_prototype_state(state));
+            let shown = shown.as_ref().unwrap_or(page);
+            let region = thumbnails::region(shown).unwrap_or(Rect::new(0.0, 0.0, 1440.0, 900.0));
+            Some(Thumbnail::of(
+                Some(shown),
+                framed(region, aspect, 0.0),
+                shown.background,
+            ))
         })
     }
 

@@ -431,6 +431,7 @@ impl Shell {
     /// Show the canvas color and put the caret in it.
     fn edit_canvas_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.selection = None;
+        self.page_card = true;
         if !self.screen.edits() {
             self.select_screen(Screen::Design, cx);
         }

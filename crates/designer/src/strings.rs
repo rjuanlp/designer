@@ -2598,6 +2598,9 @@ pub fn interface_title() -> &'static str {
 pub fn back() -> &'static str {
     pick("Volver", "Back")
 }
+pub fn all_pages() -> &'static str {
+    pick("Todas las páginas", "All pages")
+}
 /// Name of what is in a part of the wheel.
 pub fn wheel_item(item: designer_engine::preferences::WheelItem) -> &'static str {
     use designer_engine::preferences::WheelItem;

@@ -2,6 +2,7 @@
 
 mod arrange_view;
 mod benchmark_run;
+mod clear_view;
 mod clipboard_view;
 mod color_view;
 mod component_view;
@@ -338,6 +339,13 @@ pub struct Shell {
     interface: designer_engine::preferences::Interface,
     /// Whether its quick choice is open.
     interface_menu: bool,
+    /// When it was last changed.
+    interface_since: Option<Instant>,
+    /// Whether the list of the pages is open under their miniatures.
+    all_pages: bool,
+    /// Whether the properties of the page were asked for, with nothing
+    /// selected.
+    page_card: bool,
     /// Drag adjustment of a numeric inspector field in progress.
     scrub: Option<inspector_view::Scrub>,
     /// Text being typed on the canvas.
@@ -633,6 +641,9 @@ impl Shell {
             wheel: wheel_view::WheelState::new(preferences.preferences.wheel.clone()),
             interface: preferences.preferences.interface,
             interface_menu: false,
+            interface_since: None,
+            all_pages: false,
+            page_card: false,
             pieces: pieces::Pieces::new(
                 preferences.preferences.open_panels.clone(),
                 preferences.preferences.mine.clone(),
@@ -2984,7 +2995,8 @@ impl Shell {
             .truncate()
             .child(self.status.clone().unwrap_or_default())
     }
-    fn layers_panel(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    /// The rows of the layers, filling what is left of their panel.
+    fn layer_list(&self, cx: &mut Context<Self>) -> Div {
         let nodes = self.current_page().map_or(&[][..], |page| &page.nodes);
         let rows = crate::layers::rows(nodes, &self.folded);
         let layer_items = rows
@@ -3009,6 +3021,26 @@ impl Shell {
         .track_scroll(self.layers_scroll.clone())
         .size_full();
 
+        self.vertical_list(layer_items, cx)
+            .key_context("VerticalList LayerTree")
+            .on_action(cx.listener(Self::fold_selected))
+            .on_action(cx.listener(Self::unfold_selected))
+            .track_focus(&self.layers_focus)
+            .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, window, cx| {
+                // The focused row may scroll out and stop being
+                // built; keep the arrows working from the list.
+                if this.layers_focus.contains_focused(window, cx)
+                    && !this.layers_focus.is_focused(window)
+                {
+                    window.focus(&this.layers_focus);
+                }
+            }))
+            .flex_1()
+            .min_h_0()
+            .child(layers)
+    }
+
+    fn layers_panel(&self, window: &Window, palette: &Palette, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -3030,25 +3062,7 @@ impl Shell {
                     .child(section_title(strings::layers(), palette))
                     .child(self.layer_order_controls(palette, cx)),
             )
-            .child(
-                self.vertical_list(layer_items, cx)
-                    .key_context("VerticalList LayerTree")
-                    .on_action(cx.listener(Self::fold_selected))
-                    .on_action(cx.listener(Self::unfold_selected))
-                    .track_focus(&self.layers_focus)
-                    .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, window, cx| {
-                        // The focused row may scroll out and stop being
-                        // built; keep the arrows working from the list.
-                        if this.layers_focus.contains_focused(window, cx)
-                            && !this.layers_focus.is_focused(window)
-                        {
-                            window.focus(&this.layers_focus);
-                        }
-                    }))
-                    .flex_1()
-                    .min_h_0()
-                    .child(layers),
-            )
+            .child(self.layer_list(cx))
     }
 
     fn layer_row(
@@ -3067,6 +3081,10 @@ impl Shell {
             .pl(px(metrics::SPACE_S + metrics::INDENT * depth as f32))
             .when(!node.visible && !selected, |this| {
                 this.text_color(rgb(palette.text_muted))
+            })
+            .when(self.soft_rows(), |this| {
+                this.rounded(px(metrics::RADIUS))
+                    .border_color(transparent_black())
             })
             .child(self.fold_toggle(node, palette, cx))
             .child(
@@ -3119,11 +3137,38 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.staged_canvas(origin, ((0.0, 0.0), size), size, palette, cx)
+    }
+
+    /// The canvas, with what floats over it inside a part of it, the stage.
+    fn staged_canvas(
+        &self,
+        origin: (f32, f32),
+        (corner, stage): ((f32, f32), (f32, f32)),
+        size: (f32, f32),
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.canvas.borrow_mut().set_stage([
+            corner.0,
+            corner.1,
+            (size.0 - corner.0 - stage.0).max(0.0),
+            (size.1 - corner.1 - stage.1).max(0.0),
+        ]);
+        let inside = (origin.0 + corner.0, origin.1 + corner.1);
         self.canvas_view(palette, cx)
             .children(self.measures(origin, palette))
-            .children(self.piece_views(origin, size, palette, cx))
-            .children(self.floating(origin, size, palette, cx))
-            .children(self.font_notice(size.0, palette, cx))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(corner.0))
+                    .top(px(corner.1))
+                    .w(px(stage.0))
+                    .h(px(stage.1))
+                    .children(self.piece_views(inside, stage, palette, cx))
+                    .children(self.floating(inside, stage, palette, cx))
+                    .children(self.font_notice(stage.0, palette, cx)),
+            )
     }
 
     fn canvas_view(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -3284,6 +3329,9 @@ impl Shell {
         if mode == LayoutMode::Narrow && self.narrow_panel != NarrowPanel::Inspector {
             self.no_properties_area();
         }
+        if self.is_clear(mode) {
+            return self.clear_space(window, palette, cx);
+        }
         let (left, top, window_width, window_height) = self.free_area(window);
         let top = top + metrics::HEADER_HEIGHT;
         let animating = self.screen == Screen::Animate;
@@ -3383,7 +3431,7 @@ impl Shell {
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 this.settle_text(window, cx);
             }))
-            .child(self.inspector(palette, cx))
+            .child(self.inspector(None, palette, cx))
             .child(self.properties_area())
     }
 
@@ -3455,6 +3503,7 @@ impl Render for Shell {
             self.import_moving(window, cx),
             self.pieces_moving(),
             self.wheel_moving(),
+            self.interface_moving(),
         ];
         if moving.contains(&true) {
             window.request_animation_frame();
@@ -3516,17 +3565,20 @@ impl Render for Shell {
                 self.workspace(mode, window, &palette, cx)
             }
         });
-        let header = shown.then(|| self.header(mode, window, &palette, cx));
+        let header =
+            (shown && !self.is_clear(mode)).then(|| self.header(mode, window, &palette, cx));
         let bar = (shown.then(|| self.project_bar(window, &palette, cx))).flatten();
         let (bar_left, bar_top) = self.bar_room();
-        let menu = self.file_menu_view(&palette, cx);
+        let menu = self.file_menu_view(mode, &palette, cx);
         let layer_menu = self
             .layer_menu_view(window, &palette, cx)
             .or_else(|| self.page_menu_view(window, &palette, cx))
             .or_else(|| self.project_menu_view(window, &palette, cx));
         let dragged = self.dragged_label(&palette);
-        let interfaces =
-            self.interface_chooser(metrics::SPACE_M, metrics::HEADER_HEIGHT + 6.0, &palette, cx);
+        let interfaces = {
+            let (right, top) = self.chooser_corner(mode);
+            self.interface_chooser(right, top, &palette, cx)
+        };
         let wheel = self
             .turn_view(window, &palette)
             .or_else(|| self.wheel_carried(&palette, cx));

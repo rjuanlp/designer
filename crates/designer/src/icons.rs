@@ -222,6 +222,8 @@ pub enum Icon {
     UnfoldAll,
     /// How the window is arranged.
     Interface,
+    /// Everything at once, as tiles.
+    Tiles,
     /// Saved colors.
     Palette,
     /// Presets: a paint roller.
@@ -252,7 +254,8 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 119] = [
+    pub const ALL: [Self; 120] = [
+        Self::Tiles,
         Self::Interface,
         Self::Palette,
         Self::Roller,
@@ -706,6 +709,10 @@ impl Icon {
             Self::SpreadY => (
                 "icons/spread-y.svg",
                 r##"<path d="M2 2h12M2 14h12M4.5 6.5h7v3h-7Z"/>"##,
+            ),
+            Self::Tiles => (
+                "icons/tiles.svg",
+                r#"<path d="M2.500 2.500h4v4h-4ZM9.500 2.500h4v4h-4ZM2.500 9.500h4v4h-4ZM9.500 9.500h4v4h-4Z"/>"#,
             ),
             Self::Interface => (
                 "icons/interface.svg",

@@ -77,6 +77,10 @@ impl Shell {
         self.interface_menu = false;
         if self.interface != interface {
             self.interface = interface;
+            self.interface_since = Some(Instant::now());
+            self.page_card = false;
+            // What is being looked at stays where it is.
+            self.canvas.borrow_mut().hold_in_window();
             self.change_preferences(|preferences| preferences.interface = interface, cx);
         }
         self.redraw(cx);

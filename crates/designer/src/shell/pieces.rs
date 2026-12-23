@@ -340,6 +340,14 @@ impl Shell {
             .collect()
     }
 
+    /// Whether some panel is docked in the properties of this mode, or may be
+    /// about to.
+    pub(super) fn wants_properties(&self) -> bool {
+        self.pieces.drag.is_some_and(|drag| drag.moved)
+            || (self.pieces.open.iter())
+                .any(|place| place.docked.is_some() && belongs(place.kind, self.screen))
+    }
+
     fn piece_carried(&self, kind: PanelKind) -> bool {
         (self.pieces.drag).is_some_and(|drag| drag.moved && drag.kind == kind)
     }

@@ -4,7 +4,7 @@ use super::*;
 use crate::motion;
 
 /// Size of the mode switcher and place of each mode in it: left and width.
-const SWITCH: (f32, f32) = (284.0, 32.0);
+pub(super) const SWITCH: (f32, f32) = (284.0, 32.0);
 const MODES: [(f32, f32); 3] = [(2.0, 88.0), (92.0, 86.0), (180.0, 102.0)];
 /// Where the file menu opens, and its width.
 const MENU: (f32, f32, f32) = (52.0, 44.0, 248.0);
@@ -124,27 +124,7 @@ impl Shell {
                     .w(px((width - from).max(0.0)))
                     .bg(rgb(change.from.band))
             }));
-        let settings = icon_button(
-            "open-settings",
-            Icon::Settings,
-            Dialog::Settings.title(),
-            &band,
-            false,
-        )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.show_dialog(Dialog::Settings, window, cx);
-        }));
-        let interface = icon_button(
-            "interface",
-            Icon::Interface,
-            strings::interface_title(),
-            &band,
-            self.interface_menu,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.interface_menu = true;
-            cx.notify();
-        }));
+        let (interface, settings) = self.window_buttons(&band, cx);
         if self.home {
             return header
                 .child(
@@ -162,45 +142,8 @@ impl Shell {
         }
         let wide = mode == LayoutMode::Wide;
         header
-            .child(
-                control("open-documents", &band, false)
-                    .h(px(metrics::TOOL))
-                    .px(px(metrics::SPACE_XS))
-                    .gap(px(2.0))
-                    .child(splash::logo(self.accent, metrics::LOGO))
-                    .child(icon_image(Icon::ChevronDown, band.text).size(px(metrics::ICON_SMALL)))
-                    // Nor should it show over the window it opens.
-                    .when(self.dialog.is_none(), |this| {
-                        this.tooltip(tooltip(strings::open_documents(), palette))
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_dialog(Dialog::Documents, window, cx);
-                    })),
-            )
-            .child(
-                control("file-menu", &band, false)
-                    .min_w_0()
-                    .flex_shrink()
-                    .max_w(px(260.0))
-                    .gap(px(metrics::SPACE_XS))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(14.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(self.title()),
-                    )
-                    .child(icon_image(Icon::ChevronDown, band.text).size(px(metrics::ICON_SMALL)))
-                    // It would cover the open menu.
-                    .when(!self.file_menu, |this| {
-                        this.tooltip(tooltip(strings::file_menu(), palette))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.file_menu = !this.file_menu;
-                        cx.notify();
-                    })),
-            )
+            .child(self.documents_button(&band, palette, cx))
+            .child(self.file_button(&band, palette, cx))
             .child(
                 div()
                     .flex_1()
@@ -211,28 +154,124 @@ impl Shell {
                     // The narrow layout keeps its own row for messages.
                     .children(self.status.clone().filter(|_| wide)),
             )
-            .child(command(
-                "undo",
-                Icon::Undo,
-                strings::undo(),
-                self.session.can_undo(),
-                &band,
-                cx.listener(|this, _, window, cx| this.undo(&Undo, window, cx)),
-            ))
-            .child(command(
-                "redo",
-                Icon::Redo,
-                strings::redo(),
-                self.session.can_redo(),
-                &band,
-                cx.listener(|this, _, window, cx| this.redo(&Redo, window, cx)),
-            ))
+            .children(self.history_buttons(&band, cx))
             .child(interface)
             .child(settings)
             .when(wide, |this| {
                 this.child(div().flex_none().w(px(metrics::SPACE_XS)))
                     .child(self.mode_switch(&band, cx))
             })
+    }
+
+    /// Undo and redo.
+    pub(super) fn history_buttons(
+        &self,
+        band: &Palette,
+        cx: &mut Context<Self>,
+    ) -> [AnyElement; 2] {
+        [
+            command(
+                "undo",
+                Icon::Undo,
+                strings::undo(),
+                self.session.can_undo(),
+                band,
+                cx.listener(|this, _, window, cx| this.undo(&Undo, window, cx)),
+            )
+            .into_any_element(),
+            command(
+                "redo",
+                Icon::Redo,
+                strings::redo(),
+                self.session.can_redo(),
+                band,
+                cx.listener(|this, _, window, cx| this.redo(&Redo, window, cx)),
+            )
+            .into_any_element(),
+        ]
+    }
+
+    /// The choice of interface and the settings.
+    pub(super) fn window_buttons(
+        &self,
+        band: &Palette,
+        cx: &mut Context<Self>,
+    ) -> (Stateful<Div>, Stateful<Div>) {
+        let settings = icon_button(
+            "open-settings",
+            Icon::Settings,
+            Dialog::Settings.title(),
+            band,
+            false,
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.show_dialog(Dialog::Settings, window, cx);
+        }));
+        let interface = icon_button(
+            "interface",
+            Icon::Interface,
+            strings::interface_title(),
+            band,
+            self.interface_menu,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.interface_menu = true;
+            cx.notify();
+        }));
+        (interface, settings)
+    }
+
+    /// The logo, which opens the documents.
+    pub(super) fn documents_button(
+        &self,
+        band: &Palette,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        control("open-documents", band, false)
+            .h(px(metrics::TOOL))
+            .px(px(metrics::SPACE_XS))
+            .gap(px(2.0))
+            .child(splash::logo(self.accent, metrics::LOGO))
+            .child(icon_image(Icon::ChevronDown, band.text).size(px(metrics::ICON_SMALL)))
+            // Nor should it show over the window it opens.
+            .when(self.dialog.is_none(), |this| {
+                this.tooltip(tooltip(strings::open_documents(), palette))
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.show_dialog(Dialog::Documents, window, cx);
+            }))
+    }
+
+    /// The name of the document, which opens its menu.
+    pub(super) fn file_button(
+        &self,
+        band: &Palette,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        control("file-menu", band, false)
+            .min_w_0()
+            .flex_shrink()
+            .max_w(px(260.0))
+            .gap(px(metrics::SPACE_XS))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(14.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(self.title()),
+            )
+            .child(icon_image(Icon::ChevronDown, band.text).size(px(metrics::ICON_SMALL)))
+            // It would cover the open menu.
+            .when(!self.file_menu, |this| {
+                this.tooltip(tooltip(strings::file_menu(), palette))
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.file_menu = !this.file_menu;
+                cx.notify();
+            }))
     }
 
     /// Diseñar, Animar, Prototipar. The thumb slides to the chosen mode and
@@ -315,6 +354,7 @@ impl Shell {
     /// Guardar and Guardar como, under the document's name.
     pub(super) fn file_menu_view(
         &self,
+        mode: LayoutMode,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -334,6 +374,12 @@ impl Shell {
                 .child(muted(keys, palette).text_size(px(metrics::TEXT_S)))
         };
         let (left, top) = self.bar_room();
+        // Its card is a little further in.
+        let (left, top) = if self.is_clear(mode) {
+            (left + metrics::SPACE_XS, top + metrics::FLOAT_MARGIN)
+        } else {
+            (left, top)
+        };
         let menu = div()
             .absolute()
             .left(px(left + MENU.0))
