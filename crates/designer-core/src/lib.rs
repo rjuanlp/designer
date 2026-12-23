@@ -45,8 +45,8 @@ pub use command::{
     CommandError, MAX_NAME_CHARS, MAX_OPERATIONS, MAX_PAGES, MAX_TEXT_CHARS, Operation,
 };
 pub use model::{
-    Color, Document, MAX_PATH_SEGMENTS, ModelError, Node, NodeId, NodeKind, Page, PageId,
-    PathContour, PathData, PathPoint, PathSegment, Rect, SharedNode, SharedPage, Stroke,
+    Color, Document, FamilyUses, MAX_PATH_SEGMENTS, ModelError, Node, NodeId, NodeKind, Page,
+    PageId, PathContour, PathData, PathPoint, PathSegment, Rect, SharedNode, SharedPage, Stroke,
     StrokeAlign, StrokeSides,
 };
 pub use prototype::{

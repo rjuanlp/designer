@@ -16,8 +16,7 @@ const CARD: (f32, f32) = (150.0, 104.0);
 fn wanted_size(dialog: Dialog, tab: SettingsTab) -> (f32, f32) {
     match (dialog, tab) {
         (Dialog::Documents, _) => (980.0, 800.0),
-        (Dialog::Import, _) => (640.0, 520.0),
-        (Dialog::Export, _) => (980.0, 640.0),
+        (Dialog::Import | Dialog::Export, _) => (980.0, 640.0),
         (Dialog::Settings, SettingsTab::Appearance) => (760.0, 704.0),
         (Dialog::Settings, _) => (760.0, 652.0),
     }
@@ -130,6 +129,16 @@ impl Shell {
         self.mode_slide = None;
     }
 
+    /// Where a window is: left, top, width and height.
+    pub(super) fn dialog_frame(&self, dialog: Dialog, window: &Window) -> (f32, f32, f32, f32) {
+        let viewport = window.viewport_size();
+        frame(
+            wanted_size(dialog, self.settings_tab),
+            (f32::from(viewport.width), f32::from(viewport.height)),
+            0.0,
+        )
+    }
+
     /// The window and the darkening behind it.
     pub(super) fn dialog_view(
         &self,
@@ -198,7 +207,7 @@ impl Shell {
         let (opacity, shift) = entered(Duration::ZERO);
         let body = match dialog {
             Dialog::Documents => self.documents(palette, cx),
-            Dialog::Import => self.import_window(palette, cx),
+            Dialog::Import => self.import_window(width, palette, cx),
             Dialog::Settings => self.settings(palette, cx),
             Dialog::Export => self.export_window(palette, cx),
         };
@@ -221,7 +230,41 @@ impl Shell {
                 this.border_1().border_color(rgb(palette.border))
             })
             .shadow(vec![raised_shadow(palette, 3.0)])
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.font_menu.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .when(
+                matches!(dialog, Dialog::Documents | Dialog::Import),
+                |this| {
+                    this.on_drop(
+                        cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                            if let Some(path) = import_view::importable(paths.paths()) {
+                                this.read_import(path.clone(), window, cx);
+                            }
+                        }),
+                    )
+                },
+            )
+            .when(dialog == Dialog::Import, |this| {
+                // On what has the focus when no control has it.
+                this.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let keys = event.keystroke.modifiers;
+                    if event.keystroke.key == "enter"
+                        && !keys.control
+                        && !keys.alt
+                        && this.dialog_focus.is_focused(window)
+                    {
+                        cx.stop_propagation();
+                        this.apply_import(window, cx);
+                    }
+                }))
+            })
             .child(body);
         let layer = div().absolute().left_0().right_0().bottom_0().top(px(top));
         let place = div().absolute().inset_0();
@@ -255,7 +298,11 @@ impl Shell {
         )
     }
 
-    fn close_button(&self, palette: &Palette, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn close_button(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         self.can_close_dialog().then(|| {
             icon_button(
                 "close-dialog",
@@ -575,120 +622,6 @@ impl Shell {
                     .child(dialog.title()),
             )
             .children(self.close_button(palette, cx))
-    }
-
-    fn import_window(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let report = self
-            .import_preview
-            .as_ref()
-            .map(|result| &result.report)
-            .or(self.import_report.as_ref());
-        let summary = report.map_or_else(
-            || strings::import_no_result().to_owned(),
-            |report| strings::import_summary(report.imported_nodes, import_warning_count(report)),
-        );
-        let missing = (self.import_preview.as_ref())
-            .zip(self.font_families.get())
-            .map(|(import, installed)| font_view::missing_families(&import.document, installed))
-            .filter(|missing| !missing.is_empty());
-        let warnings: Vec<Div> = report
-            .into_iter()
-            .flat_map(|report| report.warnings.iter())
-            .take(100)
-            .map(|warning| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(warning.source_path.clone())
-                    .child(muted(warning.detail.clone(), palette))
-            })
-            .collect();
-        let heading = |label: &'static str| {
-            div()
-                .pt(px(metrics::SPACE_S))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(label)
-        };
-        let clean =
-            report.is_some_and(|report| report.warnings.is_empty() && report.omitted_warnings == 0);
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(self.dialog_heading(Dialog::Import, palette, cx))
-            .child(
-                div()
-                    .id("import-body")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(px(metrics::SPACE_S))
-                    .px(px(28.0))
-                    .py(px(metrics::SPACE_S))
-                    .child(muted(strings::import_description(), palette))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .gap(px(metrics::SPACE_S))
-                            .child(
-                                icon_button(
-                                    "import-pick-file",
-                                    Icon::FolderOpen,
-                                    strings::import_pick_file(),
-                                    palette,
-                                    self.import_preview.is_none(),
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        this.open_import(window, cx);
-                                    },
-                                )),
-                            )
-                            .child(command(
-                                "import-apply",
-                                Icon::Check,
-                                strings::import_apply(),
-                                self.import_preview.is_some(),
-                                palette,
-                                cx.listener(|this, _, window, cx| {
-                                    this.apply_import(window, cx);
-                                }),
-                            )),
-                    )
-                    .child(heading(strings::import_report()))
-                    .child(div().child(summary))
-                    .children(missing.map(|names| div().child(strings::fonts_missing(&names))))
-                    .child(heading(strings::import_warnings()))
-                    .children(warnings)
-                    .children(
-                        report
-                            .map(import_warning_count)
-                            .filter(|count| *count > 100)
-                            .map(|count| muted(strings::import_more_warnings(count), palette)),
-                    )
-                    .when(clean, |this| {
-                        this.child(muted(strings::import_no_warnings(), palette))
-                    })
-                    .children(
-                        report
-                            .map(|report| report.omitted_warnings)
-                            .filter(|omitted| *omitted > 0)
-                            .map(|omitted| {
-                                muted(strings::import_omitted_warnings(omitted), palette)
-                            }),
-                    ),
-            )
-            .children(self.status.clone().map(|status| {
-                div()
-                    .flex_none()
-                    .px(px(28.0))
-                    .py(px(metrics::SPACE_M))
-                    .child(status)
-            }))
     }
 
     fn settings(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {

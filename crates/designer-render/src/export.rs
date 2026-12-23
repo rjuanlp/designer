@@ -100,6 +100,11 @@ impl Subject {
         })
     }
 
+    /// The part of the page it takes.
+    pub fn area(&self) -> Rect {
+        self.area
+    }
+
     /// Width and height in units of the document.
     pub fn size(&self) -> (f64, f64) {
         (self.area.width, self.area.height)

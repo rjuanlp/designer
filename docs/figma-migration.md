@@ -41,7 +41,11 @@ overrides, local styles, and shadows and blurs. It warns about missing drawings 
 gradients that can only be approximated, effects other than shadows and blurs, per-character text styles, underlines, automatic case,
 dashes, uneven corners or borders, rotation and wrapping auto layout; missing or
 unrepresentable values are normalized and reported. Oversized names and
-text are truncated with a warning. Preserve editable hierarchy; never silently
+text are truncated with a warning. Interactions are not imported and are reported.
+Each warning has a `kind` (`rotation`, `prototype`, `picture`, `shape`, `fill`,
+`stroke`, `effect`, `blend`, `mask`, `corner`, `text`, `layout`, `component` or
+`data`), the `node` it is about when there is one, its `source_path` and a `detail`.
+Preserve editable hierarchy; never silently
 flatten an entire design to an image.
 
 Compare representative frames at the same viewport. Check text metrics, layout,

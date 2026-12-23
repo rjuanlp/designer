@@ -421,7 +421,19 @@ impl Host {
                 window.dark = theme == winit::window::Theme::Dark;
                 window.dirty = true;
             }
-            WindowEvent::DroppedFile(path) => self.dropped.push(path),
+            WindowEvent::HoveredFile(_) if !window.files_over => {
+                window.files_over = true;
+                window.dirty = true;
+            }
+            WindowEvent::HoveredFileCancelled => {
+                window.files_over = false;
+                window.dirty = true;
+            }
+            WindowEvent::DroppedFile(path) => {
+                window.files_over = false;
+                window.dirty = true;
+                self.dropped.push(path);
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 window.scale = scale_factor as f32;
                 window.dirty = true;

@@ -20,7 +20,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
 
@@ -495,6 +495,17 @@ pub struct Search {
     pub failed: Vec<String>,
 }
 
+/// What came of looking for a family in the catalogs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// Its files.
+    Files(Vec<Vec<u8>>),
+    /// No catalog has it.
+    Unknown,
+    /// It could not be looked for or downloaded, or was too large.
+    Failed,
+}
+
 /// The family of a catalog that a document means with a name. Variable fonts
 /// say so in theirs, and the catalogs do not.
 fn named<'a>(families: &'a [CatalogFamily], name: &str) -> Option<&'a CatalogFamily> {
@@ -576,7 +587,32 @@ impl FontCache {
 
     /// Look for families by name and download those the catalogs have.
     pub fn find(&self, http: &dyn Http, names: &[String]) -> Search {
-        let mut result = Search::default();
+        let result = Mutex::new(Search::default());
+        self.find_each(http, names, &|name, found| {
+            let mut result = result.lock().unwrap_or_else(PoisonError::into_inner);
+            match found {
+                Found::Files(files) => result.found.push((name.to_owned(), files)),
+                Found::Unknown => result.unknown.push(name.to_owned()),
+                Found::Failed => result.failed.push(name.to_owned()),
+            }
+        });
+        let mut result = result.into_inner().unwrap_or_else(PoisonError::into_inner);
+        // They come as they are downloaded.
+        let place = |name: &String| names.iter().position(|other| other == name);
+        result.found.sort_by_key(|(name, _)| place(name));
+        result.unknown.sort_by_key(place);
+        result.failed.sort_by_key(place);
+        result
+    }
+
+    /// Look for families as [`find`](Self::find) does, and tell what comes of
+    /// each one as soon as it is known, from any thread.
+    pub fn find_each(
+        &self,
+        http: &dyn Http,
+        names: &[String],
+        tell: &(dyn Fn(&str, Found) + Sync),
+    ) {
         let mut wanted: Vec<(String, CatalogFamily)> = Vec::new();
         let mut left = names.to_vec();
         let mut offline = false;
@@ -595,27 +631,37 @@ impl FontCache {
                 Err(_) => offline = true,
             }
         }
-        // Without a whole answer nobody knows whether they are there.
-        *(if offline {
-            &mut result.failed
-        } else {
-            &mut result.unknown
-        }) = left;
-        let mut room = MAX_IMPORT_FONT_BYTES;
-        for some in wanted.chunks(FAMILIES_AT_ONCE) {
-            let files = at_once(some, |(_, family)| self.family_files(http, family));
-            for ((name, _), files) in some.iter().zip(files) {
-                let size = |files: &Vec<Vec<u8>>| files.iter().map(Vec::len).sum::<usize>();
-                match files {
-                    Ok(files) if size(&files) <= room => {
-                        room -= size(&files);
-                        result.found.push((name.clone(), files));
-                    }
-                    _ => result.failed.push(name.clone()),
-                }
-            }
+        for name in left {
+            // Without a whole answer nobody knows whether they are there.
+            tell(
+                &name,
+                if offline {
+                    Found::Failed
+                } else {
+                    Found::Unknown
+                },
+            );
         }
-        result
+        let room = Mutex::new(MAX_IMPORT_FONT_BYTES);
+        for some in wanted.chunks(FAMILIES_AT_ONCE) {
+            at_once(some, |(name, family)| {
+                let files = self.family_files(http, family);
+                let fits = |files: &Vec<Vec<u8>>| {
+                    let size = files.iter().map(Vec::len).sum::<usize>();
+                    let mut room = room.lock().unwrap_or_else(PoisonError::into_inner);
+                    let fits = size <= *room;
+                    if fits {
+                        *room -= size;
+                    }
+                    fits
+                };
+                tell(
+                    name,
+                    files.ok().filter(fits).map_or(Found::Failed, Found::Files),
+                );
+                Ok(())
+            });
+        }
     }
 
     /// A font to write the name of a family with, downloaded once. From Google
@@ -1021,7 +1067,7 @@ mod tests {
             search.found,
             [(names[0].clone(), vec![font("a"), font("b")])]
         );
-        assert_eq!(search.failed, ["SF Pro", "Lobster"]);
+        assert_eq!(search.failed, ["Lobster", "SF Pro"]);
         assert!(search.unknown.is_empty());
         responses.insert(FONTSOURCE_URL.to_owned(), Ok(FONTSOURCE.into()));
         let http = Fake {
@@ -1031,6 +1077,26 @@ mod tests {
         let search = cache.find(&http, &names);
         assert_eq!(search.unknown, ["SF Pro"]);
         assert_eq!(search.failed, ["Lobster"]);
+        // Each one is told of once, as soon as it is known.
+        let told = Mutex::new(Vec::new());
+        cache.find_each(&http, &names, &|name, found| {
+            let found = match found {
+                Found::Files(files) => files.len(),
+                Found::Unknown => 0,
+                Found::Failed => 100,
+            };
+            told.lock().unwrap().push((name.to_owned(), found));
+        });
+        let mut told = told.into_inner().unwrap();
+        told.sort();
+        assert_eq!(
+            told,
+            [
+                ("Lobster".to_owned(), 100),
+                ("SF Pro".to_owned(), 0),
+                ("roboto Variable".to_owned(), 2),
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

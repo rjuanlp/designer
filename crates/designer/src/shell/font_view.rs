@@ -119,7 +119,7 @@ impl Shell {
     }
 
     /// Learn which installed families are made of pictures.
-    fn find_symbols(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn find_symbols(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.font_previews.symbols_asked, true) {
             return;
         }
@@ -272,51 +272,9 @@ impl Shell {
         .detach();
     }
 
-    /// Look in the catalogs for the fonts that the document shown needs and
-    /// this computer does not have, and embed those found. The rest are drawn
-    /// with another font. It is not an undo step: nobody asked for it.
-    pub(super) fn add_missing_fonts(&mut self, cx: &mut Context<Self>) {
-        let project = self.projects.current();
-        let document = self.session.document().clone();
-        let installed = self.font_families.clone();
-        cx.spawn(async move |this, cx| {
-            let missing = cx
-                .background_spawn(async move { missing_families(&document, installed.wait()) })
-                .await;
-            if missing.is_empty() {
-                return;
-            }
-            this.update(cx, |this, cx| {
-                this.status = Some(strings::fonts_searching(&missing).into());
-                cx.notify();
-            })
-            .ok();
-            let cache = FontCache::new(&designer_engine::identity::data_dir());
-            let search = cx
-                .background_spawn(async move { cache.find(&UreqHttp, &missing) })
-                .await;
-            this.update(cx, |this, cx| {
-                // Its project may be closed by now.
-                let left_out = this.on_project(project, |this| {
-                    let left_out = this.session.add_fonts(&search.found);
-                    this.register_document_fonts();
-                    left_out
-                });
-                let Some(left_out) = left_out else {
-                    return;
-                };
-                let added: Vec<String> = (search.found.into_iter())
-                    .map(|(name, _)| name)
-                    .filter(|name| !left_out.contains(name))
-                    .collect();
-                let failed = [search.failed, left_out].concat();
-                this.status =
-                    Some(strings::fonts_searched(&added, &search.unknown, &failed).into());
-                this.redraw(cx);
-            })
-            .ok();
-        })
-        .detach();
+    /// The installed families made of pictures, once they are known.
+    pub(super) fn symbol_fonts(&self) -> Option<&HashSet<String>> {
+        self.font_previews.symbols.as_ref().map(|(names, _)| names)
     }
 
     /// Embed the files of a family and give it to a text in one step.

@@ -49,7 +49,7 @@ impl Default for Slide {
 }
 
 impl Slide {
-    fn at(&self) -> f32 {
+    pub fn at(&self) -> f32 {
         let Some(since) = self.since.filter(|_| motion::enabled()) else {
             return self.to;
         };
@@ -66,7 +66,7 @@ impl Slide {
     }
 
     /// Go to `to`, from wherever it is, unless it is on its way already.
-    fn aim(&mut self, to: f32) {
+    pub fn aim(&mut self, to: f32) {
         if self.to.is_nan() {
             self.jump(to);
         } else if self.to != to {
@@ -78,7 +78,7 @@ impl Slide {
         }
     }
 
-    fn moving(&self) -> bool {
+    pub fn moving(&self) -> bool {
         motion::enabled()
             && self
                 .since
@@ -212,6 +212,17 @@ impl Shell {
     fn bar_length(&self, window: &Window) -> f32 {
         let size = window.viewport_size();
         self.along(gpui::point(size.width, size.height))
+    }
+
+    /// Where the tab of the project shown is, or will be when it stops: left,
+    /// top, width and height.
+    pub(super) fn shown_tab(&self) -> (f32, f32, f32, f32) {
+        let drawn = &self.projects.drawn;
+        let at = drawn.mark.to - self.scrolled();
+        match self.projects.bar {
+            ProjectBar::Side => (START, at, SQUARE, SQUARE),
+            ProjectBar::Top => (at, 4.0, drawn.mark_length.to, TOP - 4.0),
+        }
     }
 
     /// How far the tabs are scrolled.

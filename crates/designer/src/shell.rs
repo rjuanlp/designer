@@ -9,8 +9,10 @@ mod dialogs;
 mod effects_view;
 mod export_view;
 mod floating;
+mod font_search;
 mod font_view;
 mod header;
+mod import_view;
 mod inspector_view;
 mod library_view;
 mod pages_view;
@@ -49,12 +51,13 @@ use designer_engine::{
     Session,
     bridge::{SessionReply, SessionRequest, execute_session_request},
     dsg,
-    import::{self, ImportReport, ImportResult},
+    import::{self, ImportResult},
     language::Language,
     preferences::{Accent, ToolbarPlace},
     recovery::{AutosaveClock, Orphan, RecoveryStore},
 };
 use designer_render::document::hit_test;
+pub(crate) use font_search::FontState;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle, KeyDownEvent, KeyUpEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
@@ -389,8 +392,13 @@ pub struct Shell {
     /// Changes whenever the canvas view must be fitted again.
     view_epoch: u64,
     status: Option<SharedString>,
-    import_preview: Option<ImportResult>,
-    import_report: Option<ImportReport>,
+    importing: import_view::Importing,
+    /// The fonts of the documents that were imported.
+    font_searches: Vec<font_search::FontSearch>,
+    font_search_id: u64,
+    font_menu: Option<font_search::FontMenu>,
+    /// The family drawn in place of one that is not there.
+    fallback_font: Option<String>,
     recent_documents: Vec<PathBuf>,
     /// The place of this window among the others.
     desktop: workspaces::Desktop,
@@ -646,8 +654,11 @@ impl Shell {
             generation: 0,
             view_epoch: 0,
             status,
-            import_preview: None,
-            import_report: None,
+            importing: Default::default(),
+            font_searches: Vec::new(),
+            font_search_id: 0,
+            font_menu: None,
+            fallback_font: None,
             recent_documents: preferences.preferences.recent.clone(),
             desktop,
             thumbnails: HashMap::new(),
@@ -899,12 +910,12 @@ impl Shell {
                         self.folded.clear();
                         self.animation = crate::timeline::Timeline::default();
                         self.set_mode(Screen::Design);
-                        self.import_preview = None;
-                        self.import_report = None;
                     }
                     self.status = Some(strings::mcp_updated().into());
                     if replace_document {
-                        self.add_missing_fonts(cx);
+                        let document = self.session.document().clone();
+                        let project = Some(self.projects.current());
+                        self.look_for_fonts(&document, project, cx);
                     }
                     self.leave_home();
                     self.settle(cx);
@@ -1173,16 +1184,8 @@ impl Shell {
             narrow: layout_mode(self.free_area(window).2) == LayoutMode::Narrow,
             panel: self.narrow_panel,
             prototype_state: self.prototype_preview.state(),
-            can_import: self.import_preview.is_some(),
-            import_summary: self
-                .import_preview
-                .as_ref()
-                .map(|r| &r.report)
-                .or(self.import_report.as_ref())
-                .map_or_else(
-                    || strings::import_no_result().to_owned(),
-                    |r| strings::import_summary(r.imported_nodes, import_warning_count(r)),
-                ),
+            can_import: self.importing.is_ready(),
+            import_summary: self.import_told(),
             focus: self.a11y_focus,
             zoom: self.canvas.borrow().zoom(),
             screen: self.screen,
@@ -1271,6 +1274,7 @@ impl Shell {
         self.finish_text_edit(Some(window), cx);
         self.a11y_focus = A11yNodeId(A11Y_UNDO);
         if self.session.undo() {
+            self.fonts_follow();
             self.status = None;
             self.refresh_path_edit();
         }
@@ -1284,6 +1288,7 @@ impl Shell {
         self.finish_text_edit(Some(window), cx);
         self.a11y_focus = A11yNodeId(A11Y_REDO);
         if self.session.redo() {
+            self.fonts_follow();
             self.status = None;
             self.refresh_path_edit();
         }
@@ -1306,6 +1311,7 @@ impl Shell {
             || self.cancel_tab_drag()
             || self.cancel_list_drag()
             || self.bar_drag.take().is_some()
+            || self.font_menu.take().is_some()
         {
             cx.notify();
             return;
@@ -1541,70 +1547,6 @@ impl Shell {
         }
         self.status = status.map(Into::into);
         self.redraw(cx);
-    }
-
-    /// Read a Figma file and show what would be imported. The document stays
-    /// as it is until that is accepted.
-    fn read_import(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.status = Some(strings::import_loading().into());
-        self.import_preview = None;
-        self.import_report = None;
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let imported = cx
-                .background_spawn(async move { import::import_figma_file(&path) })
-                .await;
-            this.update_in(cx, |this, window, cx| match imported {
-                Ok(imported) => {
-                    this.status = Some(
-                        strings::import_summary(
-                            imported.report.imported_nodes,
-                            import_warning_count(&imported.report),
-                        )
-                        .into(),
-                    );
-                    this.import_report = None;
-                    this.import_preview = Some(imported);
-                    this.show_dialog(Dialog::Import, window, cx);
-                }
-                Err(error) => {
-                    this.status = Some(strings::import_failed(&error).into());
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = chosen.await;
-            match result {
-                Ok(Ok(Some(paths))) => {
-                    let Some(path) = paths.first().cloned() else {
-                        return;
-                    };
-                    this.update_in(cx, |this, window, cx| this.read_import(path, window, cx))
-                        .ok();
-                }
-                Ok(Ok(None)) | Err(_) => {}
-                Ok(Err(error)) => {
-                    this.update(cx, |this, cx| {
-                        this.status = Some(strings::dialog_failed(&error).into());
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }
-        })
-        .detach();
     }
 
     /// Open a file in a tab of its own, or go to the one it already has.
@@ -1990,6 +1932,7 @@ impl Shell {
         // this the canvas would then take the focus for typing.
         window.focus(&self.focus);
         window.prevent_default();
+        self.font_menu = None;
         if self.space_held {
             self.pan = Some((f32::from(event.position.x), f32::from(event.position.y)));
             return;
@@ -2513,20 +2456,6 @@ impl Shell {
         }
         cx.notify();
     }
-    fn apply_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.a11y_focus = A11yNodeId(A11Y_IMPORT_APPLY);
-        let Some(imported) = self.import_preview.take() else {
-            return;
-        };
-        self.settled(window, cx, move |this, window, cx| {
-            let count = imported.report.imported_nodes;
-            let warnings = import_warning_count(&imported.report);
-            this.import_report = Some(imported.report);
-            this.show_document(Session::new(imported.document), window, cx);
-            this.status = Some(strings::import_applied(count, warnings).into());
-            this.add_missing_fonts(cx);
-        });
-    }
     fn select_prototype_state(&mut self, id: PrototypeStateId, cx: &mut Context<Self>) {
         self.a11y_focus = A11yNodeId(A11Y_STATE_BASE.saturating_add(id.0));
         if let Some(page) = self.session.document().page(self.page)
@@ -2986,10 +2915,6 @@ fn tool_icon(tool: Tool) -> Icon {
     }
 }
 
-fn import_warning_count(report: &import::ImportReport) -> usize {
-    report.warnings.len() + report.omitted_warnings
-}
-
 fn next_list_index(current: Option<usize>, len: usize, movement: ListMove) -> Option<usize> {
     if len == 0 {
         return None;
@@ -3177,6 +3102,7 @@ impl Shell {
         self.canvas_view(palette, cx)
             .children(self.measures(origin, palette))
             .children(self.floating(origin, size, palette, cx))
+            .children(self.font_notice(size.0, palette, cx))
     }
 
     fn canvas_view(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -3487,6 +3413,8 @@ impl Render for Shell {
             self.dialog_moving(),
             self.export_moving(cx),
             self.font_names_moving(),
+            self.fonts_moving(),
+            self.import_moving(window, cx),
         ];
         if moving.contains(&true) {
             window.request_animation_frame();
@@ -3566,6 +3494,7 @@ impl Render for Shell {
         if let Some(recorder) = self.canvas.borrow_mut().benchmark_mut() {
             recorder.record_ui(accessibility, build_began.elapsed());
         }
+        let flight = self.import_flight(&palette).filter(|_| shown);
         let splash = self.splash_view(window, cx);
         div()
             .key_context(KEY_CONTEXT)
@@ -3674,6 +3603,7 @@ impl Render for Shell {
             .children(dragged)
             .children(picker)
             .children(dialog)
+            .children(flight)
             .children(splash)
     }
 }

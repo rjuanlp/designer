@@ -1304,3 +1304,30 @@ engine, with a data folder for tests:
 With the GPUI engine catalog names keep the usual font.
 
 `verify.ps1 -Gpu` with both engines: 607 passed, 0 failed, 14 ignored.
+
+## 2026-12-23: a new import window
+
+By Claude, on `claude/import-window`, from the approved proposal
+`propuestas/importar.dsg`. Tried in the app of the release profile, own engine, with a
+data folder for tests:
+
+- a JSON of four pages and four families: the window shows it within 0.7 s of choosing it,
+  Bricolage Grotesque, Onest and Yellowtail arrive and change the drawing and their own
+  names, and SF Pro Display, in no catalog, is given another font from the list;
+- four turned layers and one with interactions are told in two groups; pointing at a
+  group marks its layers, and dots say which other pages have some;
+- Enter and the button open it in a tab with its name, with the font that was chosen.
+  From the notice it can still be changed, as one step to undo;
+- a damaged `.fig` says why and what to do, and the zone takes another file;
+- four real `.fig` files, only read: 40, 121, 436 and 3,328 layers, all their fonts
+  found within 6 s; the largest was ready in less than 1.5 s;
+- light and dark themes.
+
+Found and fixed there: Enter did nothing, imported JSON lost its name, the
+reason of a damaged file was not a sentence, and undo left the old font in the notice.
+
+Not tried by hand: dropping a file from the Explorer (the function that chooses which
+files are taken has a test) and the flight of the window to its tab, which is too
+short for the screenshots.
+
+Final check: `verify.ps1 -Gpu` with both engines, 614 passed, 0 failed, 14 ignored.

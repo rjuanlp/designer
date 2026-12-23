@@ -647,23 +647,20 @@ pub fn prototype_state_removed() -> &'static str {
 pub fn remove_prototype_state() -> &'static str {
     pick("Quitar estado activo", "Remove the active state")
 }
-pub fn import_description() -> &'static str {
-    pick(
-        "Abre un archivo .fig de Figma (en Figma: Archivo › Guardar copia local) o su JSON. Revisa las pérdidas antes de abrirlo como documento.",
-        "Open a Figma .fig file (in Figma: File › Save local copy) or its JSON. Review what is lost before opening it as a document.",
-    )
+pub fn import_title() -> &'static str {
+    pick("Importar", "Import")
 }
 pub fn import_pick_file() -> &'static str {
     pick("Elegir archivo de Figma", "Choose a Figma file")
 }
-pub fn import_apply() -> &'static str {
-    pick("Abrir como documento", "Open as a document")
+pub fn import_other_file() -> &'static str {
+    pick("Elegir otro archivo", "Choose another file")
 }
-pub fn import_loading() -> &'static str {
-    pick(
-        "Leyendo y validando el archivo…",
-        "Reading and checking the file…",
-    )
+pub fn import_apply() -> &'static str {
+    pick("Abrir en Designer", "Open in Designer")
+}
+pub fn import_apply_key() -> &'static str {
+    pick("Abrir en Designer (Intro)", "Open in Designer (Enter)")
 }
 pub fn import_no_result() -> &'static str {
     pick(
@@ -671,51 +668,305 @@ pub fn import_no_result() -> &'static str {
         "Choose a Figma .fig or JSON file to start.",
     )
 }
-pub fn import_report() -> &'static str {
-    pick("Informe de migración", "Migration report")
+pub fn import_zone() -> &'static str {
+    pick("Suelta aquí un archivo de Figma", "Drop a Figma file here")
 }
-pub fn import_warnings() -> &'static str {
-    pick("Elementos que requieren revisión", "Items to review")
-}
-pub fn import_no_warnings() -> &'static str {
+pub fn import_zone_detail() -> &'static str {
     pick(
-        "No se detectaron pérdidas en los elementos importados.",
-        "Nothing was lost in the imported items.",
+        "o haz clic para elegirlo · .fig o .json",
+        "or click to choose it · .fig or .json",
     )
 }
-pub fn import_more_warnings(count: usize) -> String {
+pub fn import_drop() -> &'static str {
+    pick("Suelta para verlo", "Drop to see it")
+}
+pub fn import_drop_detail() -> &'static str {
+    pick(
+        "Todavía no se abre nada: primero lo revisas.",
+        "Nothing opens yet: you look at it first.",
+    )
+}
+pub fn import_opens_apart() -> &'static str {
+    pick(
+        "Se abre en una pestaña nueva. Tu archivo de Figma no cambia.",
+        "It opens in a new tab. Your Figma file does not change.",
+    )
+}
+pub fn import_empty_page() -> &'static str {
+    pick("Página vacía", "Empty page")
+}
+pub fn import_fonts() -> &'static str {
+    pick("Fuentes", "Fonts")
+}
+pub fn import_changes() -> &'static str {
+    pick("Cambia al importar", "Changes on import")
+}
+pub fn import_nothing_lost() -> &'static str {
+    pick(
+        "Todo entra igual que en Figma.",
+        "Everything comes in as in Figma.",
+    )
+}
+pub fn fonts_looking() -> &'static str {
+    pick("Buscando fuentes", "Looking for fonts")
+}
+pub fn all_fonts() -> &'static str {
+    pick("Todas las fuentes", "All fonts")
+}
+pub fn change_font_instead() -> &'static str {
+    pick("Cambiar el reemplazo", "Change the replacement")
+}
+pub fn close_notice() -> &'static str {
+    pick("Cerrar aviso", "Close notice")
+}
+
+/// How to get a file out of Figma.
+pub fn import_steps() -> [&'static str; 3] {
+    [
+        pick("En Figma, abre tu archivo", "In Figma, open your file"),
+        pick("Archivo › Guardar copia local", "File › Save local copy"),
+        pick("Suelta aquí el .fig", "Drop the .fig here"),
+    ]
+}
+
+pub fn import_reading(name: &str) -> String {
+    say!("Leyendo «{name}»…", "Reading “{name}”…")
+}
+
+pub fn import_failed(name: &str) -> String {
+    say!("No se pudo leer «{name}»", "“{name}” could not be read")
+}
+
+/// Why a file cannot be imported, and what to do.
+pub fn import_reason(error: &designer_engine::import::ImportError) -> String {
+    use designer_engine::import::ImportError;
+    let reason = match error {
+        ImportError::Io(error) => {
+            return say!(
+                "Windows no deja leerlo: {error}",
+                "Windows does not let it be read: {error}"
+            );
+        }
+        ImportError::InvalidFig(reason) => &sentence(reason),
+        ImportError::InvalidJson(_) | ImportError::MissingDocument => pick(
+            "No es un archivo de Figma, o está incompleto.",
+            "It is not a Figma file, or it is incomplete.",
+        ),
+        ImportError::NoPages => pick("No tiene páginas.", "It has no pages."),
+        ImportError::TooLarge(_) => pick(
+            "Es demasiado grande para importarlo de una vez.",
+            "It is too large to import at once.",
+        ),
+        ImportError::InvalidDocument(_) => pick(
+            "Tiene datos que no se pueden convertir.",
+            "It has data that cannot be converted.",
+        ),
+    };
     say!(
-        "Se muestran los primeros 100 de {count} avisos.",
-        "The first 100 of {count} warnings are shown."
+        "{reason} En Figma, vuelve a guardar una copia local y suéltala aquí.",
+        "{reason} In Figma, save a local copy again and drop it here."
     )
 }
 
-pub fn import_omitted_warnings(count: usize) -> String {
-    say!(
-        "No se muestran los detalles de otros {count} avisos por el límite del informe.",
-        "The details of {count} more warnings are not shown because of the limit of the report."
-    )
+/// Some words as a sentence: with its capital and its full stop.
+fn sentence(words: &str) -> String {
+    let words = words.trim().trim_end_matches('.');
+    let mut letters = words.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).chain(['.']).collect()
 }
 
-pub fn import_summary(nodes: usize, warnings: usize) -> String {
+/// The numbers of a file and what each one counts.
+pub fn import_count_names(
+    pages: usize,
+    layers: usize,
+    pictures: usize,
+) -> [(usize, &'static str); 3] {
+    let name = |count, one, many| if count == 1 { one } else { many };
+    [
+        (
+            pages,
+            name(pages, pick("página", "page"), pick("páginas", "pages")),
+        ),
+        (
+            layers,
+            name(layers, pick("capa", "layer"), pick("capas", "layers")),
+        ),
+        (
+            pictures,
+            name(
+                pictures,
+                pick("imagen", "picture"),
+                pick("imágenes", "pictures"),
+            ),
+        ),
+    ]
+}
+
+pub fn import_counts(pages: usize, layers: usize, pictures: usize) -> String {
+    import_count_names(pages, layers, pictures)
+        .map(|(count, name)| format!("{count} {name}"))
+        .join(", ")
+}
+
+/// What is lost of some layers, and how they end up.
+pub fn import_loss(kind: designer_engine::import::Loss) -> (&'static str, &'static str) {
+    use designer_engine::import::Loss;
+    match kind {
+        Loss::Rotation => (
+            pick("Capas giradas", "Turned layers"),
+            pick("quedan rectas", "stay straight"),
+        ),
+        Loss::Prototype => (
+            pick("Interacciones", "Interactions"),
+            pick("no se traen", "are left out"),
+        ),
+        Loss::Picture => (
+            pick("Imágenes", "Pictures"),
+            pick("se ven distintas", "look different"),
+        ),
+        Loss::Shape => (
+            pick("Trazos sin dibujo", "Shapes without outline"),
+            pick("quedan vacíos", "stay empty"),
+        ),
+        Loss::Fill => (
+            pick("Rellenos", "Fills"),
+            pick("se simplifican", "are simplified"),
+        ),
+        Loss::Stroke => (
+            pick("Bordes", "Strokes"),
+            pick("se simplifican", "are simplified"),
+        ),
+        Loss::Effect => (
+            pick("Efectos", "Effects"),
+            pick("algunos se pierden", "some are lost"),
+        ),
+        Loss::Blend => (
+            pick("Modos de fusión", "Blend modes"),
+            pick("no se aplican", "are not applied"),
+        ),
+        Loss::Mask => (pick("Máscaras", "Masks"), pick("no recortan", "do not cut")),
+        Loss::Corner => (
+            pick("Esquinas distintas", "Uneven corners"),
+            pick("se igualan", "become equal"),
+        ),
+        Loss::Text => (
+            pick("Textos", "Texts"),
+            pick("pierden algún estilo", "lose some style"),
+        ),
+        Loss::Layout => (
+            pick("Auto layout", "Auto layout"),
+            pick("queda más fijo", "is more fixed"),
+        ),
+        Loss::Component => (
+            pick("Copias sueltas", "Loose instances"),
+            pick("quedan como marcos", "become frames"),
+        ),
+        Loss::Data => (
+            pick("Valores fuera de rango", "Values out of range"),
+            pick("se ajustan", "are adjusted"),
+        ),
+    }
+}
+
+pub fn import_omitted(count: usize) -> String {
     say!(
-        "{nodes} capas preparadas · {warnings} avisos",
-        "{nodes} layers ready · {warnings} warnings"
+        "Y {count} avisos más sin detalle.",
+        "And {count} more without details."
     )
 }
 
 pub fn import_applied(nodes: usize, warnings: usize) -> String {
     say!(
-        "Documento importado: {nodes} capas · {warnings} avisos",
-        "Document imported: {nodes} layers · {warnings} warnings"
+        "Documento importado: {nodes} capas · {warnings} cambios",
+        "Document imported: {nodes} layers · {warnings} changes"
     )
 }
 
-pub fn import_failed(error: &dyn Display) -> String {
-    say!(
-        "No se pudo importar el archivo. Detalle: {error}",
-        "The file could not be imported. Detail: {error}"
-    )
+/// The size of a file.
+pub fn file_size(bytes: u64) -> String {
+    let (size, unit) = match bytes {
+        0..1_000_000 => (bytes as f64 / 1e3, "KB"),
+        _ => (bytes as f64 / 1e6, "MB"),
+    };
+    let size = if size < 10.0 {
+        format!("{size:.1}")
+    } else {
+        format!("{size:.0}")
+    };
+    format!("{} {unit}", size.replace('.', pick(",", ".")))
+}
+
+/// What there is of a font.
+pub(crate) fn font_state(state: crate::shell::FontState) -> &'static str {
+    use crate::shell::FontState;
+    match state {
+        FontState::Here => pick("instalada", "installed"),
+        FontState::Waiting => pick("buscando", "looking"),
+        FontState::Found => pick("guardada", "kept"),
+        FontState::Unknown => pick("no encontrada", "not found"),
+        FontState::Failed => pick("no descargada", "not downloaded"),
+    }
+}
+
+/// Why a font needs another one in its place.
+pub(crate) fn font_missing(name: &str, state: crate::shell::FontState) -> String {
+    if state == crate::shell::FontState::Failed {
+        say!(
+            "«{name}» no se pudo descargar. Elige con qué letra se ve.",
+            "“{name}” could not be downloaded. Choose the font to see it with."
+        )
+    } else {
+        say!(
+            "«{name}» no está en los catálogos. Elige con qué letra se ve.",
+            "“{name}” is not in the catalogs. Choose the font to see it with."
+        )
+    }
+}
+
+pub fn fonts_ready(ready: usize, all: usize) -> String {
+    say!("{ready} de {all} listas", "{ready} of {all} ready")
+}
+
+pub fn count_of(done: usize, all: usize) -> String {
+    say!("{done} de {all}", "{done} of {all}")
+}
+
+/// How many fonts were found for a document.
+pub fn fonts_kept(count: usize) -> String {
+    match count {
+        0 => pick("Fuentes sin encontrar", "Fonts not found").to_owned(),
+        1 => pick(
+            "1 fuente guardada en el documento",
+            "1 font kept in the document",
+        )
+        .to_owned(),
+        count => say!(
+            "{count} fuentes guardadas en el documento",
+            "{count} fonts kept in the document"
+        ),
+    }
+}
+
+/// The fonts that were not found and what is seen in their place.
+pub fn fonts_instead(names: &[(&str, Option<&str>)]) -> String {
+    match names {
+        [] => String::new(),
+        [(name, Some(shown))] => {
+            say!("{name} se ve con {shown}", "{name} is shown with {shown}")
+        }
+        [(name, None)] => say!(
+            "{name} se ve con otra letra",
+            "{name} is shown with another font"
+        ),
+        [(name, _), others @ ..] => {
+            let more = others.len();
+            say!(
+                "{name} y {more} más se ven con otra letra",
+                "{name} and {more} more are shown with another font"
+            )
+        }
+    }
 }
 
 pub fn property_label(property: designer_core::Property) -> &'static str {
@@ -2014,54 +2265,6 @@ pub fn font_embedded(family: &str) -> String {
         "«{family}» se incrustó en el documento",
         "“{family}” was embedded in the document"
     )
-}
-
-/// The first names of a list, and how many more there are.
-fn some_names(names: &[String]) -> String {
-    let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-    match names.len().saturating_sub(3) {
-        0 => shown,
-        more => say!("{shown} y {more} más", "{shown} and {more} more"),
-    }
-}
-
-/// An import that needs fonts this computer does not have.
-pub fn fonts_missing(names: &[String]) -> String {
-    let names = names.join(", ");
-    say!(
-        "Fuentes que no tienes: {names}. Al abrirlo se buscarán en Google Fonts y Fontsource y se guardarán en el documento.",
-        "Fonts you do not have: {names}. When it opens they will be looked for in Google Fonts and Fontsource and kept in the document."
-    )
-}
-
-/// Looking for the fonts of an imported document.
-pub fn fonts_searching(names: &[String]) -> String {
-    let names = some_names(names);
-    say!("Buscando fuentes: {names}…", "Looking for fonts: {names}…")
-}
-
-/// What came of it.
-pub fn fonts_searched(added: &[String], unknown: &[String], failed: &[String]) -> String {
-    let mut parts = Vec::new();
-    if !added.is_empty() {
-        let names = some_names(added);
-        parts.push(say!("Fuentes añadidas: {names}", "Fonts added: {names}"));
-    }
-    if !unknown.is_empty() {
-        let names = some_names(unknown);
-        parts.push(say!(
-            "Se ven con otra letra, no están en los catálogos: {names}",
-            "Shown with another font, not in the catalogs: {names}"
-        ));
-    }
-    if !failed.is_empty() {
-        let names = some_names(failed);
-        parts.push(say!(
-            "No se pudieron descargar: {names}",
-            "Could not be downloaded: {names}"
-        ));
-    }
-    parts.join(" · ")
 }
 
 /// A catalog family could not be added.

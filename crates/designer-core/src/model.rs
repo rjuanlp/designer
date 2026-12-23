@@ -822,7 +822,23 @@ impl Node {
     }
 }
 
+/// Where a document uses a font family.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FamilyUses {
+    /// Text layers.
+    pub texts: HashSet<NodeId>,
+    /// Text styles.
+    pub styles: Vec<crate::StyleId>,
+}
+
 impl Page {
+    /// The font families its text layers use, by their name in lowercase.
+    pub fn font_families(&self) -> BTreeMap<String, String> {
+        let mut used = BTreeMap::new();
+        collect_families(&self.nodes, &mut used);
+        used
+    }
+
     /// Find a node anywhere in the page.
     pub fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.iter().find_map(|node| node.find(id))
@@ -1044,21 +1060,85 @@ impl Document {
     /// The font families the text layers use, as they are written there, by
     /// their name in lowercase.
     pub fn font_families(&self) -> BTreeMap<String, String> {
-        fn collect(nodes: &[SharedNode], out: &mut BTreeMap<String, String>) {
-            for node in nodes {
-                if let NodeKind::Text { style, .. } = &node.kind {
-                    let family = style.family.trim();
-                    out.entry(family.to_lowercase())
-                        .or_insert_with(|| family.to_owned());
-                }
-                collect(&node.children, out);
-            }
-        }
         let mut used = BTreeMap::new();
         for page in &self.pages {
-            collect(&page.nodes, &mut used);
+            collect_families(&page.nodes, &mut used);
         }
         used
+    }
+
+    /// The texts and text styles with a font family, whatever its case.
+    pub fn family_uses(&self, family: &str) -> FamilyUses {
+        fn collect(nodes: &[SharedNode], family: &str, found: &mut HashSet<NodeId>) {
+            for node in nodes {
+                if let NodeKind::Text { style, .. } = &node.kind
+                    && style.family.trim().to_lowercase() == family
+                {
+                    found.insert(node.id);
+                }
+                collect(&node.children, family, found);
+            }
+        }
+        let family = family.trim().to_lowercase();
+        let mut uses = FamilyUses::default();
+        for page in &self.pages {
+            collect(&page.nodes, &family, &mut uses.texts);
+        }
+        let styles = self.styles.texts.iter();
+        uses.styles = styles
+            .filter(|(_, style)| style.style.family.trim().to_lowercase() == family)
+            .map(|(id, _)| *id)
+            .collect();
+        uses
+    }
+
+    /// The family that some texts and text styles have now: that of the first
+    /// one that is still there.
+    pub fn family_of(&self, uses: &FamilyUses) -> Option<&str> {
+        let styles = (uses.styles.iter())
+            .filter_map(|id| self.styles.texts.get(id))
+            .map(|style| style.style.family.as_str());
+        let texts = uses.texts.iter().filter_map(|id| {
+            let node = self.pages.iter().find_map(|page| page.node(*id))?;
+            match &node.kind {
+                NodeKind::Text { style, .. } => Some(style.family.as_str()),
+                _ => None,
+            }
+        });
+        styles.chain(texts).next()
+    }
+
+    /// Give another font family to some texts and text styles. Their boxes
+    /// stay as they are.
+    pub fn set_family(&mut self, uses: &FamilyUses, family: &str) {
+        fn change(nodes: &mut [SharedNode], uses: &HashSet<NodeId>, family: &str) {
+            for node in nodes {
+                // Looking for modification would unshare the layer.
+                if !holds(node, uses) {
+                    continue;
+                }
+                let node = &mut **node;
+                if let NodeKind::Text { style, .. } = &mut node.kind
+                    && uses.contains(&node.id)
+                {
+                    family.clone_into(&mut style.family);
+                }
+                change(&mut node.children, uses, family);
+            }
+        }
+        fn holds(node: &Node, uses: &HashSet<NodeId>) -> bool {
+            uses.contains(&node.id) || node.children.iter().any(|child| holds(child, uses))
+        }
+        for page in &mut self.pages {
+            if page.nodes.iter().any(|node| holds(node, &uses.texts)) {
+                change(&mut page.nodes, &uses.texts, family);
+            }
+        }
+        for id in &uses.styles {
+            if let Some(style) = self.styles.texts.get_mut(id) {
+                family.clone_into(&mut style.style.family);
+            }
+        }
     }
 
     /// Embedded fonts whose family some text layer uses (names compared
@@ -1079,6 +1159,17 @@ impl Document {
             page.collect_assets(&mut ids);
         }
         ids
+    }
+}
+
+fn collect_families(nodes: &[SharedNode], out: &mut BTreeMap<String, String>) {
+    for node in nodes {
+        if let NodeKind::Text { style, .. } = &node.kind {
+            let family = style.family.trim();
+            out.entry(family.to_lowercase())
+                .or_insert_with(|| family.to_owned());
+        }
+        collect_families(&node.children, out);
     }
 }
 
@@ -1116,6 +1207,44 @@ mod tests {
             layout: Default::default(),
             children,
         })
+    }
+
+    #[test]
+    fn a_family_changes_only_where_it_was_found() {
+        let bounds = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let text = |id, family: &str| {
+            let mut text = node(id, bounds, Vec::new());
+            text.kind = NodeKind::Text {
+                content: "a".into(),
+                style: TextStyle {
+                    family: family.into(),
+                    ..Default::default()
+                },
+            };
+            text
+        };
+        let mut document = document(vec![
+            node(1, bounds, vec![text(2, "SF Pro"), text(3, "Inter")]),
+            node(4, bounds, vec![text(5, "Inter")]),
+            text(6, " sf pro "),
+        ]);
+        let before = document.clone();
+        let uses = document.family_uses("SF Pro");
+        assert_eq!(uses.texts, HashSet::from([NodeId(2), NodeId(6)]));
+        document.set_family(&uses, "Onest");
+        assert_eq!(document.family_of(&uses), Some("Onest"));
+        assert_eq!(document.family_of(&FamilyUses::default()), None);
+        let families: Vec<_> = document.pages[0].font_families().into_keys().collect();
+        assert_eq!(families, ["inter", "onest"]);
+        // What does not change is still the same layer in memory.
+        let (old, new) = (&before.pages[0].nodes, &document.pages[0].nodes);
+        assert!(std::ptr::eq(&*old[1], &*new[1]));
+        assert!(std::ptr::eq(&*old[0].children[1], &*new[0].children[1]));
+        // Another text that already had the new family does not follow.
+        document.set_family(&uses, "Inter");
+        assert_eq!(document.family_uses("inter").texts.len(), 4);
+        document.set_family(&uses, "Onest");
+        assert_eq!(document.family_uses("inter").texts.len(), 2);
     }
 
     fn document(nodes: Vec<SharedNode>) -> Document {

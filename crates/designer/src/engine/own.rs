@@ -87,6 +87,11 @@ impl Target {
 pub const FONTS_AT_RUN_TIME: bool = true;
 pub use gpui::register_font;
 
+/// Whether files are being dragged over the window.
+pub fn files_over(window: &Window, _cx: &App) -> bool {
+    window.files_over()
+}
+
 /// Paint a frame in the window.
 pub fn paint(window: &mut Window, bounds: Bounds<Pixels>, frame: Frame) {
     window.paint_texture(bounds, frame);

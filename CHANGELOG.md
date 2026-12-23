@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A new import window. Drop a Figma file or choose it, look at its pages before
+  opening them, and see each font arrive in its own letters while the drawing
+  changes with it. For a font that is in no catalog you choose which one to see it
+  with. What changes on import is grouped, and pointing at a group marks its layers
+  in the drawing. A file that cannot be read says why and what to do.
+- Interactions of Figma that are left out are now told, as the other losses are.
+- MCP: each warning of an import says its `kind` and the layer (`node`) it is about.
+- A document imported from JSON takes the name of the file in Figma.
 - The font picker writes each name with its own font, installed or from a catalog.
 - Importing looks for the fonts that are not installed in Google Fonts and
   Fontsource and keeps those it finds in the document. It says which ones it did

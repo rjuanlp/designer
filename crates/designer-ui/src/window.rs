@@ -182,6 +182,7 @@ pub struct Window {
     pub(crate) scale: f32,
     pub(crate) dirty: bool,
     default_prevented: bool,
+    pub(crate) files_over: bool,
     pub(crate) access: Arc<Mutex<Access>>,
     pub(crate) access_updates: Vec<accesskit::TreeUpdate>,
 }
@@ -236,6 +237,7 @@ impl Window {
             scale,
             dirty: true,
             default_prevented: false,
+            files_over: false,
             access: Arc::default(),
             access_updates: Vec::new(),
         }
@@ -305,6 +307,10 @@ impl Window {
     /// Physical pixels in a logical one.
     pub fn scale_factor(&self) -> f32 {
         self.scale
+    }
+    /// Whether files are being dragged over it.
+    pub fn files_over(&self) -> bool {
+        self.files_over
     }
     /// The size of the content.
     pub fn viewport_size(&self) -> Size<Pixels> {

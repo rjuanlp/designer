@@ -224,6 +224,37 @@ pub fn selection(
         .collect()
 }
 
+/// Which file of a family to write a text with: the one closest to regular
+/// upright letters, if it has all of them.
+pub fn plainest(files: &[Vec<u8>], text: &str) -> Option<usize> {
+    use skrifa::MetadataProvider;
+    let far = |data: &[u8]| -> Option<f32> {
+        let font = skrifa::FontRef::from_index(data, 0).ok()?;
+        let letters = font.charmap();
+        let has = |letter: char| letter.is_whitespace() || letters.map(letter).is_some();
+        if letters.is_symbol() || !text.chars().all(has) {
+            return None;
+        }
+        let looks = font.attributes();
+        let slanted = looks.style != skrifa::attribute::Style::Normal;
+        let leaning = if slanted { 1000.0 } else { 0.0 };
+        Some((looks.weight.value() - 400.0).abs() + leaning)
+    };
+    (files.iter().enumerate())
+        .filter_map(|(index, data)| Some((index, far(data)?)))
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(index, _)| index)
+}
+
+/// The family that is used in place of one that is not there.
+pub fn fallback_family() -> Option<String> {
+    let mut fonts = FontContext::new();
+    let family = (fonts.collection)
+        .generic_families(parley::GenericFamily::SansSerif)
+        .next()?;
+    fonts.collection.family_name(family).map(str::to_owned)
+}
+
 /// System font family names for the picker, sorted and deduplicated.
 pub fn system_font_families() -> Vec<String> {
     let mut fonts = FontContext::new();
@@ -429,6 +460,21 @@ pub(crate) fn outlines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_written_with_the_plainest_file() {
+        let files: Vec<Vec<u8>> = ["segoeuii.ttf", "segoeuib.ttf", "segoeui.ttf"]
+            .iter()
+            .filter_map(|file| std::fs::read(format!("C:/Windows/Fonts/{file}")).ok())
+            .collect();
+        // Only where Windows has the font.
+        if files.len() == 3 {
+            assert_eq!(plainest(&files, "Segoe UI"), Some(2));
+            assert_eq!(plainest(&files[..2], "Segoe UI"), Some(1));
+            assert_eq!(plainest(&files, "\u{10ffff}"), None);
+        }
+        assert_eq!(plainest(&[b"no".to_vec()], "a"), None);
+    }
 
     #[test]
     fn measurement_and_cache_contract() {

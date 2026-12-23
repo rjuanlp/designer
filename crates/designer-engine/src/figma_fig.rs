@@ -162,6 +162,7 @@ fn wanted(type_name: &str, field: &str) -> bool {
                     | "sectionContentsHidden"
                     | "locked"
                     | "mask"
+                    | "prototypeInteractions"
                     | "effects"
                     | "arcData"
                     | "vectorData"
@@ -212,6 +213,7 @@ fn wanted(type_name: &str, field: &str) -> bool {
                 | "imageScaleMode"
                 | "paintFilter"
         ),
+        "PrototypeInteraction" => field == "isDeleted",
         "Effect" => matches!(
             field,
             "type" | "visible" | "color" | "offset" | "radius" | "spread"
@@ -817,6 +819,12 @@ impl Builder<'_> {
         }
         if set("mask") {
             layer.insert("isMask".into(), true.into());
+        }
+        // Only to tell that they are lost.
+        if (array(node.get("prototypeInteractions")).iter())
+            .any(|interaction| interaction["isDeleted"].as_bool() != Some(true))
+        {
+            layer.insert("interactions".into(), json!([{}]));
         }
         let effects: Vec<Value> = array(node.get("effects"))
             .iter()

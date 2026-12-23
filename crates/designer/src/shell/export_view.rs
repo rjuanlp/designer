@@ -35,7 +35,7 @@ const APPEAR: Duration = Duration::from_millis(220);
 /// Layers listed by name; the others are counted.
 const LISTED: usize = 5;
 
-type Shared = Arc<Mutex<Option<Exporter>>>;
+pub(super) type Shared = Arc<Mutex<Option<Exporter>>>;
 
 /// A page or a layer that can be exported.
 struct Thing {
@@ -82,8 +82,9 @@ pub(super) struct Exporting {
     running: Option<Running>,
     /// Where the last files went.
     told: Option<String>,
-    exporter: Shared,
-    used: Option<Instant>,
+    /// Also draws the files that are imported.
+    pub exporter: Shared,
+    pub used: Option<Instant>,
 }
 
 impl Exporting {
@@ -193,7 +194,7 @@ fn free_path(folder: &Path, name: &str, ending: &str, taken: &[PathBuf]) -> Path
 }
 
 /// Do something with what draws, which is made if there is none.
-fn with_exporter<R>(
+pub(super) fn with_exporter<R>(
     shared: &Shared,
     device: Option<(vello::wgpu::Device, vello::wgpu::Queue)>,
     draw: impl FnOnce(&mut Exporter) -> Result<R, String>,
@@ -263,8 +264,8 @@ fn read(page: &Page, layers: &[NodeId], name: &str) -> Vec<Thing> {
         .collect()
 }
 
-/// A picture in the middle of a place, whole and never larger than it is.
-fn paint_picture(image: &Arc<RenderImage>, at: Bounds<Pixels>, window: &mut Window) {
+/// Where a picture is painted in a place: whole and in the middle.
+pub(super) fn fitted(image: &RenderImage, at: Bounds<Pixels>) -> Bounds<Pixels> {
     let pixels = image.size(0);
     let (width, height) = (pixels.width.0 as f32, pixels.height.0 as f32);
     let place = (f32::from(at.size.width), f32::from(at.size.height));
@@ -274,9 +275,14 @@ fn paint_picture(image: &Arc<RenderImage>, at: Bounds<Pixels>, window: &mut Wind
         at.left() + (at.size.width - shown.width) / 2.0,
         at.top() + (at.size.height - shown.height) / 2.0,
     );
+    Bounds::new(corner, shown)
+}
+
+/// A picture in the middle of a place, whole.
+pub(super) fn paint_picture(image: &Arc<RenderImage>, at: Bounds<Pixels>, window: &mut Window) {
     // A picture that cannot be painted leaves its place empty.
     let _ = window.paint_image(
-        Bounds::new(corner, shown),
+        fitted(image, at),
         Corners::default(),
         image.clone(),
         0,

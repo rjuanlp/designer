@@ -32,6 +32,10 @@ pub const OPEN: Duration = Duration::from_millis(240);
 pub const CLOSE: Duration = Duration::from_millis(100);
 /// A new theme sweeps the header.
 pub const THEME: Duration = Duration::from_millis(260);
+/// The letters of a font take the place of the usual ones.
+pub const LETTERS: Duration = Duration::from_millis(260);
+/// A window gathers into the tab of what it opened.
+pub const GATHER: Duration = Duration::from_millis(560);
 /// How far behind each part of the trail follows.
 pub const LAG: [Duration; 2] = [Duration::from_millis(40), Duration::from_millis(80)];
 /// Distance a window travels when it comes in.

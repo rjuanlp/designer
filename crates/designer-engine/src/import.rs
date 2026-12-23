@@ -86,9 +86,48 @@ pub struct ImportMapping {
     pub node: NodeId,
 }
 
+/// What a warning is about, to group them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Loss {
+    /// Turned layers.
+    Rotation,
+    /// Interactions and transitions.
+    Prototype,
+    /// Pictures that are missing or cropped.
+    Picture,
+    /// Outlines.
+    Shape,
+    /// Colors and gradients.
+    Fill,
+    /// Lines around shapes.
+    Stroke,
+    /// Shadows, blurs and others.
+    Effect,
+    /// How a layer mixes with those below.
+    Blend,
+    /// Layers that cut others.
+    Mask,
+    /// Corners of different radii.
+    Corner,
+    /// Styles of the letters.
+    Text,
+    /// Auto layout.
+    Layout,
+    /// Instances without their component.
+    Component,
+    /// Values of the file that made no sense.
+    Data,
+}
+
 /// A reported loss or normalization during import.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ImportWarning {
+    /// What it is about.
+    pub kind: Loss,
+    /// The imported layer it affects, if it is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node: Option<NodeId>,
     /// Location in the source tree.
     pub source_path: String,
     /// What could not be represented exactly.
@@ -182,6 +221,7 @@ fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, Im
     }
 
     let mut context = ImportContext {
+        current: None,
         next_node: 1,
         report: ImportReport::default(),
         source_ids: HashSet::new(),
@@ -199,6 +239,7 @@ fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, Im
     for (index, source_page) in source_pages.iter().enumerate() {
         if source_page.get("type").and_then(Value::as_str) != Some("CANVAS") {
             context.warn(
+                Loss::Data,
                 &format!("page-{index}"),
                 pick(
                     "La entrada de página no está marcada como CANVAS.",
@@ -212,6 +253,7 @@ fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, Im
             .unwrap_or_else(|| say!("Página {}", "Page {}", index + 1));
         if name.chars().count() > MAX_NAME_CHARS {
             context.warn(
+                Loss::Data,
                 &name,
                 say!(
                     "El nombre de página se acortó a {MAX_NAME_CHARS} caracteres.",
@@ -227,6 +269,7 @@ fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, Im
                 .transpose()?
                 .unwrap_or_else(|| {
                     context.warn(
+                        Loss::Data,
                         &name,
                         pick(
                             "La lista de nodos de la página no es válida y se omitió.",
@@ -247,11 +290,15 @@ fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, Im
             prototype: Default::default(),
         });
     }
-    let mut name = string(document, "name")
-        .filter(|name| !name.trim().is_empty())
+    // The API gives the name of the file beside its document.
+    let mut name = [root, document]
+        .into_iter()
+        .filter_map(|value| string(value, "name"))
+        .find(|name| !name.trim().is_empty())
         .unwrap_or_else(|| pick("Importación estructurada", "Structured import").to_owned());
     if name.chars().count() > MAX_NAME_CHARS {
         context.warn(
+            Loss::Data,
             "document",
             say!(
                 "El nombre del documento se acortó a {MAX_NAME_CHARS} caracteres.",
@@ -280,6 +327,8 @@ fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, Im
 }
 
 struct ImportContext {
+    /// The layer being read, which warnings are about.
+    current: Option<NodeId>,
     next_node: u64,
     report: ImportReport,
     source_ids: HashSet<String>,
@@ -385,6 +434,7 @@ impl ImportContext {
         if let Some(family) = value["fontFamily"].as_str() {
             if family.trim().is_empty() {
                 self.warn(
+                    Loss::Text,
                     path,
                     pick(
                         "Una familia de fuente vacía se reemplazó por Segoe UI.",
@@ -396,6 +446,7 @@ impl ImportContext {
                 style.family = family.chars().take(200).collect();
                 if family.chars().count() > 200 {
                     self.warn(
+                        Loss::Text,
                         path,
                         pick(
                             "El nombre de la fuente se acortó a 200 caracteres.",
@@ -411,6 +462,7 @@ impl ImportContext {
             let clamped = v.clamp(min, max);
             if clamped != v {
                 self.warn(
+                    Loss::Data,
                     path,
                     say!(
                         "El estilo de texto {key} se limitó a {min}..={max}.",
@@ -470,6 +522,7 @@ impl ImportContext {
                     .unwrap_or_else(|| say!("Capa {}", "Layer {}", index + 1));
                 if string(source, "name").is_none_or(|name| name.trim().is_empty()) {
                     self.warn(
+                        Loss::Data,
                         parent_path,
                         pick(
                             "Una capa sin nombre recibió un nombre generado.",
@@ -499,6 +552,7 @@ impl ImportContext {
         }
         if !self.source_ids.insert(source_id.clone()) {
             self.warn(
+                Loss::Data,
                 source_path,
                 say!(
                     "El identificador de origen {source_id:?} está repetido.",
@@ -511,6 +565,7 @@ impl ImportContext {
             .next_node
             .checked_add(1)
             .ok_or(ImportError::TooLarge("node identifier"))?;
+        let outer = self.current.replace(id);
         self.report.imported_nodes += 1;
         let own_id = source_id.clone();
         self.report.id_map.push(ImportMapping {
@@ -519,6 +574,7 @@ impl ImportContext {
         });
         if name.chars().count() > MAX_NAME_CHARS {
             self.warn(
+                Loss::Data,
                 source_path,
                 say!(
                     "El nombre se acortó a {MAX_NAME_CHARS} caracteres.",
@@ -545,6 +601,7 @@ impl ImportContext {
             "TEXT" => {
                 if source.get("characterStyleOverrides").is_some() {
                     self.warn(
+                        Loss::Text,
                         source_path,
                         pick(
                             "Los estilos por carácter no se importan.",
@@ -556,6 +613,7 @@ impl ImportContext {
                 let mut content = string(source, "characters").unwrap_or_default();
                 if content.chars().count() > MAX_TEXT_CHARS {
                     self.warn(
+                        Loss::Text,
                         source_path,
                         say!(
                             "El texto se acortó a {MAX_TEXT_CHARS} caracteres.",
@@ -582,6 +640,7 @@ impl ImportContext {
             .is_some_and(|mode| mode != "NORMAL")
         {
             self.warn(
+                Loss::Blend,
                 source_path,
                 pick(
                     "El modo de fusión no se importa.",
@@ -592,6 +651,7 @@ impl ImportContext {
         }
         if source.get("isMask").and_then(Value::as_bool) == Some(true) {
             self.warn(
+                Loss::Mask,
                 source_path,
                 pick(
                     "Las máscaras no se importan; el recorte de contenido ya se importa.",
@@ -602,6 +662,7 @@ impl ImportContext {
         }
         if source.get("opacity").is_some() && number(source, "opacity").is_none() {
             self.warn(
+                Loss::Data,
                 source_path,
                 pick(
                     "La opacidad no es numérica y se reemplazó por 1.",
@@ -632,6 +693,7 @@ impl ImportContext {
         let mut bounds = self.bounds(source, parent_origin, source_path);
         if own_turn != Turn::NONE && !drawn {
             self.warn(
+                Loss::Rotation,
                 source_path,
                 pick(
                     "La rotación no se importa; la capa queda recta en su sitio.",
@@ -699,6 +761,7 @@ impl ImportContext {
             && stroke.is_none()
         {
             self.warn(
+                Loss::Stroke,
                 source_path,
                 pick(
                     "No se encontró un trazo sólido compatible con un grosor válido.",
@@ -708,10 +771,26 @@ impl ImportContext {
             );
         }
         self.warn_lost(source, source_path);
+        if source["interactions"]
+            .as_array()
+            .is_some_and(|all| !all.is_empty())
+            || source["transitionNodeID"].is_string()
+        {
+            self.warn(
+                Loss::Prototype,
+                source_path,
+                pick(
+                    "Las interacciones del prototipo no se importan.",
+                    "The interactions of the prototype are not imported.",
+                )
+                .to_owned(),
+            );
+        }
         let mut opacity = match number(source, "opacity") {
             Some(opacity) if opacity.is_finite() => {
                 if !(0.0..=1.0).contains(&opacity) {
                     self.warn(
+                        Loss::Data,
                         source_path,
                         pick(
                             "La opacidad se limitó al intervalo 0–1.",
@@ -724,6 +803,7 @@ impl ImportContext {
             }
             Some(_) => {
                 self.warn(
+                    Loss::Data,
                     source_path,
                     pick(
                         "La opacidad inválida se reemplazó por 1.",
@@ -744,6 +824,7 @@ impl ImportContext {
             .is_some_and(|visible| !visible.is_boolean())
         {
             self.warn(
+                Loss::Data,
                 source_path,
                 pick(
                     "El valor visible no es booleano y se reemplazó por verdadero.",
@@ -780,7 +861,7 @@ impl ImportContext {
                     }
                     if let Some(stroke) = &mut stroke {
                         if stroke.align != designer_core::StrokeAlign::Center {
-                            self.warn(
+                            self.warn(Loss::Stroke,
                                 source_path,
                                 pick(
                                     "El trazo de esta forma se dibuja centrado en su borde.",
@@ -795,7 +876,7 @@ impl ImportContext {
                 }
                 // Nothing would be seen of it either.
                 None if fill.is_none() && stroke.is_none() => {}
-                None => self.warn(
+                None => self.warn(Loss::Shape,
                     source_path,
                     say!(
                         "El archivo no trae el dibujo de {kind_name:?} y queda como grupo vacío. Expórtalo con geometry=paths.",
@@ -813,6 +894,7 @@ impl ImportContext {
                         && (bounds.width - bounds.height).abs() > 1.0
                     {
                         self.warn(
+                            Loss::Picture,
                             source_path,
                             pick(
                                 "La imagen de este óvalo se recorta con extremos redondos.",
@@ -844,6 +926,7 @@ impl ImportContext {
                 found => {
                     if found.is_some() {
                         self.warn(
+                            Loss::Picture,
                             source_path,
                             pick(
                                 "Una imagen dentro de esta forma no se importa; queda en gris.",
@@ -881,6 +964,7 @@ impl ImportContext {
                 match string(source, "componentId") {
                     Some(component) => self.instances.push((id, component)),
                     None => self.warn(
+                        Loss::Component,
                         source_path,
                         pick(
                             "La instancia no indica su componente y se importó como marco.",
@@ -920,6 +1004,7 @@ impl ImportContext {
                 .transpose()?
                 .unwrap_or_else(|| {
                     self.warn(
+                        Loss::Data,
                         source_path,
                         pick(
                             "La lista de nodos hijos no es válida y se omitió.",
@@ -932,6 +1017,7 @@ impl ImportContext {
             None => Vec::new(),
         };
         self.turn = outer_turn;
+        self.current = outer;
         self.placed_by_layout = outer_placed;
         let mut children = children;
         if let (Some(auto), Some(sources)) = (layout.auto, source["children"].as_array()) {
@@ -1042,6 +1128,7 @@ impl ImportContext {
         found.truncate(MAX_EFFECTS);
         if lost {
             self.warn(
+                Loss::Effect,
                 path,
                 pick(
                     "Solo se importan sombras y desenfoques, hasta ocho por capa.",
@@ -1062,6 +1149,7 @@ impl ImportContext {
             .unwrap_or_default();
         if corners.iter().any(|corner| *corner != corners[0]) {
             self.warn(
+                Loss::Corner,
                 source_path,
                 pick(
                     "Las esquinas tienen radios distintos; se usa el mayor en todas.",
@@ -1073,6 +1161,7 @@ impl ImportContext {
         let corner_radius = corners.iter().copied().fold(corner_radius, f64::max);
         if source.get("cornerRadius").is_some() && number(source, "cornerRadius").is_none() {
             self.warn(
+                Loss::Data,
                 source_path,
                 pick(
                     "El radio de esquina no es numérico y se reemplazó por cero.",
@@ -1083,6 +1172,7 @@ impl ImportContext {
         }
         if corner_radius < 0.0 {
             self.warn(
+                Loss::Data,
                 source_path,
                 pick(
                     "El radio negativo de esquina se limitó a cero.",
@@ -1107,6 +1197,7 @@ impl ImportContext {
             Some("STRETCH") => ImageScaleMode::Stretch,
             Some("TILE") => {
                 self.warn(
+                    Loss::Picture,
                     path,
                     pick(
                         "La imagen en mosaico se importa cubriendo la capa.",
@@ -1120,6 +1211,7 @@ impl ImportContext {
         };
         if paint["imageTransform"].is_array() || paint["filters"].is_object() {
             self.warn(
+                Loss::Picture,
                 path,
                 pick(
                     "El recorte y los ajustes de la imagen no se importan.",
@@ -1132,7 +1224,7 @@ impl ImportContext {
         let asset = match self.pictures.get(reference) {
             Ok(asset) => Some(asset),
             Err(reason) => {
-                self.warn(path, reason);
+                self.warn(Loss::Picture, path, reason);
                 None
             }
         };
@@ -1214,6 +1306,7 @@ impl ImportContext {
         let set = |value: &Value, plain: &str| value.as_str().is_some_and(|value| value != plain);
         if set(&style["textDecoration"], "NONE") {
             self.warn(
+                Loss::Text,
                 path,
                 pick(
                     "El subrayado y el tachado no se importan.",
@@ -1224,6 +1317,7 @@ impl ImportContext {
         }
         if set(&style["textCase"], "ORIGINAL") {
             self.warn(
+                Loss::Text,
                 path,
                 pick(
                     "El cambio automático a mayúsculas o minúsculas no se importa.",
@@ -1237,6 +1331,7 @@ impl ImportContext {
             .is_some_and(|dashes| !dashes.is_empty())
         {
             self.warn(
+                Loss::Stroke,
                 path,
                 pick(
                     "El trazo discontinuo se importa continuo.",
@@ -1252,6 +1347,7 @@ impl ImportContext {
             .collect();
         if sides.iter().any(|width| *width != sides[0]) {
             self.warn(
+                Loss::Stroke,
                 path,
                 pick(
                     "Los bordes de cada lado tienen grosores distintos; se usa el mayor.",
@@ -1282,7 +1378,8 @@ impl ImportContext {
                         "Its auto layout would move the layers, so they are imported with fixed positions.",
                     ),
                 };
-                self.warn(&name, detail.to_owned());
+                self.current = Some(frame);
+                self.warn(Loss::Layout, &name, detail.to_owned());
             }
         }
     }
@@ -1300,6 +1397,7 @@ impl ImportContext {
             }
             _ => {
                 self.warn(
+                    Loss::Data,
                     path,
                     pick(
                         "No hay límites absolutos válidos; se usa un marco de 100 × 100.",
@@ -1327,6 +1425,7 @@ impl ImportContext {
         };
         let Some(paints) = fills.as_array() else {
             self.warn(
+                Loss::Data,
                 path,
                 pick(
                     "La lista de rellenos no es válida y se omitió.",
@@ -1343,6 +1442,7 @@ impl ImportContext {
             .count();
         if visible_paints > 1 {
             self.warn(
+                Loss::Fill,
                 path,
                 pick(
                     "Solo se importa un relleno visible; los siguientes se descartan.",
@@ -1360,6 +1460,7 @@ impl ImportContext {
                 .is_some_and(|visible| !visible.is_boolean())
             {
                 self.warn(
+                    Loss::Data,
                     path,
                     pick(
                         "La visibilidad del relleno no es booleana y se trató como visible.",
@@ -1370,7 +1471,7 @@ impl ImportContext {
             }
             if let Some(fitted) = figma_gradient::read(paint, size, turn) {
                 if !fitted.exact {
-                    self.warn(
+                    self.warn(Loss::Fill,
                         path,
                         pick(
                             "El degradado se importa aproximado y puede verse algo distinto.",
@@ -1383,6 +1484,7 @@ impl ImportContext {
             }
             if string(paint, "type").as_deref() != Some("SOLID") {
                 self.warn(
+                    Loss::Fill,
                     path,
                     pick(
                         "Se omitió un relleno que no es de color sólido.",
@@ -1394,6 +1496,7 @@ impl ImportContext {
             }
             let Some(color) = paint.get("color") else {
                 self.warn(
+                    Loss::Data,
                     path,
                     pick(
                         "Un relleno sólido no tiene color válido.",
@@ -1408,6 +1511,7 @@ impl ImportContext {
                 .any(|key| number(color, key).is_none())
             {
                 self.warn(
+                    Loss::Data,
                     path,
                     pick(
                         "Un relleno sólido tiene componentes incompletos.",
@@ -1419,6 +1523,7 @@ impl ImportContext {
             }
             if color.get("a").is_some() && number(color, "a").is_none() {
                 self.warn(
+                    Loss::Data,
                     path,
                     pick(
                         "El canal alfa del relleno no es numérico y se reemplazó por 1.",
@@ -1433,6 +1538,7 @@ impl ImportContext {
                 .any(|value| !(0.0..=1.0).contains(&value))
             {
                 self.warn(
+                    Loss::Data,
                     path,
                     pick(
                         "Los componentes de color fuera de 0–1 se limitaron al intervalo.",
@@ -1444,6 +1550,7 @@ impl ImportContext {
             let component = |key| number(color, key).unwrap_or(0.0).clamp(0.0, 1.0);
             if paint.get("opacity").is_some() && number(paint, "opacity").is_none() {
                 self.warn(
+                    Loss::Data,
                     path,
                     pick(
                         "La opacidad del relleno no es numérica y se reemplazó por 1.",
@@ -1456,6 +1563,7 @@ impl ImportContext {
                 Some(opacity) if opacity.is_finite() => {
                     if !(0.0..=1.0).contains(&opacity) {
                         self.warn(
+                            Loss::Data,
                             path,
                             pick(
                                 "La opacidad del relleno se limitó a 0–1.",
@@ -1468,6 +1576,7 @@ impl ImportContext {
                 }
                 Some(_) => {
                     self.warn(
+                        Loss::Data,
                         path,
                         pick(
                             "La opacidad inválida del relleno se reemplazó por 1.",
@@ -1491,9 +1600,11 @@ impl ImportContext {
         (None, None)
     }
 
-    fn warn(&mut self, path: &str, detail: String) {
+    fn warn(&mut self, kind: Loss, path: &str, detail: String) {
         if self.report.warnings.len() < MAX_WARNINGS {
             self.report.warnings.push(ImportWarning {
+                kind,
+                node: self.current,
                 source_path: path.to_owned(),
                 detail,
             });
@@ -1650,6 +1761,7 @@ impl ImportContext {
             "VERTICAL" => LayoutDirection::Vertical,
             "GRID" => {
                 self.warn(
+                    Loss::Layout,
                     path,
                     pick(
                         "El auto layout en cuadrícula se importa con las posiciones fijas.",
@@ -1663,6 +1775,7 @@ impl ImportContext {
         };
         if source["layoutWrap"].as_str() == Some("WRAP") {
             self.warn(
+                Loss::Layout,
                 path,
                 pick(
                     "El auto layout con ajuste de línea se importa con las posiciones fijas.",
@@ -1696,6 +1809,7 @@ impl ImportContext {
             Some("MAX") => LayoutAlign::End,
             Some("BASELINE") => {
                 self.warn(
+                    Loss::Layout,
                     path,
                     pick(
                         "La alineación por línea base se importa como alineación al inicio.",
@@ -1844,7 +1958,8 @@ impl ImportContext {
                     .node(instance)
                     .map(|n| n.name.clone())
                     .unwrap_or_default();
-                self.warn(
+                self.current = Some(instance);
+                self.warn(Loss::Component,
                     &name,
                     pick("El componente de esta instancia no está en el archivo; se importó como marco.", "The component of this instance is not in the file; it was imported as a frame.").to_owned(),
                 );
@@ -2090,6 +2205,33 @@ fn number(value: &Value, key: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warnings_say_what_is_lost_and_of_which_layer() {
+        let mut root: Value = serde_json::from_str(SOURCE).unwrap();
+        root["name"] = serde_json::json!("Shop");
+        let node = &mut root["document"]["children"][0]["children"][0];
+        node["rotation"] = serde_json::json!(0.5);
+        node["interactions"] = serde_json::json!([{"trigger": {"type": "ON_CLICK"}}]);
+        let result = import_figma_json(root.to_string().as_bytes()).unwrap();
+        assert_eq!(result.document.name, "Shop");
+        let layer = result.document.pages[0].nodes[0].id;
+        let mut lost: Vec<_> = (result.report.warnings.iter())
+            .map(|warning| (warning.kind, warning.node))
+            .collect();
+        lost.sort();
+        assert_eq!(
+            lost,
+            [
+                (Loss::Rotation, Some(layer)),
+                (Loss::Prototype, Some(layer))
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(&result.report.warnings[0]).unwrap()["node"],
+            serde_json::json!(layer)
+        );
+    }
 
     const SOURCE: &str = r#"{
       "document": {
@@ -2351,6 +2493,7 @@ mod tests {
     #[test]
     fn warning_report_limit_counts_omitted_details() {
         let mut context = ImportContext {
+            current: None,
             next_node: 1,
             report: ImportReport::default(),
             source_ids: HashSet::new(),
@@ -2362,7 +2505,7 @@ mod tests {
             placed_by_layout: false,
         };
         for index in 0..MAX_WARNINGS + 3 {
-            context.warn("page/node", format!("warning {index}"));
+            context.warn(Loss::Data, "page/node", format!("warning {index}"));
         }
         assert_eq!(context.report.warnings.len(), MAX_WARNINGS);
         assert_eq!(context.report.omitted_warnings, 3);

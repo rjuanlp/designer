@@ -25,6 +25,11 @@ pub const FONTS_AT_RUN_TIME: bool = false;
 /// Does nothing: this engine cannot name the fonts it is given.
 pub fn register_font(_family: &str, _data: std::sync::Arc<[u8]>) {}
 
+/// Whether files are being dragged over the window.
+pub fn files_over(_window: &Window, cx: &App) -> bool {
+    cx.has_active_drag()
+}
+
 /// Paint a frame in the window.
 pub fn paint(window: &mut Window, bounds: Bounds<Pixels>, frame: Frame) {
     window.paint_external_texture(bounds, to_external(frame));
