@@ -1416,9 +1416,24 @@ close properly»; a normal close leaves nothing. The cause of Juan's close is st
 properties, and in clear its panel could not be closed: Esc and a press on the canvas do.
 
 Playing two animations for one or two minutes, memory grew 10 to 15 MB a minute (from 696
-to 720 and from 715 to 741 private). Not explained yet.
+to 720 and from 715 to 741 private). It levels off: see the next
+entry.
 
 Not tried by hand: the button that opens the report, and an instance that was running
 when the computer went off (it has a test).
 
 `verify.ps1 -Gpu` with both engines: exit 0, 693 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: the memory while an animation plays does not leak
+
+By Claude, release build, own engine, windows off the screen, two animations playing in a
+loop for 12 minutes. Private memory in MB, at the start, 4, 8 and 12 minutes: 672, 709, 721
+and 723; 702, 728, 742 and 742. It drops by itself several times, and the last 5 minutes
+added 2 at most. The same page without playing stayed at 690. What grows was not
+identified; no code was changed.
+
+Nothing made it jump either: zoom up to 4,392 % and down to 5 % while playing, and eight
+changes of size up to 3840 x 2100 (787 at most, 755 back at 1440 x 900).
+
+The warning of Windows (RADAR_PRE_LEAK_64) near the time Juan's window closed says little:
+in two days it named Explorer, rustdoc and rust-analyzer too. The cause is still unknown.
