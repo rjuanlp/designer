@@ -1,4 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// GPUI has types with more parts, so what it needs can be too much for ours.
+#![cfg_attr(
+    feature = "own-engine",
+    allow(clippy::needless_update, clippy::useless_conversion)
+)]
 //! Designer application shell.
 //!
 //! Navigation, panels, themes and a Vello canvas on which frames, rectangles
@@ -19,6 +24,10 @@
 //! Hardware benchmark: `--benchmark LAYERS [--frames N] [--report FILE.json]`
 //! opens a generated scene, pans it for N measured frames, writes the report
 //! and quits. See `benchmark.rs`.
+
+// The engine takes the place of GPUI for the whole application.
+#[cfg(all(windows, feature = "own-engine"))]
+extern crate designer_ui as gpui;
 
 #[cfg(any(windows, test))]
 mod arrange;
@@ -54,6 +63,8 @@ mod bridge;
 mod canvas;
 #[cfg(windows)]
 mod canvas_layers;
+#[cfg(windows)]
+mod engine;
 #[cfg(windows)]
 mod image_insert;
 #[cfg(windows)]
@@ -379,7 +390,7 @@ mod app {
                         }),
                         ..Default::default()
                     },
-                    |window, cx| {
+                    move |window, cx| {
                         let shell = cx.new(|cx| Shell::new(&options, window, cx));
                         window.focus(&shell.read(cx).focus_handle());
                         let closing = shell.clone();

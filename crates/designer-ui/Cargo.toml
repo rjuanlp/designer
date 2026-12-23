@@ -14,10 +14,17 @@ accesskit.workspace = true
 accesskit_winit = { version = "=0.34.2", default-features = false, features = ["rwh_06"] }
 anyhow.workspace = true
 arboard = { version = "=3.7.0", default-features = false }
+async-task = "4.7"
+futures-channel = "0.3"
+image.workspace = true
 log = "0.4"
 parley.workspace = true
 pollster.workspace = true
 taffy = { version = "=0.9.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "block_layout"] }
+# Its own windows for files need no manifest; the questions with buttons do.
+rfd = { version = "=0.18.0", default-features = false }
+# The same version GPUI uses.
+usvg = { version = "=0.45.1", default-features = false }
 vello.workspace = true
 winit = "=0.30.13"
 
@@ -28,8 +35,10 @@ designer-engine = { path = "../designer-engine" }
 designer-render = { path = "../designer-render" }
 
 [target.'cfg(windows)'.dev-dependencies]
-designer-gpu-bridge = { path = "../designer-gpu-bridge" }
 gpui.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+clipboard-win = "5.5"
+seahash = "4.1"
+designer-gpu-bridge = { path = "../designer-gpu-bridge" }
 windows-registry = "0.5.3"

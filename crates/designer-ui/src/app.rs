@@ -4,15 +4,66 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     collections::HashMap,
+    future::Future,
     marker::PhantomData,
     ops::{Deref, DerefMut},
+    path::{Path, PathBuf},
     rc::{Rc, Weak},
+    sync::Arc,
+    time::Instant,
 };
 
-use crate::{FocusHandle, Window, element::Render, window::WindowOptions};
+use futures_channel::oneshot;
+
+use crate::{
+    AssetSource, AsyncApp, AsyncWindowContext, BackgroundExecutor, FocusHandle, KeyBinding,
+    Keystroke, RenderImage, SharedString, Task, Window,
+    action::Keymap,
+    element::Render,
+    image::Drawing,
+    task::{Flatten, Tasks},
+    window::WindowOptions,
+};
 
 type Later = Box<dyn FnOnce(&mut Window, &mut App)>;
 type Dropped = Rc<RefCell<Vec<u64>>>;
+type After = Box<dyn FnOnce(&mut App)>;
+type Closed = Box<dyn FnMut(&mut App)>;
+type KeyObserver = Box<dyn FnMut(&KeystrokeEvent, &mut Window, &mut App) -> bool>;
+/// A listener, with whether someone still wants it.
+type Kept<F> = (Rc<Cell<bool>>, F);
+
+struct Observer {
+    entity: u64,
+    alive: Rc<Cell<bool>>,
+    react: Box<dyn FnMut(&mut App) -> bool>,
+}
+
+/// A key that was pressed, whatever it did.
+#[derive(Clone, Debug)]
+pub struct KeystrokeEvent {
+    /// Which one.
+    pub keystroke: Keystroke,
+}
+
+/// The number of an entity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EntityId(pub(crate) u64);
+
+/// What to choose in the window for opening files.
+#[derive(Clone, Debug, Default)]
+pub struct PathPromptOptions {
+    /// Whether files can be chosen.
+    pub files: bool,
+    /// Whether folders can be chosen.
+    pub directories: bool,
+    /// Whether several can be chosen at once.
+    pub multiple: bool,
+    /// The title of the window.
+    pub prompt: Option<SharedString>,
+}
+
+type Chosen<T> = oneshot::Receiver<anyhow::Result<Option<T>>>;
 
 /// The state shared by the whole program.
 pub struct App {
@@ -26,6 +77,24 @@ pub struct App {
     pub(crate) propagate: bool,
     pub(crate) opening: Vec<(WindowOptions, crate::window::BuildRoot)>,
     clipboard: Option<arboard::Clipboard>,
+    pub(crate) this: Weak<RefCell<App>>,
+    pub(crate) tasks: Tasks,
+    /// Left for when nothing is being updated.
+    after: Vec<After>,
+    /// Entities that changed since their observers knew.
+    changed: Vec<u64>,
+    observers: Vec<Observer>,
+    key_observers: Vec<Kept<KeyObserver>>,
+    closed: Vec<Kept<Closed>>,
+    /// The open windows, by number.
+    pub(crate) windows: Vec<u64>,
+    pub(crate) keymap: Keymap,
+    assets: Option<Box<dyn AssetSource>>,
+    drawings: HashMap<SharedString, Option<Rc<Drawing>>>,
+    /// When a frame is needed even if nothing changes.
+    pub(crate) frame_at: Option<Instant>,
+    /// The window that dialogs go over.
+    pub(crate) native: Option<std::sync::Weak<winit::window::Window>>,
 }
 
 struct Handle {
@@ -47,6 +116,7 @@ pub struct Entity<T> {
 
 /// A handle that does not keep its entity.
 pub struct WeakEntity<T> {
+    id: u64,
     handle: Weak<Handle>,
     kind: PhantomData<fn() -> T>,
 }
@@ -62,6 +132,7 @@ impl<T> Clone for Entity<T> {
 impl<T> Clone for WeakEntity<T> {
     fn clone(&self) -> Self {
         Self {
+            id: self.id,
             handle: self.handle.clone(),
             kind: PhantomData,
         }
@@ -85,12 +156,13 @@ impl<T: 'static> Entity<T> {
             .expect("the entity is being updated")
     }
     /// The number of the entity.
-    pub(crate) fn entity_id(&self) -> u64 {
-        self.handle.id
+    pub fn entity_id(&self) -> EntityId {
+        EntityId(self.handle.id)
     }
     /// A handle that does not keep it.
     pub fn downgrade(&self) -> WeakEntity<T> {
         WeakEntity {
+            id: self.handle.id,
             handle: Rc::downgrade(&self.handle),
             kind: PhantomData,
         }
@@ -106,15 +178,26 @@ impl<T: 'static> WeakEntity<T> {
         })
     }
     /// Change the entity, if something still keeps it.
-    pub fn update<R>(
+    pub fn update<C: AppContext, R>(
         &self,
-        cx: &mut App,
+        cx: &mut C,
         update: impl FnOnce(&mut T, &mut Context<T>) -> R,
-    ) -> anyhow::Result<R> {
+    ) -> anyhow::Result<R>
+    where
+        anyhow::Result<C::Result<R>>: Flatten<R>,
+    {
         let entity = self
             .upgrade()
-            .ok_or_else(|| anyhow::anyhow!("the entity was released"))?;
-        Ok(entity.update(cx, update))
+            .ok_or_else(|| anyhow::anyhow!("the entity was released"));
+        Flatten::flatten(entity.map(|entity| entity.update(cx, update)))
+    }
+    /// Change the entity together with the window.
+    pub fn update_in<R>(
+        &self,
+        cx: &mut AsyncWindowContext,
+        update: impl FnOnce(&mut T, &mut Window, &mut Context<T>) -> R,
+    ) -> anyhow::Result<R> {
+        cx.update(|window, app| self.update(app, |this, cx| update(this, window, cx)))?
     }
 }
 
@@ -191,7 +274,7 @@ impl<T: 'static> AppContext for Context<'_, T> {
 }
 
 impl App {
-    pub(crate) fn new_app() -> Self {
+    pub(crate) fn new_app(tasks: Tasks) -> Self {
         Self {
             entities: HashMap::new(),
             dropped: Dropped::default(),
@@ -202,10 +285,188 @@ impl App {
             propagate: true,
             opening: Vec::new(),
             clipboard: None,
+            this: Weak::new(),
+            tasks,
+            after: Vec::new(),
+            changed: Vec::new(),
+            observers: Vec::new(),
+            key_observers: Vec::new(),
+            closed: Vec::new(),
+            windows: Vec::new(),
+            keymap: Keymap::default(),
+            assets: None,
+            drawings: HashMap::new(),
+            frame_at: None,
+            native: None,
         }
     }
 
-    fn next_id(&mut self) -> u64 {
+    pub(crate) fn set_assets(&mut self, assets: Box<dyn AssetSource>) {
+        self.assets = Some(assets);
+    }
+
+    /// A drawing that comes with the program. Each one is read once.
+    pub(crate) fn drawing(&mut self, path: &SharedString) -> Option<Rc<Drawing>> {
+        if let Some(known) = self.drawings.get(path) {
+            return known.clone();
+        }
+        let read = || {
+            let file = self.assets.as_ref()?.load(path);
+            let drawing = file.and_then(|file| {
+                Drawing::read(&file.ok_or_else(|| anyhow::anyhow!("there is no such file"))?)
+            });
+            drawing
+                .inspect_err(|error| log::error!("{} cannot be drawn: {error:#}", &**path))
+                .ok()
+                .map(Rc::new)
+        };
+        let drawing = read();
+        self.drawings.insert(path.clone(), drawing.clone());
+        drawing
+    }
+
+    /// Tell the observers of what changed, and do what was left for later.
+    /// Either may change more.
+    pub(crate) fn flush(&mut self) {
+        while !(self.changed.is_empty() && self.after.is_empty()) {
+            let mut changed = std::mem::take(&mut self.changed);
+            changed.sort_unstable();
+            changed.dedup();
+            let mut observers = std::mem::take(&mut self.observers);
+            observers.retain_mut(|observer| {
+                observer.alive.get()
+                    && (changed.binary_search(&observer.entity).is_err() || (observer.react)(self))
+            });
+            observers.append(&mut self.observers);
+            self.observers = observers;
+            for after in std::mem::take(&mut self.after) {
+                after(self);
+            }
+        }
+        self.release();
+    }
+
+    pub(crate) fn key_pressed(&mut self, keystroke: &Keystroke, window: &mut Window) {
+        if self.key_observers.is_empty() {
+            return;
+        }
+        let event = KeystrokeEvent {
+            keystroke: keystroke.clone(),
+        };
+        let mut observers = std::mem::take(&mut self.key_observers);
+        observers.retain_mut(|(alive, observer)| alive.get() && observer(&event, window, self));
+        observers.append(&mut self.key_observers);
+        self.key_observers = observers;
+    }
+
+    pub(crate) fn window_closed(&mut self, id: u64) {
+        self.windows.retain(|window| *window != id);
+        let mut closed = std::mem::take(&mut self.closed);
+        closed.retain_mut(|(alive, listener)| {
+            if alive.get() {
+                listener(self);
+            }
+            alive.get()
+        });
+        closed.append(&mut self.closed);
+        self.closed = closed;
+    }
+
+    /// The program, for work that waits.
+    pub fn to_async(&self) -> AsyncApp {
+        AsyncApp {
+            app: self.this.clone(),
+            tasks: self.tasks.clone(),
+        }
+    }
+    /// Runs work outside the interface thread.
+    pub fn background_executor(&self) -> BackgroundExecutor {
+        BackgroundExecutor(self.tasks.clone())
+    }
+    /// Do something on another thread.
+    pub fn background_spawn<R: Send + 'static>(
+        &self,
+        future: impl Future<Output = R> + Send + 'static,
+    ) -> Task<R> {
+        self.background_executor().spawn(future)
+    }
+    /// Do something once this is over.
+    pub fn defer(&mut self, f: impl FnOnce(&mut App) + 'static) {
+        self.after.push(Box::new(f));
+    }
+    /// Say that an entity changed, so it is drawn again.
+    pub fn notify(&mut self, entity: EntityId) {
+        self.notified = true;
+        self.changed.push(entity.0);
+    }
+    /// Give commands to keys. The latest come first.
+    pub fn bind_keys(&mut self, bindings: impl IntoIterator<Item = KeyBinding>) {
+        self.keymap.extend(bindings);
+    }
+    /// Know when a window closes.
+    pub fn on_window_closed(&mut self, listener: impl FnMut(&mut App) + 'static) -> Subscription {
+        let subscription = Subscription::new();
+        self.closed
+            .push((subscription.alive.clone(), Box::new(listener)));
+        subscription
+    }
+    /// The numbers of the open windows.
+    pub fn windows(&self) -> Vec<u64> {
+        self.windows.clone()
+    }
+    /// Forget a picture. The renderer already does with those not in use.
+    pub fn drop_image(&mut self, _image: Arc<RenderImage>, _window: Option<&mut Window>) {}
+
+    /// Let the user choose files to open. There is nothing if they cancel.
+    pub fn prompt_for_paths(&self, options: PathPromptOptions) -> Chosen<Vec<PathBuf>> {
+        let (sender, chosen) = oneshot::channel();
+        let mut dialog = self.file_dialog();
+        if let Some(title) = &options.prompt {
+            dialog = dialog.set_title(&**title);
+        }
+        self.tasks
+            .spawn(async move {
+                let files = match (options.directories, options.multiple) {
+                    (false, false) => dialog.pick_file().await.map(|file| vec![file]),
+                    (false, true) => dialog.pick_files().await,
+                    (true, false) => dialog.pick_folder().await.map(|file| vec![file]),
+                    (true, true) => dialog.pick_folders().await,
+                };
+                let paths = files.map(|files| files.into_iter().map(PathBuf::from).collect());
+                // Whoever asked may have gone.
+                let _ = sender.send(Ok(paths));
+            })
+            .detach();
+        chosen
+    }
+    /// Let the user choose where to save. There is nothing if they cancel.
+    pub fn prompt_for_new_path(&self, directory: &Path, name: Option<&str>) -> Chosen<PathBuf> {
+        let (sender, chosen) = oneshot::channel();
+        let mut dialog = self.file_dialog().set_directory(directory);
+        if let Some(name) = name {
+            dialog = dialog.set_file_name(name);
+            if let Some(extension) = Path::new(name).extension().and_then(|e| e.to_str()) {
+                dialog = dialog.add_filter(extension.to_uppercase(), &[extension]);
+            }
+        }
+        self.tasks
+            .spawn(async move {
+                let path = dialog.save_file().await.map(PathBuf::from);
+                let _ = sender.send(Ok(path));
+            })
+            .detach();
+        chosen
+    }
+    /// The dialog stays over the window, which waits for it.
+    fn file_dialog(&self) -> rfd::AsyncFileDialog {
+        let dialog = rfd::AsyncFileDialog::new();
+        match self.native.as_ref().and_then(std::sync::Weak::upgrade) {
+            Some(window) => dialog.set_parent(&*window),
+            None => dialog,
+        }
+    }
+
+    pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
@@ -233,7 +494,7 @@ impl App {
     ) -> anyhow::Result<()> {
         self.opening.push((
             options,
-            Box::new(move |window, cx| crate::element::view(build(window, cx))),
+            Box::new(move |window, cx| build(window, cx).into()),
         ));
         Ok(())
     }
@@ -246,6 +507,10 @@ impl App {
         self.quitting = true;
     }
 
+    /// Let a command go on to the elements further out.
+    pub fn propagate(&mut self) {
+        self.propagate = true;
+    }
     /// Keep an event from reaching the elements further out.
     pub fn stop_propagation(&mut self) {
         self.propagate = false;
@@ -258,8 +523,15 @@ impl App {
 
     /// Copy something.
     pub fn write_to_clipboard(&mut self, item: ClipboardItem) {
-        if let Err(error) = self.with_clipboard(|clipboard| clipboard.set_text(item.0)) {
+        if let Err(error) = self.with_clipboard(|clipboard| clipboard.set_text(&item.text)) {
             log::warn!("The clipboard refused the text: {error}");
+            return;
+        }
+        #[cfg(windows)]
+        if let Some(Err(error)) =
+            (item.metadata).map(|metadata| clipboard::write(&item.text, &metadata))
+        {
+            log::warn!("The clipboard refused what goes with the text: {error}");
         }
     }
 
@@ -267,7 +539,13 @@ impl App {
     pub fn read_from_clipboard(&mut self) -> Option<ClipboardItem> {
         self.with_clipboard(arboard::Clipboard::get_text)
             .ok()
-            .map(ClipboardItem)
+            .map(|text| ClipboardItem {
+                #[cfg(windows)]
+                metadata: clipboard::read(&text),
+                #[cfg(not(windows))]
+                metadata: None,
+                text,
+            })
     }
 
     fn with_clipboard<R>(
@@ -284,16 +562,88 @@ impl App {
 
 /// Text for the clipboard.
 #[derive(Clone, Debug)]
-pub struct ClipboardItem(String);
+pub struct ClipboardItem {
+    text: String,
+    metadata: Option<String>,
+}
+
+/// What goes with a text in the clipboard, in the same place where GPUI puts
+/// it, so that programs with one and the other understand each other.
+#[cfg(windows)]
+mod clipboard {
+    use std::hash::{Hash as _, Hasher as _};
+
+    use clipboard_win::{Clipboard, SysResult, raw, register_format};
+
+    fn formats() -> Option<(u32, u32)> {
+        Some((
+            register_format("GPUI internal text hash")?.get(),
+            register_format("GPUI internal metadata")?.get(),
+        ))
+    }
+
+    /// Tells whether the text is still the one that the rest goes with.
+    fn hash(text: &str) -> [u8; 8] {
+        let mut hasher = seahash::SeaHasher::new();
+        text.hash(&mut hasher);
+        hasher.finish().to_ne_bytes()
+    }
+
+    pub(super) fn write(text: &str, metadata: &str) -> SysResult<()> {
+        let Some((hash_format, format)) = formats() else {
+            return Ok(());
+        };
+        let _open = Clipboard::new_attempts(10)?;
+        raw::set_without_clear(hash_format, &hash(text))?;
+        let units = metadata.encode_utf16().chain([0]);
+        let bytes: Vec<u8> = units.flat_map(u16::to_ne_bytes).collect();
+        raw::set_without_clear(format, &bytes)
+    }
+
+    pub(super) fn read(text: &str) -> Option<String> {
+        let (hash_format, format) = formats()?;
+        let _open = Clipboard::new_attempts(10).ok()?;
+        let mut bytes = Vec::new();
+        raw::get_vec(hash_format, &mut bytes).ok()?;
+        // The system may give more bytes than there were.
+        if !bytes.starts_with(&hash(text)) {
+            return None;
+        }
+        bytes.clear();
+        raw::get_vec(format, &mut bytes).ok()?;
+        let units = bytes
+            .as_chunks()
+            .0
+            .iter()
+            .map(|unit| u16::from_ne_bytes(*unit));
+        let units: Vec<u16> = units.take_while(|unit| *unit != 0).collect();
+        Some(String::from_utf16_lossy(&units))
+    }
+}
 
 impl ClipboardItem {
     /// An item with a text.
     pub fn new_string(text: String) -> Self {
-        Self(text)
+        Self {
+            text,
+            metadata: None,
+        }
+    }
+    /// An item with a text, and something else that only programs like this
+    /// one read.
+    pub fn new_string_with_metadata(text: String, metadata: String) -> Self {
+        Self {
+            text,
+            metadata: Some(metadata),
+        }
     }
     /// Its text.
     pub fn text(&self) -> Option<String> {
-        Some(self.0.clone())
+        Some(self.text.clone())
+    }
+    /// What goes with the text.
+    pub fn metadata(&self) -> Option<&String> {
+        self.metadata.as_ref()
     }
 }
 
@@ -328,7 +678,90 @@ impl<T: 'static> Context<'_, T> {
     }
     /// Say that the entity changed, so it is drawn again.
     pub fn notify(&mut self) {
-        self.app.notified = true;
+        let id = self.entity.id;
+        self.app.notify(EntityId(id));
+    }
+    /// The number of the entity being updated.
+    pub fn entity_id(&self) -> EntityId {
+        EntityId(self.entity.id)
+    }
+    /// Begin work that waits, on this thread.
+    pub fn spawn<R: 'static>(
+        &self,
+        f: impl AsyncFnOnce(WeakEntity<T>, &mut AsyncApp) -> R + 'static,
+    ) -> Task<R> {
+        let (this, mut cx) = (self.weak_entity(), self.to_async());
+        self.tasks.spawn(async move { f(this, &mut cx).await })
+    }
+    /// Begin work that waits and uses the window.
+    pub fn spawn_in<R: 'static>(
+        &self,
+        window: &Window,
+        f: impl AsyncFnOnce(WeakEntity<T>, &mut AsyncWindowContext) -> R + 'static,
+    ) -> Task<R> {
+        let this = self.weak_entity();
+        let mut cx = AsyncWindowContext {
+            app: self.to_async(),
+            window: window.this.clone(),
+        };
+        self.tasks.spawn(async move { f(this, &mut cx).await })
+    }
+    /// Do something once this is over.
+    pub fn defer_in(
+        &mut self,
+        window: &Window,
+        f: impl FnOnce(&mut T, &mut Window, &mut Context<T>) + 'static,
+    ) {
+        let entity = self.weak_entity();
+        window.defer(self, move |window, cx| {
+            // It may be gone by then.
+            let _ = entity.update(cx, |this, cx| f(this, window, cx));
+        });
+    }
+    /// Know when an entity changes.
+    pub fn observe<U: 'static>(
+        &mut self,
+        entity: &Entity<U>,
+        mut listener: impl FnMut(&mut T, Entity<U>, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        let (this, observed) = (self.weak_entity(), entity.downgrade());
+        let subscription = Subscription::new();
+        self.app.observers.push(Observer {
+            entity: observed.id,
+            alive: subscription.alive.clone(),
+            react: Box::new(move |cx| {
+                let Some(observed) = observed.upgrade() else {
+                    return false;
+                };
+                this.update(cx, |this, cx| listener(this, observed, cx))
+                    .is_ok()
+            }),
+        });
+        subscription
+    }
+    /// Know every key that is pressed, once it did what it does.
+    pub fn observe_keystrokes(
+        &mut self,
+        mut listener: impl FnMut(&mut T, &KeystrokeEvent, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        let this = self.weak_entity();
+        let subscription = Subscription::new();
+        self.app.key_observers.push((
+            subscription.alive.clone(),
+            Box::new(move |event, window, cx| {
+                this.update(cx, |this, cx| listener(this, event, window, cx))
+                    .is_ok()
+            }),
+        ));
+        subscription
+    }
+    /// A function that updates the entity and gives something back.
+    pub fn processor<E, R>(
+        &self,
+        f: impl Fn(&mut T, E, &mut Window, &mut Context<T>) -> R + 'static,
+    ) -> impl Fn(E, &mut Window, &mut App) -> R + 'static {
+        let entity = self.entity();
+        move |event, window, cx| entity.update(cx, |this, cx| f(this, event, window, cx))
     }
     /// A callback for events that updates the entity.
     pub fn listener<E: ?Sized>(
@@ -414,8 +847,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn observers_know_of_changes_while_someone_wants_them() {
+        let mut app = App::new_app(Tasks::new(|| ()).0);
+        let seen = Rc::new(Cell::new(0));
+        let source = app.new(|_| 0);
+        let mut subscription = None;
+        let watcher = app.new(|cx| {
+            let seen = seen.clone();
+            subscription = Some(cx.observe(&source, move |_: &mut (), source, cx| {
+                seen.set(*source.read(cx));
+            }));
+        });
+        let change = |app: &mut App| {
+            source.update(app, |value, cx| {
+                *value += 1;
+                cx.notify();
+            });
+            app.flush();
+        };
+        change(&mut app);
+        assert_eq!(seen.get(), 1);
+        drop(subscription);
+        change(&mut app);
+        assert_eq!(seen.get(), 1);
+        drop(watcher);
+    }
+
+    #[test]
     fn entities_live_as_long_as_their_handles() {
-        let mut app = App::new_app();
+        let mut app = App::new_app(Tasks::new(|| ()).0);
         let inner = app.new(|_| 5);
         let weak = inner.downgrade();
         let outer = app.new(|_| inner);

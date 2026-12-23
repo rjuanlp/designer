@@ -15,6 +15,13 @@ pub struct Modifiers {
     pub platform: bool,
 }
 
+impl Modifiers {
+    /// Whether any is held.
+    pub fn modified(&self) -> bool {
+        self.control || self.alt || self.shift || self.platform
+    }
+}
+
 /// A button of the mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
@@ -35,6 +42,8 @@ pub struct MouseDownEvent {
     pub position: Point<Pixels>,
     /// With what keys.
     pub modifiers: Modifiers,
+    /// Which one of several quick presses in the same place, from 1.
+    pub click_count: usize,
 }
 
 /// A button went up.
@@ -46,7 +55,24 @@ pub struct MouseUpEvent {
     pub position: Point<Pixels>,
     /// With what keys.
     pub modifiers: Modifiers,
+    /// Which one of several quick presses in the same place, from 1.
+    pub click_count: usize,
 }
+
+/// Files that were dropped on the window.
+#[derive(Clone, Debug, Default)]
+pub struct ExternalPaths(pub(crate) Vec<std::path::PathBuf>);
+
+impl ExternalPaths {
+    /// Where they are.
+    pub fn paths(&self) -> &[std::path::PathBuf] {
+        &self.0
+    }
+}
+
+/// Files were dropped somewhere.
+#[derive(Clone, Debug)]
+pub(crate) struct DropEvent(pub ExternalPaths);
 
 /// The pointer moved.
 #[derive(Clone, Debug)]
@@ -57,6 +83,13 @@ pub struct MouseMoveEvent {
     pub pressed_button: Option<MouseButton>,
     /// With what keys.
     pub modifiers: Modifiers,
+}
+
+impl MouseMoveEvent {
+    /// Whether the main button is held.
+    pub fn dragging(&self) -> bool {
+        self.pressed_button == Some(MouseButton::Left)
+    }
 }
 
 /// How far the wheel turned.
@@ -112,17 +145,29 @@ pub struct KeyDownEvent {
     pub is_held: bool,
 }
 
+/// A key went up.
+#[derive(Clone, Debug)]
+pub struct KeyUpEvent {
+    /// Which one.
+    pub keystroke: Keystroke,
+}
+
 /// An element was pressed, with the mouse or the keyboard.
 #[derive(Clone, Debug)]
 pub struct ClickEvent {
     pub(crate) modifiers: Modifiers,
     pub(crate) bounds: Bounds<Pixels>,
+    pub(crate) count: usize,
 }
 
 impl ClickEvent {
     /// The keys held.
     pub fn modifiers(&self) -> Modifiers {
         self.modifiers
+    }
+    /// Which one of several quick presses in the same place, from 1.
+    pub fn click_count(&self) -> usize {
+        self.count
     }
     /// The middle of the element.
     pub fn position(&self) -> Point<Pixels> {

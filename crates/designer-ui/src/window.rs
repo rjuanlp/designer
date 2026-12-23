@@ -2,24 +2,28 @@
 
 use std::{
     any::{Any, TypeId},
+    cell::RefCell,
     collections::HashMap,
     ops::Range,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{Arc, Mutex},
 };
 
 use vello::{
-    Scene,
-    kurbo::{Affine, BezPath, Rect, RoundedRect, Shape},
-    peniko::{BlendMode, Color, Fill},
+    Renderer, Scene,
+    kurbo::{Affine, BezPath, Rect, RoundedRect, RoundedRectRadii, Shape, Stroke},
+    peniko::{BlendMode, Color, Compose, Fill, Mix},
+    wgpu,
 };
 
 use crate::{
-    App, Bounds, BoxShadow, Context, CursorStyle, DispatchPhase, Entity, GlobalElementId, Hsla,
-    KeyDownEvent, LayoutId, Pixels, Point, Rgba, SharedString, Size, Subscription, TextStyle,
-    TextSystem,
+    App, Background, Bounds, BoxShadow, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
+    Entity, EntityId, GlobalElementId, Hsla, KeyDownEvent, KeyUpEvent, LayoutId, Path, Pixels,
+    Point, SharedString, Size, Subscription, TextStyle, TextSystem,
     app::AppContext as _,
     element::{AnyElement, AnyView},
+    overlay::{Prompt, Tip, TipBuilder},
+    paint::faded,
     point, px, size,
     style::TextRefinement,
 };
@@ -29,6 +33,39 @@ use crate::{
 pub enum WindowBounds {
     /// With a size, in the middle of the screen.
     Windowed(Bounds<Pixels>),
+}
+
+impl WindowBounds {
+    /// The place, without what fills the screen for a while.
+    pub fn get_bounds(&self) -> Bounds<Pixels> {
+        let Self::Windowed(bounds) = self;
+        *bounds
+    }
+}
+
+/// What the window is drawn with. A canvas that uses it needs no copies to
+/// get into the window.
+#[derive(Clone)]
+pub struct Graphics {
+    /// The device.
+    pub device: wgpu::Device,
+    /// Its queue.
+    pub queue: wgpu::Queue,
+    /// The renderer, which nobody uses while the window builds a frame.
+    pub renderer: Rc<RefCell<Renderer>>,
+    /// Name of the adapter.
+    pub adapter: String,
+    /// Its driver.
+    pub driver: String,
+}
+
+/// A texture under what is drawn over it.
+pub(crate) struct Layer {
+    /// All of it, in physical pixels.
+    pub place: Rect,
+    /// The part that shows.
+    pub visible: Rect,
+    pub view: wgpu::TextureView,
 }
 
 /// The bar at the top of a window.
@@ -53,17 +90,27 @@ pub(crate) type BuildRoot = Box<dyn FnOnce(&mut Window, &mut App) -> AnyView>;
 type FocusListener = Box<dyn FnMut(Option<u64>, Option<u64>, &mut Window, &mut App) -> bool>;
 type MouseListener = Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App)>;
 type KeyListener = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
+type KeyUpListener = Box<dyn Fn(&KeyUpEvent, &mut Window, &mut App)>;
+type ActionListener = Box<dyn Fn(&dyn Any, &mut Window, &mut App)>;
+type ShouldClose = Box<dyn FnMut(&mut Window, &mut App) -> bool>;
 type Measure =
     Box<dyn FnMut(taffy::Size<Option<f32>>, taffy::Size<taffy::AvailableSpace>) -> Size<f32>>;
 type ActionHandler = Box<dyn Fn(accesskit::ActionRequest) + Send>;
 
 /// A place for the keyboard focus.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct FocusHandle {
     id: u64,
     index: isize,
     stop: bool,
 }
+
+impl PartialEq for FocusHandle {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl Eq for FocusHandle {}
 
 impl FocusHandle {
     pub(crate) fn new(id: u64) -> Self {
@@ -94,6 +141,14 @@ impl FocusHandle {
     pub fn is_focused(&self, window: &Window) -> bool {
         window.focus == Some(self.id)
     }
+    /// Whether it or something inside has the focus.
+    pub fn contains_focused(&self, window: &Window, _cx: &App) -> bool {
+        let nodes = &window.shown.keys;
+        path(nodes, window.focus)
+            .iter()
+            .any(|at| nodes[*at].focus == Some(self.id))
+            || self.is_focused(window)
+    }
 }
 
 /// Whether an area keeps the mouse from what is behind it.
@@ -116,16 +171,45 @@ pub struct Hitbox {
 }
 
 impl Hitbox {
+    pub(crate) fn index(&self) -> usize {
+        self.id
+    }
     /// Whether the pointer is over it, with nothing in front.
     pub fn is_hovered(&self, window: &Window) -> bool {
         window.hovered.contains(&self.id)
     }
 }
 
+/// What an element does with the keyboard.
+#[derive(Default)]
+pub(crate) struct Keys {
+    pub contexts: Vec<SharedString>,
+    pub down: Vec<KeyListener>,
+    pub up: Vec<KeyUpListener>,
+    pub actions: Vec<(TypeId, ActionListener)>,
+}
+
+impl Keys {
+    fn is_empty(&self) -> bool {
+        self.contexts.is_empty()
+            && self.down.is_empty()
+            && self.up.is_empty()
+            && self.actions.is_empty()
+    }
+}
+
 struct KeyNode {
     parent: Option<usize>,
     focus: Option<u64>,
-    listeners: Vec<KeyListener>,
+    keys: Keys,
+}
+
+/// The places that hear a key, from the focus out. Without focus it is the
+/// outermost.
+fn path(nodes: &[KeyNode], focus: Option<u64>) -> Vec<usize> {
+    let focused = focus.and_then(|focus| nodes.iter().rposition(|n| n.focus == Some(focus)));
+    let first = focused.or((!nodes.is_empty()).then_some(0));
+    std::iter::successors(first, |at| nodes[*at].parent).collect()
 }
 
 /// What hears the events between two frames.
@@ -138,6 +222,7 @@ struct Frame {
     keys: Vec<KeyNode>,
     tab_stops: Vec<FocusHandle>,
     input: Option<Box<dyn InputHandler>>,
+    tips: Vec<(usize, GlobalElementId, TipBuilder)>,
 }
 
 /// The tree that assistive technology reads.
@@ -180,8 +265,28 @@ pub struct Window {
     pub(crate) scene: Scene,
     layout: taffy::TaffyTree<Measure>,
     origins: HashMap<taffy::NodeId, Point<Pixels>>,
-    offset: Point<Pixels>,
+    pub(crate) offset: Point<Pixels>,
     mask: Bounds<Pixels>,
+    /// The clips that are open in the scene.
+    clips: Vec<RoundedRect>,
+    pub(crate) opacity: f32,
+    pub(crate) layers: Vec<Layer>,
+    /// The area of each named group around this point of the window.
+    pub(crate) groups: Vec<(SharedString, usize)>,
+    pub(crate) this: Weak<RefCell<Window>>,
+    pub(crate) view: EntityId,
+    pub(crate) graphics: Option<Graphics>,
+    pub(crate) tip: Option<Tip>,
+    pub(crate) prompt: Option<Prompt>,
+    /// Whether the system uses dark colors.
+    pub(crate) dark: bool,
+    /// Where it is on the screen.
+    pub(crate) origin: Point<Pixels>,
+    /// Its size without filling the screen.
+    pub(crate) restored: Size<Pixels>,
+    pub(crate) title: Option<String>,
+    pub(crate) removed: bool,
+    should_close: Option<ShouldClose>,
     text: TextSystem,
     text_style: TextStyle,
     pub(crate) element_path: GlobalElementId,
@@ -199,7 +304,6 @@ pub struct Window {
     pub(crate) viewport: Size<Pixels>,
     pub(crate) scale: f32,
     pub(crate) dirty: bool,
-    animates: bool,
     default_prevented: bool,
     pub(crate) access: Arc<Mutex<Access>>,
     pub(crate) access_updates: Vec<accesskit::TreeUpdate>,
@@ -218,6 +322,21 @@ impl Window {
             origins: HashMap::new(),
             offset: Point::default(),
             mask: Bounds::default(),
+            clips: Vec::new(),
+            opacity: 1.0,
+            layers: Vec::new(),
+            groups: Vec::new(),
+            this: Weak::new(),
+            view: EntityId(0),
+            graphics: None,
+            tip: None,
+            prompt: None,
+            dark: false,
+            origin: Point::default(),
+            restored: viewport,
+            title: None,
+            removed: false,
+            should_close: None,
             text: TextSystem::default(),
             text_style: TextStyle::default(),
             element_path: GlobalElementId::default(),
@@ -235,7 +354,6 @@ impl Window {
             viewport,
             scale,
             dirty: true,
-            animates: false,
             default_prevented: false,
             access: Arc::default(),
             access_updates: Vec::new(),
@@ -246,21 +364,32 @@ impl Window {
     pub(crate) fn draw(&mut self, cx: &mut App) {
         // A change from here on asks for another frame instead of getting
         // lost.
-        self.dirty = std::mem::take(&mut self.animates);
+        self.dirty = false;
         cx.notified = false;
         self.scene.reset();
         self.layout.clear();
         self.origins.clear();
         self.next = Frame::default();
         self.key_node = None;
+        self.layers.clear();
         self.mask = Bounds::new(Point::default(), self.viewport);
         if let Some(root) = self.root.take() {
-            let mut element = root(self, cx);
+            let mut element = root.element(self, cx);
             let viewport = size(Some(self.viewport.width), Some(self.viewport.height));
             element.layout_as_root(viewport, self, cx);
             element.prepaint(self, cx);
+            let mut prompt = self.prompt_element();
+            if let Some(prompt) = &mut prompt {
+                prompt.layout_as_root(viewport, self, cx);
+                prompt.prepaint(self, cx);
+            }
             self.hovered = hit(&self.next.hitboxes, self.mouse);
             element.paint(self, cx);
+            if let Some(mut prompt) = prompt {
+                prompt.paint(self, cx);
+            } else {
+                self.paint_tip(cx);
+            }
             self.root = Some(root);
         }
         self.shown = std::mem::take(&mut self.next);
@@ -327,6 +456,10 @@ impl Window {
         let handle = stops[to].clone();
         self.focus(&handle);
     }
+    /// What has the focus.
+    pub fn focused(&self, _cx: &App) -> Option<FocusHandle> {
+        self.focus.map(FocusHandle::new)
+    }
     pub(crate) fn add_tab_stop(&mut self, handle: &FocusHandle) {
         self.next.tab_stops.push(handle.clone());
     }
@@ -337,7 +470,7 @@ impl Window {
     }
     /// Draw again right after this frame.
     pub fn request_animation_frame(&mut self) {
-        self.animates = true;
+        self.dirty = true;
     }
     /// Do something once this is over.
     pub fn defer(&self, cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
@@ -402,11 +535,7 @@ impl Window {
         result
     }
 
-    pub(crate) fn request_layout(
-        &mut self,
-        style: taffy::Style,
-        children: &[LayoutId],
-    ) -> LayoutId {
+    pub(crate) fn add_layout(&mut self, style: taffy::Style, children: &[LayoutId]) -> LayoutId {
         let children: Vec<_> = children.iter().map(|child| child.0).collect();
         let node = if children.is_empty() {
             self.layout.new_leaf(style)
@@ -490,49 +619,59 @@ impl Window {
         self.mask = outer;
         result
     }
-    pub(crate) fn with_clip(
+    /// Draw nothing outside an area.
+    pub fn with_content_mask<R>(
         &mut self,
-        bounds: Bounds<Pixels>,
-        radius: Pixels,
-        f: impl FnOnce(&mut Self),
-    ) {
-        let rect = self.device_rect(bounds);
-        let radius = f64::from(radius.0 * self.scale);
-        if radius > 0.0 {
-            let shape = RoundedRect::from_rect(rect, radius);
-            self.scene
-                .push_clip_layer(Fill::NonZero, Affine::IDENTITY, &shape);
-        } else {
-            self.scene
-                .push_clip_layer(Fill::NonZero, Affine::IDENTITY, &rect);
+        mask: Option<ContentMask>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        match mask {
+            Some(mask) => self.with_clip(mask.bounds, Corners::default(), f),
+            None => f(self),
         }
-        self.with_mask(Some(bounds), f);
-        self.scene.pop_layer();
     }
-    pub(crate) fn with_opacity(
+    pub(crate) fn with_clip<R>(
         &mut self,
-        opacity: f32,
         bounds: Bounds<Pixels>,
-        f: impl FnOnce(&mut Self),
-    ) {
-        if opacity >= 1.0 {
+        corners: Corners,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        // Without anything to cut there is no need for a layer.
+        if corners == Corners::default() && bounds.intersect(&self.mask) == self.mask {
             return f(self);
         }
-        // Shadows reach out of the box.
-        let area = self.device_rect(bounds).inflate(64.0, 64.0);
-        self.scene.push_layer(
-            Fill::NonZero,
-            BlendMode::default(),
-            opacity.max(0.0),
-            Affine::IDENTITY,
-            &area,
-        );
-        f(self);
+        let shape = self.rounded(bounds, &corners);
+        self.open_clip(&shape);
+        self.clips.push(shape);
+        let result = self.with_mask(Some(bounds), f);
+        self.clips.pop();
         self.scene.pop_layer();
+        result
+    }
+    fn open_clip(&mut self, shape: &RoundedRect) {
+        let (rule, place) = (Fill::NonZero, Affine::IDENTITY);
+        if shape.radii() == RoundedRectRadii::default() {
+            self.scene.push_clip_layer(rule, place, &shape.rect());
+        } else {
+            self.scene.push_clip_layer(rule, place, shape);
+        }
+    }
+    fn rounded(&self, bounds: Bounds<Pixels>, corners: &Corners) -> RoundedRect {
+        let rect = self.device_rect(bounds);
+        let most = rect.width().min(rect.height()) / 2.0;
+        RoundedRect::from_rect(rect, corners.radii(self.scale, most))
+    }
+    /// Everything drawn inside takes part of its opacity from here.
+    pub(crate) fn with_opacity<R>(&mut self, opacity: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = self.opacity;
+        self.opacity *= opacity.clamp(0.0, 1.0);
+        let result = f(self);
+        self.opacity = outer;
+        result
     }
 
     /// A box in whole physical pixels, so that its sides are sharp.
-    fn device_rect(&self, bounds: Bounds<Pixels>) -> Rect {
+    pub(crate) fn device_rect(&self, bounds: Bounds<Pixels>) -> Rect {
         let at = |value: Pixels| f64::from((value.0 * self.scale).round());
         Rect::new(
             at(bounds.left()),
@@ -544,21 +683,17 @@ impl Window {
 
     /// Draw a box.
     pub fn paint_quad(&mut self, quad: PaintQuad) {
-        if quad.bounds.intersect(&self.mask).is_empty() {
+        if quad.bounds.intersect(&self.mask).is_empty() || self.opacity <= 0.0 {
             return;
         }
-        let rect = self.device_rect(quad.bounds);
-        let radius = f64::from(quad.radius.0 * self.scale)
-            .min(rect.width() / 2.0)
-            .min(rect.height() / 2.0);
-        let color = |color: Hsla| (color.a > 0.0).then(|| Color::from(Rgba::from(color)));
+        let shape = self.rounded(quad.bounds, &quad.corners);
+        let (rect, radii) = (shape.rect(), shape.radii());
         let place = Affine::IDENTITY;
-        if let Some(color) = color(quad.background) {
-            if radius > 0.0 {
-                let shape = RoundedRect::from_rect(rect, radius);
-                self.scene.fill(Fill::NonZero, place, color, None, &shape);
+        if let Some(brush) = quad.background.brush(rect, self.opacity) {
+            if radii == RoundedRectRadii::default() {
+                self.scene.fill(Fill::NonZero, place, &brush, None, &rect);
             } else {
-                self.scene.fill(Fill::NonZero, place, color, None, &rect);
+                self.scene.fill(Fill::NonZero, place, &brush, None, &shape);
             }
         }
         // At least one physical pixel, and always a whole number.
@@ -573,22 +708,48 @@ impl Window {
             rect.x1 - side(edges.right),
             rect.y1 - side(edges.bottom),
         );
-        if let (Some(color), true) = (color(quad.border), inner != rect) {
-            let mut ring: BezPath = RoundedRect::from_rect(rect, radius).to_path(0.01);
-            let inner_radius = (radius - side(edges.left).max(side(edges.top))).max(0.0);
-            if inner.width() > 0.0 && inner.height() > 0.0 {
-                ring.extend(RoundedRect::from_rect(inner, inner_radius).path_elements(0.01));
-            }
-            self.scene.fill(Fill::EvenOdd, place, color, None, &ring);
+        if quad.border.a <= 0.0 || inner == rect {
+            return;
+        }
+        let color = faded(quad.border, self.opacity);
+        let thick = side(edges.left).max(side(edges.top));
+        if quad.style == BorderStyle::Dashed {
+            let line = rect.inset(-thick / 2.0);
+            let line = RoundedRect::from_rect(line, less(radii, thick / 2.0));
+            let stroke = Stroke::new(thick).with_dashes(0.0, [thick * 2.0, thick * 2.0]);
+            self.scene.stroke(&stroke, place, color, None, &line);
+            return;
+        }
+        let mut ring: BezPath = shape.to_path(0.01);
+        if inner.width() > 0.0 && inner.height() > 0.0 {
+            ring.extend(RoundedRect::from_rect(inner, less(radii, thick)).path_elements(0.01));
+        }
+        self.scene.fill(Fill::EvenOdd, place, color, None, &ring);
+    }
+
+    /// Draw a path.
+    pub fn paint_path(&mut self, path: Path, paint: impl Into<Background>) {
+        if self.opacity > 0.0 {
+            let (scale, opacity) = (self.scale, self.opacity);
+            crate::paint::draw(&mut self.scene, &path, &paint.into(), scale, opacity);
         }
     }
 
-    pub(crate) fn paint_shadow(
+    /// Draw the shadows of a box, the first one on top.
+    pub fn paint_shadows(
         &mut self,
         bounds: Bounds<Pixels>,
-        radius: Pixels,
-        shadow: &BoxShadow,
+        corners: Corners,
+        shadows: &[BoxShadow],
     ) {
+        if self.opacity > 0.0 {
+            for shadow in shadows.iter().rev().filter(|shadow| shadow.color.a > 0.0) {
+                self.paint_shadow(bounds, corners.top_left, shadow);
+            }
+        }
+    }
+
+    fn paint_shadow(&mut self, bounds: Bounds<Pixels>, radius: Pixels, shadow: &BoxShadow) {
         let scale = f64::from(self.scale);
         let spread = f64::from(shadow.spread_radius.0) * scale;
         let rect = self.device_rect(bounds).inflate(spread, spread)
@@ -599,7 +760,7 @@ impl Window {
         self.scene.draw_blurred_rounded_rect(
             Affine::IDENTITY,
             rect,
-            Rgba::from(shadow.color).into(),
+            faded(shadow.color, self.opacity),
             f64::from(radius.0) * scale + spread,
             f64::from(shadow.blur_radius.0) * scale / 2.0,
         );
@@ -609,11 +770,49 @@ impl Window {
     /// the window, without a texture of its own in between.
     pub fn paint_scene(&mut self, bounds: Bounds<Pixels>, scene: &Scene) {
         let rect = self.device_rect(bounds);
-        self.with_clip(bounds, px(0.0), |window| {
+        self.with_clip(bounds, Corners::default(), |window| {
             window
                 .scene
                 .append(scene, Some(Affine::translate(rect.origin().to_vec2())));
         });
+    }
+
+    /// Show a texture as large as an area, in physical pixels. Unlike a
+    /// scene it is not drawn again with each frame. It covers what was drawn
+    /// before in its place, as it has no transparency.
+    pub fn paint_texture(&mut self, bounds: Bounds<Pixels>, view: wgpu::TextureView) {
+        let visible = self.device_rect(bounds.intersect(&self.mask));
+        if visible.is_zero_area() {
+            return;
+        }
+        // The texture goes under the scene, which needs a hole. A clip keeps
+        // what is inside apart until it ends, so the hole has to be out of
+        // them all.
+        let clips = std::mem::take(&mut self.clips);
+        for _ in &clips {
+            self.scene.pop_layer();
+        }
+        // `Compose::Clear` would clear the tiles of the renderer that the area
+        // only touches.
+        let hole = BlendMode::new(Mix::Normal, Compose::DestOut);
+        let (rule, place) = (Fill::NonZero, Affine::IDENTITY);
+        self.scene.push_layer(rule, hole, 1.0, place, &visible);
+        self.scene.fill(rule, place, Color::BLACK, None, &visible);
+        self.scene.pop_layer();
+        for clip in &clips {
+            self.open_clip(clip);
+        }
+        self.clips = clips;
+        self.layers.push(Layer {
+            place: self.device_rect(bounds),
+            visible,
+            view,
+        });
+    }
+
+    /// What the window is drawn with, once it is open.
+    pub fn graphics(&self) -> Option<Graphics> {
+        self.graphics.clone()
     }
 
     /// An area that knows whether the pointer is over it.
@@ -629,6 +828,25 @@ impl Window {
     /// Draw again when the pointer enters or leaves an area.
     pub(crate) fn watch_hover(&mut self, hitbox: &Hitbox) {
         self.next.watched.push(hitbox.id);
+    }
+    /// The area of the closest group with a name.
+    pub(crate) fn group(&self, name: &SharedString) -> Option<Hitbox> {
+        let found = self.groups.iter().rev().find(|(group, _)| group == name);
+        found.map(|(_, id)| self.next.hitboxes[*id].clone())
+    }
+    pub(crate) fn add_tip(&mut self, hitbox: &Hitbox, id: GlobalElementId, tip: TipBuilder) {
+        self.next.tips.push((hitbox.id, id, tip));
+    }
+    /// What tells about the element under the pointer.
+    pub(crate) fn tip_under(&self) -> Option<GlobalElementId> {
+        let mut tips = self.shown.tips.iter().rev();
+        tips.find(|(hitbox, ..)| self.hovered.contains(hitbox))
+            .map(|(_, id, _)| *id)
+    }
+    pub(crate) fn tip_of(&self, id: GlobalElementId) -> Option<TipBuilder> {
+        let mut tips = self.next.tips.iter();
+        tips.find(|(_, of, _)| *of == id)
+            .map(|(.., tip)| tip.clone())
     }
     /// The pointer over an area.
     pub fn set_cursor_style(&mut self, style: CursorStyle, hitbox: &Hitbox) {
@@ -686,14 +904,14 @@ impl Window {
     pub(crate) fn enter_key_node(
         &mut self,
         focus: Option<&FocusHandle>,
-        listeners: Vec<KeyListener>,
+        keys: Keys,
     ) -> Option<usize> {
         let outer = self.key_node;
-        if focus.is_some() || !listeners.is_empty() {
+        if focus.is_some() || !keys.is_empty() {
             self.next.keys.push(KeyNode {
                 parent: outer,
                 focus: focus.map(FocusHandle::id),
-                listeners,
+                keys,
             });
             self.key_node = Some(self.next.keys.len() - 1);
         }
@@ -704,25 +922,71 @@ impl Window {
     }
     pub(crate) fn on_focused_key(&mut self, listener: KeyListener) {
         if let Some(node) = self.key_node {
-            self.next.keys[node].listeners.push(listener);
+            self.next.keys[node].keys.down.push(listener);
         }
     }
     /// Send a key from the focus out. Whatever nobody takes is written.
     pub(crate) fn dispatch_key(&mut self, event: &KeyDownEvent, cx: &mut App) {
+        if self.prompt.is_some() {
+            return self.prompt_key(&event.keystroke.key, event.keystroke.modifiers.shift);
+        }
         let nodes = std::mem::take(&mut self.shown.keys);
-        (cx.propagate, self.default_prevented) = (true, false);
-        let mut at = (self.focus)
-            .and_then(|focus| nodes.iter().rposition(|node| node.focus == Some(focus)))
-            .or((!nodes.is_empty()).then_some(0));
-        while let Some(node) = at.map(|at| &nodes[at])
-            && cx.propagate
-        {
-            for listener in &node.listeners {
-                listener(event, self, cx);
+        let path = path(&nodes, self.focus);
+        let handled = self.dispatch_actions(event, &nodes, &path, cx);
+        if !handled {
+            (cx.propagate, self.default_prevented) = (true, false);
+            for listener in path.iter().flat_map(|at| &nodes[*at].keys.down) {
+                if cx.propagate {
+                    listener(event, self, cx);
+                }
             }
-            at = node.parent;
         }
         self.shown.keys = nodes;
+        if !handled {
+            self.write(event, cx);
+        }
+        cx.key_pressed(&event.keystroke, self);
+    }
+    /// Give the commands of a key until one of them is taken.
+    fn dispatch_actions(
+        &mut self,
+        event: &KeyDownEvent,
+        nodes: &[KeyNode],
+        path: &[usize],
+        cx: &mut App,
+    ) -> bool {
+        let contexts: Vec<_> = path
+            .iter()
+            .map(|at| nodes[*at].keys.contexts.clone())
+            .collect();
+        for action in cx.keymap.commands(&event.keystroke, &contexts) {
+            let action = action.as_any();
+            for (kind, listener) in path.iter().flat_map(|at| &nodes[*at].keys.actions) {
+                if *kind == action.type_id() {
+                    // Who answers keeps it, unless they say otherwise.
+                    cx.propagate = false;
+                    listener(action, self, cx);
+                    if !cx.propagate {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    pub(crate) fn dispatch_key_up(&mut self, event: &KeyUpEvent, cx: &mut App) {
+        let nodes = std::mem::take(&mut self.shown.keys);
+        cx.propagate = true;
+        for at in path(&nodes, self.focus) {
+            for listener in &nodes[at].keys.up {
+                if cx.propagate {
+                    listener(event, self, cx);
+                }
+            }
+        }
+        self.shown.keys = nodes;
+    }
+    fn write(&mut self, event: &KeyDownEvent, cx: &mut App) {
         let keys = event.keystroke.modifiers;
         // Control with Alt is AltGr, which writes.
         if cx.propagate
@@ -752,10 +1016,47 @@ impl Window {
         &mut self,
         f: impl FnOnce(&mut dyn InputHandler, &mut Self) -> R,
     ) -> Option<R> {
-        let mut input = self.shown.input.take()?;
+        let mut input = self.shown.input.take_if(|_| self.prompt.is_none())?;
         let result = f(&mut *input, self);
         self.shown.input = Some(input);
         Some(result)
+    }
+
+    /// Where it is on the screen, with the size of its content.
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        Bounds::new(self.origin, self.viewport)
+    }
+    /// Its place without what fills the screen for a while.
+    pub fn window_bounds(&self) -> WindowBounds {
+        WindowBounds::Windowed(Bounds::new(self.origin, self.restored))
+    }
+    /// Change the text of its bar.
+    pub fn set_window_title(&mut self, title: &str) {
+        self.title = Some(title.to_owned());
+    }
+    /// Close it.
+    pub fn remove_window(&mut self) {
+        self.removed = true;
+    }
+    /// Decide what happens when the user wants to close it.
+    pub fn on_window_should_close(
+        &mut self,
+        _cx: &App,
+        decide: impl FnMut(&mut Window, &mut App) -> bool + 'static,
+    ) {
+        self.should_close = Some(Box::new(decide));
+    }
+    pub(crate) fn closes(&mut self, cx: &mut App) -> bool {
+        let Some(mut decide) = self.should_close.take() else {
+            return true;
+        };
+        let closes = decide(self, cx);
+        self.should_close = Some(decide);
+        closes
+    }
+    /// The view being drawn.
+    pub fn current_view(&self) -> EntityId {
+        self.view
     }
 
     /// Answer to assistive technology. The handler runs outside the window.
@@ -815,6 +1116,19 @@ pub enum BorderStyle {
     /// Without gaps.
     #[default]
     Solid,
+    /// In dashes.
+    Dashed,
+}
+
+/// Radii of a curve inside another, at a distance.
+fn less(radii: RoundedRectRadii, by: f64) -> RoundedRectRadii {
+    let radius = |radius: f64| (radius - by).max(0.0);
+    RoundedRectRadii::new(
+        radius(radii.top_left),
+        radius(radii.top_right),
+        radius(radii.bottom_right),
+        radius(radii.bottom_left),
+    )
 }
 
 /// A value for each side.
@@ -845,32 +1159,44 @@ impl From<Pixels> for Edges {
 #[derive(Clone, Debug)]
 pub struct PaintQuad {
     bounds: Bounds<Pixels>,
-    radius: Pixels,
-    background: Hsla,
+    corners: Corners,
+    background: Background,
     edges: Edges,
     border: Hsla,
+    style: BorderStyle,
+}
+
+impl PaintQuad {
+    /// The same box with round corners.
+    pub fn corner_radii(self, corners: impl Into<Corners>) -> Self {
+        Self {
+            corners: corners.into(),
+            ..self
+        }
+    }
 }
 
 /// A box with a border.
 pub fn quad(
     bounds: Bounds<Pixels>,
-    radius: impl Into<Pixels>,
-    background: impl Into<Hsla>,
+    corners: impl Into<Corners>,
+    background: impl Into<Background>,
     edges: impl Into<Edges>,
     border: impl Into<Hsla>,
-    _style: BorderStyle,
+    style: BorderStyle,
 ) -> PaintQuad {
     PaintQuad {
         bounds,
-        radius: radius.into(),
+        corners: corners.into(),
         background: background.into(),
         edges: edges.into(),
         border: border.into(),
+        style,
     }
 }
 
-/// A box of one color.
-pub fn fill(bounds: Bounds<Pixels>, background: impl Into<Hsla>) -> PaintQuad {
+/// A box without a border.
+pub fn fill(bounds: Bounds<Pixels>, background: impl Into<Background>) -> PaintQuad {
     quad(
         bounds,
         px(0.0),

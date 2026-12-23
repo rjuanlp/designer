@@ -49,13 +49,12 @@ use designer_engine::{
     preferences::{Accent, ToolbarPlace},
     recovery::{AutosaveClock, Orphan, RecoveryStore},
 };
-use designer_gpu_bridge::SharedFrame;
 use designer_render::document::hit_test;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, ExternalFencePoint, ExternalTexture,
-    FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathPromptOptions, Pixels, Point, PromptLevel, ScrollWheelEvent, SharedString,
-    Stateful, Window, actions, canvas, div, prelude::*, px, rgb, svg, transparent_black,
+    AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle, KeyDownEvent, KeyUpEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
+    PromptLevel, ScrollWheelEvent, SharedString, Stateful, Window, actions, canvas, div,
+    prelude::*, px, rgb, svg, transparent_black,
 };
 
 use crate::{
@@ -562,9 +561,7 @@ impl Shell {
             }
         })
         .detach();
-        let gpu = cx
-            .background_executor()
-            .spawn(async { crate::canvas::prepare_gpu() });
+        let gpu = crate::engine::prepare_gpu(window, cx);
         cx.spawn(async move |this, cx| {
             let gpu = gpu.await;
             let _ = this.update(cx, |this, cx| {
@@ -2947,23 +2944,6 @@ fn flatten<'a>(nodes: &'a [Node], depth: usize, rows: &mut Vec<(usize, &'a Node)
     }
 }
 
-fn to_external(frame: SharedFrame) -> ExternalTexture {
-    ExternalTexture {
-        id: frame.texture_id,
-        shared_handle: frame.texture_handle,
-        wait: Some(ExternalFencePoint {
-            fence_id: frame.ready.fence_id,
-            shared_handle: frame.ready.shared_handle,
-            value: frame.ready.value,
-        }),
-        signal: Some(ExternalFencePoint {
-            fence_id: frame.released.fence_id,
-            shared_handle: frame.released.shared_handle,
-            value: frame.released.value,
-        }),
-    }
-}
-
 impl Shell {
     /// Keep a fixed status row so messages cannot shift pointer coordinates.
     fn status_bar(&self, palette: &Palette) -> Div {
@@ -3244,7 +3224,7 @@ impl Shell {
                 ) {
                     Ok(result) => {
                         if let Some(frame) = result.frame {
-                            window.paint_external_texture(bounds, to_external(frame));
+                            crate::engine::paint(window, bounds, frame);
                         }
                         if result.retry {
                             window.request_animation_frame();

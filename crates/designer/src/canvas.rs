@@ -1,4 +1,4 @@
-//! Renders a document page with Vello into shared textures for GPUI.
+//! Renders a document page with Vello into textures for the interface engine.
 //!
 //! Rendering is on demand: a frame is produced only when the content
 //! generation, the view or the target size changes. Otherwise the latest
@@ -7,19 +7,19 @@
 //! The view is fitted to the page content once and then kept, so the content
 //! does not jump while it is being edited.
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use designer_core::{Page, PageId};
-use designer_gpu_bridge::{SharedCanvas, SharedFrame};
 use designer_render::document::CanvasOverlay;
 use designer_render::document::{
     DrawItem, ViewTransform, content_bounds, display_list, draw_overlay, fit_view, items_scene,
 };
 use designer_render::effects::{EffectPainter, Tools};
-use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
+use vello::{AaConfig, RenderParams, peniko::Color, wgpu};
 
 use crate::{
     benchmark::Recorder,
     canvas_layers::{Layers, MIN_ITEMS},
+    engine::{Frame, SharedRenderer, Target},
     theme::metrics,
 };
 
@@ -29,12 +29,12 @@ const RETIRED_CANVAS_REQUESTS: u32 = 8;
 
 /// The GPU device and the Vello renderer built on it.
 pub struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    renderer: Renderer,
-    effects: EffectPainter,
-    adapter: String,
-    driver: String,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) renderer: SharedRenderer,
+    pub(crate) effects: EffectPainter,
+    pub(crate) adapter: String,
+    pub(crate) driver: String,
 }
 
 /// Smallest zoom: 5%.
@@ -56,7 +56,7 @@ struct FrameKey {
 /// What the canvas element should do after asking for a frame.
 pub struct CanvasFrame {
     /// The frame to paint, if any exists yet.
-    pub frame: Option<SharedFrame>,
+    pub frame: Option<Frame>,
     /// The requested content could not be rendered yet because the compositor
     /// has not released a target; ask again on the next frame.
     pub retry: bool,
@@ -65,10 +65,10 @@ pub struct CanvasFrame {
 /// Owns the GPU device, the Vello renderer and the shared targets.
 pub struct CanvasHost {
     render_context: designer_render::RenderContext,
-    /// `None` until [`Self::set_gpu`] delivers the outcome of [`prepare_gpu`].
+    /// `None` until [`Self::set_gpu`] delivers the outcome of [`crate::engine::prepare_gpu`].
     gpu: Option<Result<Gpu, String>>,
-    canvas: Option<SharedCanvas>,
-    retired: Vec<(SharedCanvas, u32)>,
+    canvas: Option<Target>,
+    retired: Vec<(Target, u32)>,
     rendered: Option<FrameKey>,
     /// What the last frame of a large page showed, and where.
     shown: Option<(PageId, ViewTransform, Vec<DrawItem>)>,
@@ -391,7 +391,7 @@ impl CanvasHost {
             self.rendered = None;
         }
         if self.canvas.is_none() {
-            self.canvas = Some(SharedCanvas::new(&gpu.device, width, height)?);
+            self.canvas = Some(Target::new(&gpu.device, width, height)?);
         }
         let canvas = self.canvas.as_mut().context("Shared canvas missing")?;
 
@@ -434,7 +434,7 @@ impl CanvasHost {
             &mut Tools {
                 device: &gpu.device,
                 queue: &gpu.queue,
-                renderer: &mut gpu.renderer,
+                renderer: &mut gpu.renderer.borrow_mut(),
                 assets,
             },
             &items,
@@ -454,7 +454,7 @@ impl CanvasHost {
                 self.layers = Some(Layers::new(&gpu.device, width, height));
             }
             if let Some(layers) = &mut self.layers {
-                let gpu = (&gpu.device, &gpu.queue, &mut gpu.renderer);
+                let gpu = (&gpu.device, &gpu.queue, &mut *gpu.renderer.borrow_mut());
                 layered = layers.draw(gpu, page, &items, before, view, overlay, assets, context)?;
             }
         } else if let Some(layers) = &mut self.layers {
@@ -473,10 +473,11 @@ impl CanvasHost {
             height,
             antialiasing_method: AaConfig::Area,
         };
-        let (device, queue, renderer) = (&gpu.device, &gpu.queue, &mut gpu.renderer);
+        let (device, queue, renderer) = (&gpu.device, &gpu.queue, &gpu.renderer);
         let layers = &self.layers;
         let frame = canvas.render(queue, |view| match (&scene, layers) {
             (Some(scene), _) => renderer
+                .borrow_mut()
                 .render_to_texture(device, queue, scene, view, &params)
                 .map_err(Into::into),
             (None, Some(layers)) => {
@@ -501,54 +502,6 @@ impl CanvasHost {
             },
         })
     }
-}
-
-/// Create the device and compile the Vello shaders. This takes seconds on a
-/// cold start, so it must not run on the interface thread.
-pub fn prepare_gpu() -> Result<Gpu, String> {
-    pollster::block_on(create_gpu()).map_err(|error| format!("{error:#}"))
-}
-
-async fn create_gpu() -> Result<Gpu> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::DX12,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            compatible_surface: None,
-            apply_limit_buckets: false,
-        })
-        .await
-        .context("No compatible Direct3D 12 adapter was found")?;
-    let info = adapter.get_info();
-    ensure!(
-        info.device_type != wgpu::DeviceType::Cpu,
-        "Only a software adapter is available"
-    );
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
-        .await
-        .context("The GPU device could not be created")?;
-    // Every antialiasing mode costs a shader compilation; frames use one.
-    let options = RendererOptions {
-        antialiasing_support: AaSupport::area_only(),
-        ..RendererOptions::default()
-    };
-    let renderer =
-        Renderer::new(&device, options).context("The Vello renderer could not be created")?;
-    Ok(Gpu {
-        effects: EffectPainter::new(&device),
-        device,
-        queue,
-        renderer,
-        driver: format!("{} {}", info.driver, info.driver_info)
-            .trim()
-            .to_owned(),
-        adapter: info.name,
-    })
 }
 
 /// The view that shows all the content of a page in a canvas of a physical

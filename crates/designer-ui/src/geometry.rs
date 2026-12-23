@@ -3,7 +3,7 @@
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
 /// A length in logical pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pixels(pub(crate) f32);
 
 /// A length in logical pixels.
@@ -19,6 +19,29 @@ impl Pixels {
     /// The smaller of two lengths.
     pub fn min(self, other: Self) -> Self {
         Self(self.0.min(other.0))
+    }
+    /// Its size without the sign.
+    pub fn abs(self) -> Self {
+        Self(self.0.abs())
+    }
+}
+
+// No length is made from something that is not a number.
+impl Eq for Pixels {}
+impl Ord for Pixels {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+impl PartialOrd for Pixels {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl From<Pixels> for f64 {
+    fn from(value: Pixels) -> Self {
+        value.0.into()
     }
 }
 
@@ -70,6 +93,13 @@ impl Div<f32> for Pixels {
     type Output = Self;
     fn div(self, divisor: f32) -> Self {
         Self(self.0 / divisor)
+    }
+}
+
+impl Div for Pixels {
+    type Output = f32;
+    fn div(self, divisor: Self) -> f32 {
+        self.0 / divisor.0
     }
 }
 
@@ -152,6 +182,24 @@ impl Bounds<Pixels> {
     pub fn bottom(&self) -> Pixels {
         self.origin.y + self.size.height
     }
+    /// A box between two corners.
+    pub fn from_corners(from: Point<Pixels>, to: Point<Pixels>) -> Self {
+        Self::new(from, size(to.x - from.x, to.y - from.y))
+    }
+    /// Its middle.
+    pub fn center(&self) -> Point<Pixels> {
+        point(
+            self.origin.x + self.size.width / 2.0,
+            self.origin.y + self.size.height / 2.0,
+        )
+    }
+    /// A box larger by a distance on every side.
+    pub fn dilate(&self, by: Pixels) -> Self {
+        Self::new(
+            point(self.origin.x - by, self.origin.y - by),
+            size(self.size.width + by * 2.0, self.size.height + by * 2.0),
+        )
+    }
     /// Whether a point is inside. The right and bottom sides are not.
     pub fn contains(&self, point: &Point<Pixels>) -> bool {
         point.x >= self.left()
@@ -180,13 +228,14 @@ impl Bounds<Pixels> {
 }
 
 /// A side of an element: fixed, a part of its container, or worked out.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Length {
     /// Logical pixels.
     Pixels(Pixels),
     /// Part of the container, where 1 is all of it.
     Fraction(f32),
     /// Decided by the content.
+    #[default]
     Auto,
 }
 

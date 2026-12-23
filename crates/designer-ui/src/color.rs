@@ -26,6 +26,16 @@ pub struct Hsla {
     pub a: f32,
 }
 
+impl Hsla {
+    /// The same color with part of its opacity.
+    pub fn opacity(self, part: f32) -> Self {
+        Self {
+            a: self.a * part.clamp(0.0, 1.0),
+            ..self
+        }
+    }
+}
+
 /// An opaque color written as `0xRRGGBB`.
 pub fn rgb(hex: u32) -> Rgba {
     rgba((hex << 8) | 0xff)

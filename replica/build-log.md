@@ -848,3 +848,63 @@ observers and tasks, images and icons, tooltips and overlays, scrolling boxes,
 file dialogs, dropped files, and canvas effects.
 
 `scripts\verify.ps1`: exit 0 (368 tests, 10 ignored because they need a GPU).
+
+## 2026-12-22 — The whole application on `designer-ui` (behind a switch)
+
+Branch `claude/ui-engine`, written by Claude. GPUI stays the default. To build
+with our own engine:
+
+    cargo build --release -p designer --no-default-features --features own-engine
+
+No view changed. What depends on the engine is in `crates/designer/src/engine`:
+where the canvas gets its GPU, where it draws, and how a frame reaches the
+window. With `designer-ui` the canvas uses the device and the Vello renderer of
+the window. The page is kept in a texture under the interface, so moving the
+pointer over a panel does not draw the page again.
+
+`designer-ui` gained actions and key bindings, observers, tasks and timers,
+drawings and pictures, paths and gradients, scrolling boxes, anchored panels,
+tooltips, questions, file dialogs, dropped files, double clicks, focus of its
+own for controls, and the same clipboard formats as GPUI.
+
+Both builds were driven with the same posted messages and their windows
+compared: design, animate and prototype modes, layer selection, color picker,
+number field, documents and settings windows, context menu, dragging a layer,
+and four blurred glasses. In the design screen 0.19 % of the pixels below the
+header differ by more than 60 of 255. The accessibility trees have the same 82
+elements. Only in the new one: undo, duplicate, typing a text layer, the
+recovery question with the keyboard, the light theme, the narrow layout,
+resizing, and the wheel over 100 layers. `Ctrl+O` disabled the window, as a
+file dialog does; choosing a file was not tried.
+
+Fixed on the way: animations stopped when nothing else happened, texts broke
+into lines where GPUI keeps one, a press could be lost after a late notice that
+the pointer left, a black strip beside the canvas (Vello clears whole tiles
+with `Compose::Clear`), and thin letters.
+
+RTX 4050 Laptop at 144 Hz, 1440 x 900, one at a time:
+
+| Layers | Engine | Median | p99 | Canvas work, median |
+| --- | --- | --- | --- | --- |
+| 1,000 | GPUI | 7.01, 6.95 ms | 8.93, 9.11 ms | 2.15, 2.28 ms |
+| 1,000 | own | 7.01, 7.01 ms | 8.04, 8.58 ms | 1.93, 1.94 ms |
+| 10,000 | GPUI | 22.82, 22.36 ms | 24.79, 25.68 ms | 17.90, 17.42 ms |
+| 10,000 | own | 20.33, 21.71 ms | 22.64, 23.66 ms | 16.42, 17.73 ms |
+
+These are `--benchmark` with 300 frames, two runs each, both with
+`dxcompiler.dll` beside the executable. Private memory with the sample
+document: GPUI 664 MB, own 623 MB. Still, both use almost no processor (0 to
+16 ms in 6 s, and one run of GPUI with 219 ms). Starting costs both about 2.5 s
+of processor; GPUI without that library took 12.3 s in one run, so that gain
+comes from the library and not from the engine.
+
+Not tried: tooltips on screen and dropping real files (both have tests without
+a screen), copying and pasting layers, input methods with candidates, the emoji
+panel, other display scales, other computers, a screen reader, device loss.
+Known: the questions over the window are not in the accessibility tree, some
+labels are one pixel lower than with GPUI, and the panic of winit with posted
+dead keys is still there.
+
+`scripts\verify.ps1`, which now checks the application with both engines: exit 0
+(521 tests, 10 ignored because they need a GPU; those of the application count
+twice). `-Gpu` was not run.

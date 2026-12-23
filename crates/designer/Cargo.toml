@@ -6,6 +6,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# What draws the interface; see `src/engine.rs`. With both, it is our own.
+[features]
+default = ["gpui-engine"]
+gpui-engine = ["dep:gpui"]
+own-engine = ["dep:designer-ui"]
+
 [lints]
 workspace = true
 
@@ -17,10 +23,10 @@ designer-engine = { path = "../designer-engine" }
 accesskit.workspace = true
 designer-render = { path = "../designer-render" }
 designer-gpu-bridge = { path = "../designer-gpu-bridge" }
-gpui.workspace = true
+designer-ui = { path = "../designer-ui", optional = true }
+gpui = { workspace = true, optional = true }
 image.workspace = true
 vello.workspace = true
-pollster.workspace = true
 anyhow.workspace = true
 log = "0.4"
 serde_json = "1"

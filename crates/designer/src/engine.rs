@@ -1,0 +1,13 @@
+//! The interface engine under the application. Everything else names it
+//! `gpui`, whichever it is, so what sets one apart from the other is here:
+//! where the canvas gets its GPU, where it draws, and how a frame gets into
+//! the window.
+
+#[cfg(not(feature = "own-engine"))]
+#[path = "engine/gpui.rs"]
+mod chosen;
+#[cfg(feature = "own-engine")]
+#[path = "engine/own.rs"]
+mod chosen;
+
+pub use chosen::{Frame, SharedRenderer, Target, paint, prepare_gpu};

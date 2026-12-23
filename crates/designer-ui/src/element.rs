@@ -1,8 +1,11 @@
 //! What a window is made of.
 
-use std::hash::{Hash, Hasher};
+use std::{
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
 
-use crate::{App, Bounds, Context, Entity, Pixels, SharedString, Window, app::AppContext as _};
+use crate::{App, Bounds, Context, Entity, Pixels, SharedString, Window};
 
 /// The place of an element in the layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +40,11 @@ impl From<usize> for ElementId {
 impl From<(&'static str, usize)> for ElementId {
     fn from((name, number): (&'static str, usize)) -> Self {
         Self::NamedInteger(name.into(), number as u64)
+    }
+}
+impl From<(SharedString, usize)> for ElementId {
+    fn from((name, number): (SharedString, usize)) -> Self {
+        Self::NamedInteger(name, number as u64)
     }
 }
 impl From<(&'static str, u64)> for ElementId {
@@ -313,14 +321,25 @@ impl Element for AnyElement {
     }
 }
 
-pub(crate) type AnyView = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+/// An entity that can be seen, whatever its type.
+#[derive(Clone)]
+pub struct AnyView(Rc<Look>);
 
-pub(crate) fn view<V: Render>(entity: Entity<V>) -> AnyView {
-    Box::new(move |window, cx| {
-        cx.update_entity(&entity, |view, cx| {
-            view.render(window, cx).into_any_element()
-        })
-    })
+type Look = dyn Fn(&mut Window, &mut App) -> AnyElement;
+
+impl AnyView {
+    /// What it looks like now.
+    pub(crate) fn element(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        (self.0)(window, cx)
+    }
+}
+
+impl<V: Render> From<Entity<V>> for AnyView {
+    fn from(entity: Entity<V>) -> Self {
+        Self(Rc::new(move |_, _| {
+            ViewElement(entity.clone()).into_any_element()
+        }))
+    }
 }
 
 /// The element of an entity.
@@ -344,7 +363,7 @@ impl<V: Render> Element for ViewElement<V> {
     fn id(&self) -> Option<ElementId> {
         Some(ElementId::NamedInteger(
             SharedString::new_static("view"),
-            self.0.entity_id(),
+            self.0.entity_id().0,
         ))
     }
     fn request_layout(
@@ -354,10 +373,12 @@ impl<V: Render> Element for ViewElement<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let mut element = self
-            .0
-            .update(cx, |view, cx| view.render(window, cx).into_any_element());
-        (element.request_layout(window, cx), element)
+        inside(&self.0, window, |window| {
+            let mut element = self
+                .0
+                .update(cx, |view, cx| view.render(window, cx).into_any_element());
+            (element.request_layout(window, cx), element)
+        })
     }
     fn prepaint(
         &mut self,
@@ -368,7 +389,7 @@ impl<V: Render> Element for ViewElement<V> {
         window: &mut Window,
         cx: &mut App,
     ) {
-        element.prepaint(window, cx);
+        inside(&self.0, window, |window| element.prepaint(window, cx));
     }
     fn paint(
         &mut self,
@@ -380,6 +401,18 @@ impl<V: Render> Element for ViewElement<V> {
         window: &mut Window,
         cx: &mut App,
     ) {
-        element.paint(window, cx);
+        inside(&self.0, window, |window| element.paint(window, cx));
     }
+}
+
+/// Do something with an entity as the current view.
+fn inside<V: 'static, R>(
+    entity: &Entity<V>,
+    window: &mut Window,
+    f: impl FnOnce(&mut Window) -> R,
+) -> R {
+    let outer = std::mem::replace(&mut window.view, entity.entity_id());
+    let result = f(window);
+    window.view = outer;
+    result
 }

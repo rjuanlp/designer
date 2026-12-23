@@ -2,10 +2,15 @@
 
 use taffy::{
     AlignItems, Dimension, Display, FlexDirection, JustifyContent, LengthPercentage,
-    LengthPercentageAuto, Overflow, Position,
+    LengthPercentageAuto, Overflow,
 };
 
-use crate::{Hsla, Length, Pixels, Point, SharedString, px};
+pub use taffy::Position;
+
+use crate::{
+    App, Background, BorderStyle, Corners, Edges, Hsla, Length, Pixels, Point, SharedString, Size,
+    Window, element::LayoutId, px,
+};
 
 /// Thickness of letters, from 100 to 900.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,8 +32,45 @@ impl FontWeight {
 pub struct Font {
     /// Family name.
     pub family: SharedString,
+    /// Optional shapes of its letters.
+    pub features: FontFeatures,
+    /// Families for what it does not have.
+    pub fallbacks: Option<FontFallbacks>,
     /// Thickness.
     pub weight: FontWeight,
+    /// Whether it leans.
+    pub style: FontStyle,
+}
+
+/// Whether letters lean.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FontStyle {
+    /// Straight.
+    #[default]
+    Normal,
+    /// Leaning.
+    Italic,
+}
+
+/// Optional shapes of letters. Only here to keep the shape of [`Font`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FontFeatures(());
+
+/// Families for missing letters. The system already chooses them, so this is
+/// only here to keep the shape of [`Font`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FontFallbacks(());
+
+/// The side of a line where its text goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextAlign {
+    /// Left.
+    #[default]
+    Left,
+    /// In the middle.
+    Center,
+    /// Right.
+    Right,
 }
 
 /// How a text looks.
@@ -42,6 +84,8 @@ pub struct TextStyle {
     pub font_size: Pixels,
     /// Its thickness.
     pub font_weight: FontWeight,
+    /// The side where it goes.
+    pub text_align: TextAlign,
     /// Whether it breaks into lines.
     pub wraps: bool,
     /// Whether a line that does not fit ends with an ellipsis.
@@ -58,6 +102,7 @@ impl Default for TextStyle {
             font_family: SharedString::new_static("Segoe UI"),
             font_size: px(16.0),
             font_weight: FontWeight::NORMAL,
+            text_align: TextAlign::Left,
             wraps: true,
             ellipsis: false,
         }
@@ -69,13 +114,20 @@ impl TextStyle {
     pub fn font(&self) -> Font {
         Font {
             family: self.font_family.clone(),
+            features: FontFeatures::default(),
+            fallbacks: None,
             weight: self.font_weight,
+            style: FontStyle::Normal,
         }
     }
     /// Distance between its lines.
     pub fn line_height(&self) -> Pixels {
         // The golden ratio, rounded so that lines start on whole pixels.
-        px((self.font_size.0 * std::f32::consts::GOLDEN_RATIO).round())
+        px(self.text_line_height().0.round())
+    }
+    /// Height of a line in the element for a text.
+    pub(crate) fn text_line_height(&self) -> Pixels {
+        px(self.font_size.0 * std::f32::consts::GOLDEN_RATIO)
     }
     pub(crate) fn refine(&mut self, with: &TextRefinement) {
         if let Some(color) = with.color {
@@ -86,6 +138,9 @@ impl TextStyle {
         }
         if let Some(weight) = with.weight {
             self.font_weight = weight;
+        }
+        if let Some(align) = with.align {
+            self.text_align = align;
         }
         if let Some(wraps) = with.wraps {
             self.wraps = wraps;
@@ -101,6 +156,7 @@ pub(crate) struct TextRefinement {
     pub color: Option<Hsla>,
     pub size: Option<Pixels>,
     pub weight: Option<FontWeight>,
+    pub align: Option<TextAlign>,
     pub wraps: Option<bool>,
     pub ellipsis: Option<bool>,
 }
@@ -128,8 +184,9 @@ pub struct BoxShadow {
 #[derive(Clone, Debug)]
 pub struct StyleRefinement {
     pub(crate) layout: taffy::Style,
-    pub(crate) background: Option<Hsla>,
+    pub(crate) background: Option<Background>,
     pub(crate) border_color: Option<Hsla>,
+    pub(crate) border_style: BorderStyle,
     pub(crate) radius: Option<Pixels>,
     pub(crate) shadows: Vec<BoxShadow>,
     pub(crate) opacity: Option<f32>,
@@ -146,6 +203,7 @@ impl Default for StyleRefinement {
             },
             background: None,
             border_color: None,
+            border_style: BorderStyle::Solid,
             radius: None,
             shadows: Vec::new(),
             opacity: None,
@@ -156,6 +214,10 @@ impl Default for StyleRefinement {
 }
 
 impl StyleRefinement {
+    /// The radii of its corners.
+    pub(crate) fn corners(&self) -> Corners {
+        Corners::all(self.radius.unwrap_or_default())
+    }
     /// Add what another style sets, except for the layout: an element does
     /// not move because the pointer is over it.
     pub(crate) fn paint_over(&mut self, with: &Self) {
@@ -188,6 +250,57 @@ pub enum CursorStyle {
     IBeam,
     /// A cross.
     Crosshair,
+    /// An open hand, over what can be dragged.
+    OpenHand,
+    /// A closed hand, while something is dragged.
+    ClosedHand,
+    /// Two arrows to the sides.
+    ResizeLeftRight,
+    /// Two arrows up and down.
+    ResizeUpDown,
+    /// Two arrows along the diagonal that goes down.
+    ResizeUpLeftDownRight,
+    /// Two arrows along the diagonal that goes up.
+    ResizeUpRightDownLeft,
+}
+
+/// Where an element made by hand goes, and its size.
+#[derive(Clone, Debug, Default)]
+pub struct Style {
+    /// Beside its siblings or apart from them.
+    pub position: Position,
+    /// Its size.
+    pub size: Size<Length>,
+    /// Its distance from each side of the container.
+    pub inset: Edges<Length>,
+}
+
+impl Window {
+    /// Ask for room for an element made by hand.
+    pub fn request_layout(
+        &mut self,
+        style: Style,
+        children: impl IntoIterator<Item = LayoutId>,
+        _cx: &mut App,
+    ) -> LayoutId {
+        let children: Vec<_> = children.into_iter().collect();
+        let layout = taffy::Style {
+            display: Display::Block,
+            position: style.position,
+            size: taffy::Size {
+                width: dimension(style.size.width),
+                height: dimension(style.size.height),
+            },
+            inset: taffy::Rect {
+                left: percentage_auto(style.inset.left),
+                right: percentage_auto(style.inset.right),
+                top: percentage_auto(style.inset.top),
+                bottom: percentage_auto(style.inset.bottom),
+            },
+            ..taffy::Style::default()
+        };
+        self.add_layout(layout, &children)
+    }
 }
 
 fn percentage(length: Length) -> LengthPercentage {
@@ -271,6 +384,24 @@ pub trait Styled: Sized {
         pt(percentage): padding.top;
         /// Room inside, at the bottom.
         pb(percentage): padding.bottom;
+        /// Width and height.
+        size(dimension): size.width, size.height;
+        /// Room outside, on every side.
+        m(percentage_auto): margin.left, margin.right, margin.top, margin.bottom;
+        /// Room outside, at the left and right.
+        mx(percentage_auto): margin.left, margin.right;
+        /// Room outside, at the top and bottom.
+        my(percentage_auto): margin.top, margin.bottom;
+        /// Room outside, at the right.
+        mr(percentage_auto): margin.right;
+        /// Room outside, at the bottom.
+        mb(percentage_auto): margin.bottom;
+        /// Room between columns.
+        gap_x(percentage): gap.width;
+        /// Room between rows.
+        gap_y(percentage): gap.height;
+        /// Distance from every side of the container.
+        inset(percentage_auto): inset.left, inset.right, inset.top, inset.bottom;
         /// Room outside, at the left.
         ml(percentage_auto): margin.left;
         /// Room outside, at the top.
@@ -294,6 +425,24 @@ pub trait Styled: Sized {
         flex_col: flex_direction = FlexDirection::Column;
         /// Take the room that is left, whatever the content.
         flex_1: flex_grow = 1.0, flex_shrink = 1.0, flex_basis = Dimension::percent(0.0);
+        /// Put the children in a row.
+        flex_row: flex_direction = FlexDirection::Row;
+        /// Go on in another row when one is full.
+        flex_wrap: flex_wrap = taffy::FlexWrap::Wrap;
+        /// Take the room that is left.
+        flex_grow: flex_grow = 1.0;
+        /// Shrink when there is no room.
+        flex_shrink: flex_shrink = 1.0;
+        /// Keep its size even without room.
+        flex_shrink_0: flex_shrink = 0.0;
+        /// Put the children at the start, across the row or column.
+        items_start: align_items = Some(AlignItems::FlexStart);
+        /// Put the children at the end, across the row or column.
+        items_end: align_items = Some(AlignItems::FlexEnd);
+        /// Put the children at the start of the row or column.
+        justify_start: justify_content = Some(JustifyContent::FlexStart);
+        /// Put the children at the end of the row or column.
+        justify_end: justify_content = Some(JustifyContent::FlexEnd);
         /// Neither grow nor shrink.
         flex_none: flex_grow = 0.0, flex_shrink = 0.0;
         /// Center the children across the row or column.
@@ -308,6 +457,21 @@ pub trait Styled: Sized {
         relative: position = Position::Relative;
         /// Fill the container.
         size_full: size.width = Dimension::percent(1.0), size.height = Dimension::percent(1.0);
+        /// Take no room.
+        size_0: size.width = Dimension::length(0.0), size.height = Dimension::length(0.0);
+        /// At the top of the container.
+        top_0: inset.top = LengthPercentageAuto::length(0.0);
+        /// At the bottom of the container.
+        bottom_0: inset.bottom = LengthPercentageAuto::length(0.0);
+        /// At the left of the container.
+        left_0: inset.left = LengthPercentageAuto::length(0.0);
+        /// At the right of the container.
+        right_0: inset.right = LengthPercentageAuto::length(0.0);
+        /// From side to side of the container.
+        inset_0: inset.left = LengthPercentageAuto::length(0.0),
+            inset.right = LengthPercentageAuto::length(0.0),
+            inset.top = LengthPercentageAuto::length(0.0),
+            inset.bottom = LengthPercentageAuto::length(0.0);
         /// As wide as the container.
         w_full: size.width = Dimension::percent(1.0);
         /// As high as the container.
@@ -323,6 +487,18 @@ pub trait Styled: Sized {
             border.right = LengthPercentage::length(1.0),
             border.top = LengthPercentage::length(1.0),
             border.bottom = LengthPercentage::length(1.0);
+        /// A border of two pixels.
+        border_2: border.left = LengthPercentage::length(2.0),
+            border.right = LengthPercentage::length(2.0),
+            border.top = LengthPercentage::length(2.0),
+            border.bottom = LengthPercentage::length(2.0);
+        /// A border of one pixel at the top.
+        border_t_1: border.top = LengthPercentage::length(1.0);
+        /// A border of one pixel at the left.
+        border_l_1: border.left = LengthPercentage::length(1.0);
+        /// A border of one pixel at the top and bottom.
+        border_y_1: border.top = LengthPercentage::length(1.0),
+            border.bottom = LengthPercentage::length(1.0);
         /// A border of one pixel at the bottom.
         border_b_1: border.bottom = LengthPercentage::length(1.0);
         /// A border of one pixel at the right.
@@ -330,7 +506,7 @@ pub trait Styled: Sized {
     }
 
     /// Color behind the content.
-    fn bg(mut self, color: impl Into<Hsla>) -> Self {
+    fn bg(mut self, color: impl Into<Background>) -> Self {
         self.style().background = Some(color.into());
         self
     }
@@ -338,6 +514,15 @@ pub trait Styled: Sized {
     fn border_color(mut self, color: impl Into<Hsla>) -> Self {
         self.style().border_color = Some(color.into());
         self
+    }
+    /// Draw the border in dashes.
+    fn border_dashed(mut self) -> Self {
+        self.style().border_style = BorderStyle::Dashed;
+        self
+    }
+    /// As round as its size allows.
+    fn rounded_full(self) -> Self {
+        self.rounded(px(9999.0))
     }
     /// Radius of the corners.
     fn rounded(mut self, radius: impl Into<Pixels>) -> Self {
@@ -359,6 +544,14 @@ pub trait Styled: Sized {
         self.style().cursor = Some(cursor);
         self
     }
+    /// Two arrows up and down over it.
+    fn cursor_row_resize(self) -> Self {
+        self.cursor(CursorStyle::ResizeUpDown)
+    }
+    /// Two arrows to the sides over it.
+    fn cursor_col_resize(self) -> Self {
+        self.cursor(CursorStyle::ResizeLeftRight)
+    }
     /// A hand over it.
     fn cursor_pointer(self) -> Self {
         self.cursor(CursorStyle::PointingHand)
@@ -376,6 +569,11 @@ pub trait Styled: Sized {
     /// Thickness of the text in it.
     fn font_weight(mut self, weight: FontWeight) -> Self {
         self.style().text.weight = Some(weight);
+        self
+    }
+    /// Put the text in the middle.
+    fn text_center(mut self) -> Self {
+        self.style().text.align = Some(TextAlign::Center);
         self
     }
     /// Keep the text in one line that ends with an ellipsis if it is cut.

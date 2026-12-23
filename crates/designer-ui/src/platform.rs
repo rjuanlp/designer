@@ -1,6 +1,12 @@
 //! Windows, the GPU and the events of the system, through winit and wgpu.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context as _, Result, ensure};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
@@ -8,31 +14,35 @@ use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::{ElementState, Ime, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState, NamedKey},
     window::WindowId,
 };
 
 use crate::{
-    App, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window, WindowBounds,
-    WindowOptions, point, px, size,
-    window::{Access, BuildRoot},
+    App, AssetSource, ExternalPaths, Graphics, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollWheelEvent, Window, WindowBounds, WindowOptions,
+    compositor::Compositor,
+    events::DropEvent,
+    point, px, size,
+    task::Tasks,
+    window::{Access, BuildRoot, Layer},
 };
 
 /// The program.
-pub struct Application(());
-
-impl Default for Application {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Default)]
+pub struct Application(Option<Box<dyn AssetSource>>);
 
 impl Application {
     /// A program that has not begun.
     pub fn new() -> Self {
-        Self(())
+        Self::default()
+    }
+
+    /// Where the drawings that come with it are.
+    pub fn with_assets(self, assets: impl AssetSource) -> Self {
+        Self(Some(Box::new(assets)))
     }
 
     /// Run until it quits or its last window closes.
@@ -41,11 +51,23 @@ impl Application {
             Ok(event_loop) => event_loop,
             Err(error) => return log::error!("The system refused the program: {error}"),
         };
+        let wake = event_loop.create_proxy();
+        let (tasks, queue) = {
+            let wake = wake.clone();
+            // Without a program to wake there is nothing to do.
+            Tasks::new(move || drop(wake.send_event(Wake::Tasks)))
+        };
+        let app = Rc::new(RefCell::new(App::new_app(tasks)));
+        app.borrow_mut().this = Rc::downgrade(&app);
+        if let Some(assets) = self.0 {
+            app.borrow_mut().set_assets(assets);
+        }
         let mut runner = Runner {
-            app: App::new_app(),
+            app,
+            queue,
             start: Some(Box::new(start)),
             hosts: Vec::new(),
-            wake: event_loop.create_proxy(),
+            wake,
         };
         if let Err(error) = event_loop.run_app(&mut runner) {
             log::error!("The program ended with an error: {error}");
@@ -53,14 +75,21 @@ impl Application {
     }
 }
 
-/// Something happened outside the window that may change it.
+/// Something happened outside the event loop.
 #[derive(Debug)]
-struct Wake;
+enum Wake {
+    /// Some work can go on.
+    Tasks,
+    /// It may change what the windows show.
+    Refresh,
+}
 
 type Start = Box<dyn FnOnce(&mut App)>;
 
 struct Runner {
-    app: App,
+    app: Rc<RefCell<App>>,
+    /// Work of this thread that can go on.
+    queue: mpsc::Receiver<async_task::Runnable>,
     start: Option<Start>,
     hosts: Vec<Host>,
     wake: EventLoopProxy<Wake>,
@@ -70,7 +99,8 @@ struct Runner {
 struct Host {
     native: Arc<winit::window::Window>,
     gpu: Gpu,
-    window: Window,
+    id: u64,
+    window: Rc<RefCell<Window>>,
     access: accesskit_winit::Adapter,
     modifiers: ModifiersState,
     pressed: Option<MouseButton>,
@@ -79,16 +109,21 @@ struct Host {
     takes_input: bool,
     /// Lines for each step of the wheel.
     wheel_lines: f32,
+    /// The longest time between the presses of a double click.
+    double_click: Duration,
+    /// When and where the last press was, and which one of a series.
+    last_press: Option<(Instant, Point<Pixels>, MouseButton)>,
+    clicks: usize,
+    /// Files that were dropped and nobody knows yet.
+    dropped: Vec<PathBuf>,
 }
 
 struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    graphics: Graphics,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    renderer: Renderer,
     target: wgpu::TextureView,
-    blitter: wgpu::util::TextureBlitter,
+    compositor: Compositor,
 }
 
 impl Gpu {
@@ -143,8 +178,9 @@ impl Gpu {
             apply_limit_buckets: false,
         }))
         .context("No compatible adapter was found")?;
+        let info = adapter.get_info();
         ensure!(
-            adapter.get_info().device_type != wgpu::DeviceType::Cpu,
+            info.device_type != wgpu::DeviceType::Cpu,
             "Only a software adapter is available"
         );
         let (device, queue) =
@@ -168,12 +204,18 @@ impl Gpu {
         )?;
         Ok(Self {
             target: target(&device, config.width, config.height),
-            blitter: wgpu::util::TextureBlitter::new(&device, config.format),
-            device,
-            queue,
+            compositor: Compositor::new(&device, config.format),
+            graphics: Graphics {
+                device,
+                queue,
+                renderer: Rc::new(RefCell::new(renderer)),
+                driver: format!("{} {}", info.driver, info.driver_info)
+                    .trim()
+                    .to_owned(),
+                adapter: info.name,
+            },
             surface,
             config,
-            renderer,
         })
     }
 
@@ -182,18 +224,20 @@ impl Gpu {
             return;
         }
         (self.config.width, self.config.height) = (width, height);
-        self.target = target(&self.device, width, height);
-        self.surface.configure(&self.device, &self.config);
+        self.target = target(&self.graphics.device, width, height);
+        self.surface.configure(&self.graphics.device, &self.config);
     }
 
-    /// Show a scene. Returns whether it has to be tried again.
-    fn present(&mut self, scene: &vello::Scene) -> Result<bool> {
+    /// Show a scene over some textures. Returns whether it has to be tried
+    /// again.
+    fn present(&mut self, scene: &vello::Scene, layers: &[Layer]) -> Result<bool> {
+        let (device, queue) = (&self.graphics.device, &self.graphics.queue);
         use wgpu::CurrentSurfaceTexture as Current;
         let (frame, stale) = match self.surface.get_current_texture() {
             Current::Success(frame) => (frame, false),
             Current::Suboptimal(frame) => (frame, true),
             Current::Outdated | Current::Lost => {
-                self.surface.configure(&self.device, &self.config);
+                self.surface.configure(device, &self.config);
                 return Ok(true);
             }
             Current::Timeout => return Ok(true),
@@ -201,28 +245,29 @@ impl Gpu {
             Current::Occluded => return Ok(false),
             Current::Validation => anyhow::bail!("The window refused its configuration"),
         };
-        self.renderer.render_to_texture(
-            &self.device,
-            &self.queue,
+        self.graphics.renderer.borrow_mut().render_to_texture(
+            device,
+            queue,
             scene,
             &self.target,
             &RenderParams {
-                base_color: Color::BLACK,
+                base_color: Color::TRANSPARENT,
                 width: self.config.width,
                 height: self.config.height,
                 antialiasing_method: AaConfig::Area,
             },
         )?;
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
         let view = frame.texture.create_view(&Default::default());
-        self.blitter
-            .copy(&self.device, &mut encoder, &self.target, &view);
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(frame);
+        let window = (&view, self.config.width, self.config.height);
+        self.compositor
+            .compose(device, &mut encoder, layers, &self.target, window);
+        queue.submit([encoder.finish()]);
+        queue.present(frame);
         // Lets wgpu recycle finished resources. Never blocks.
-        self.device.poll(wgpu::PollType::Poll)?;
+        device.poll(wgpu::PollType::Poll)?;
         if stale {
-            self.surface.configure(&self.device, &self.config);
+            self.surface.configure(device, &self.config);
         }
         Ok(false)
     }
@@ -272,7 +317,7 @@ impl accesskit::ActionHandler for Actor {
             act(request);
         }
         // Without a program to wake there is nothing to do.
-        let _ = self.1.send_event(Wake);
+        let _ = self.1.send_event(Wake::Refresh);
     }
 }
 struct Leaver;
@@ -289,6 +334,15 @@ impl Host {
         wake: EventLoopProxy<Wake>,
     ) -> Result<Self> {
         let mut attributes = winit::window::Window::default_attributes().with_visible(false);
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::{IconExtWindows as _, WindowAttributesExtWindows as _};
+            // The icon of the program, if it has one.
+            let icon = |side| winit::window::Icon::from_resource(1, Some(side)).ok();
+            attributes = attributes
+                .with_window_icon(icon(PhysicalSize::new(32, 32)))
+                .with_taskbar_icon(icon(PhysicalSize::new(48, 48)));
+        }
         if let Some(title) = options.titlebar.and_then(|bar| bar.title) {
             attributes = attributes.with_title(title.to_string());
         }
@@ -323,40 +377,55 @@ impl Host {
             Leaver,
         );
         let gpu = Gpu::new(native.clone())?;
-        window.root = Some(build(&mut window, app));
+        window.graphics = Some(gpu.graphics.clone());
+        window.dark = native.theme() == Some(winit::window::Theme::Dark);
+        app.native = Some(Arc::downgrade(&native));
+        let id = app.next_id();
+        app.windows.push(id);
+        let window = Rc::new(RefCell::new(window));
+        {
+            let shared = &mut *window.borrow_mut();
+            shared.this = Rc::downgrade(&window);
+            shared.root = Some(build(shared, app));
+        }
         let mut host = Self {
             native,
             gpu,
-            window,
+            id,
+            window: window.clone(),
             access,
             modifiers: ModifiersState::empty(),
             pressed: None,
             pointer: Point::default(),
             takes_input: false,
             wheel_lines: wheel_lines(),
+            double_click: double_click(),
+            last_press: None,
+            clicks: 0,
+            dropped: Vec::new(),
         };
         // The first frame is ready before the window shows, so it never
         // appears empty.
-        host.draw(app);
+        host.draw(&mut window.borrow_mut(), app);
         host.native.set_visible(true);
         Ok(host)
     }
 
-    fn draw(&mut self, app: &mut App) {
-        self.window.draw(app);
-        match self.gpu.present(&self.window.scene) {
-            Ok(again) => self.window.dirty |= again,
+    fn draw(&mut self, window: &mut Window, app: &mut App) {
+        window.draw(app);
+        match self.gpu.present(&window.scene, &window.layers) {
+            Ok(again) => window.dirty |= again,
             Err(error) => log::error!("The window could not be drawn: {error:#}"),
         }
-        for update in self.window.access_updates.drain(..) {
+        for update in window.access_updates.drain(..) {
             self.access.update_if_active(|| update);
         }
-        let takes_input = self.window.takes_input();
+        let takes_input = window.takes_input();
         if takes_input != self.takes_input {
             self.takes_input = takes_input;
             self.native.set_ime_allowed(takes_input);
         }
-        let caret = (self.window).with_input(|input, window| input.caret(window, app));
+        let caret = window.with_input(|input, window| input.caret(window, app));
         if let Some(caret) = caret.flatten() {
             // Lists of candidates go under the caret.
             self.native.set_ime_cursor_area(
@@ -364,28 +433,64 @@ impl Host {
                 LogicalSize::new(caret.size.width.0.max(1.0), caret.size.height.0),
             );
         }
-        self.show_cursor();
+        self.show_cursor(window);
     }
 
-    fn show_cursor(&self) {
+    fn show_cursor(&self, window: &Window) {
         self.native
-            .set_cursor(winit::window::CursorIcon::from(self.window.cursor()));
+            .set_cursor(winit::window::CursorIcon::from(window.cursor()));
     }
 
     /// Do what was left for later, and ask for a frame if anything changed.
     fn settle(&mut self, app: &mut App) {
+        let shared = self.window.clone();
+        let window = &mut *shared.borrow_mut();
+        self.drop_files(window, app);
+        app.flush();
         while !app.later.is_empty() {
             for later in std::mem::take(&mut app.later) {
-                later(&mut self.window, app);
+                later(window, app);
             }
+            app.flush();
         }
-        app.release();
-        if std::mem::take(&mut app.notified) {
-            self.window.dirty = true;
+        if let Some(title) = window.title.take() {
+            self.native.set_title(&title);
         }
-        if self.window.dirty {
+        if window.dirty {
             self.native.request_redraw();
         }
+    }
+
+    /// The system tells of each file apart, and does not say where they were
+    /// dropped.
+    fn drop_files(&mut self, window: &mut Window, app: &mut App) {
+        if self.dropped.is_empty() {
+            return;
+        }
+        let paths = ExternalPaths(std::mem::take(&mut self.dropped));
+        #[cfg(windows)]
+        if let (Some(at), Ok(corner)) = (
+            designer_gpu_bridge::cursor_position(),
+            self.native.inner_position(),
+        ) {
+            let side = |at: i32, corner: i32| px((at - corner) as f32 / window.scale);
+            window.move_mouse(point(side(at.0, corner.x), side(at.1, corner.y)));
+        }
+        window.dispatch_mouse(&DropEvent(paths), app);
+    }
+
+    /// Which one of several quick presses in the same place this is.
+    fn count_press(&mut self, button: MouseButton, at: Point<Pixels>) -> usize {
+        let near = |a: Pixels, b: Pixels| (a - b).0.abs() <= 4.0;
+        let again = self.last_press.is_some_and(|(when, place, last)| {
+            last == button
+                && when.elapsed() <= self.double_click
+                && near(place.x, at.x)
+                && near(place.y, at.y)
+        });
+        self.clicks = if again { self.clicks + 1 } else { 1 };
+        self.last_press = Some((Instant::now(), at, button));
+        self.clicks
     }
 
     fn keys(&self) -> Modifiers {
@@ -398,25 +503,40 @@ impl Host {
     }
 
     fn event(&mut self, event: WindowEvent, app: &mut App) {
-        let (modifiers, scale) = (self.keys(), self.window.scale);
+        let shared = self.window.clone();
+        let window = &mut *shared.borrow_mut();
+        let (modifiers, scale) = (self.keys(), window.scale);
         match event {
-            WindowEvent::RedrawRequested => self.draw(app),
+            WindowEvent::RedrawRequested => self.draw(window, app),
             WindowEvent::Resized(PhysicalSize { width, height }) => {
                 self.gpu.resize(width, height);
                 if width > 0 && height > 0 {
-                    self.window.viewport =
-                        size(px(width as f32 / scale), px(height as f32 / scale));
+                    window.viewport = size(px(width as f32 / scale), px(height as f32 / scale));
+                    if !self.native.is_maximized() {
+                        window.restored = window.viewport;
+                    }
                     // Right away, or the old frame would show stretched.
-                    self.draw(app);
+                    self.draw(window, app);
                 }
             }
+            WindowEvent::Moved(_) => {
+                if let Ok(corner) = self.native.inner_position() {
+                    window.origin = point(px(corner.x as f32 / scale), px(corner.y as f32 / scale));
+                }
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                window.dark = theme == winit::window::Theme::Dark;
+                window.dirty = true;
+            }
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.window.scale = scale_factor as f32;
-                self.window.dirty = true;
+                window.scale = scale_factor as f32;
+                window.dirty = true;
             }
             WindowEvent::Focused(active) => {
-                self.window.active = active;
-                self.window.dirty = true;
+                window.active = active;
+                window.dismiss_tip();
+                window.dirty = true;
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => {
@@ -425,17 +545,19 @@ impl Host {
                     px((position.y / f64::from(scale)) as f32),
                 );
                 self.pointer = position;
-                self.window.move_mouse(position);
+                window.move_mouse(position);
+                window.follow_tip(app);
                 let event = MouseMoveEvent {
                     position,
                     pressed_button: self.pressed,
                     modifiers,
                 };
-                self.window.dispatch_mouse(&event, app);
-                self.show_cursor();
+                window.dispatch_mouse(&event, app);
+                self.show_cursor(window);
             }
             WindowEvent::CursorLeft { .. } if self.pressed.is_none() => {
-                self.window.move_mouse(point(px(-1.0), px(-1.0)));
+                window.move_mouse(point(px(-1.0), px(-1.0)));
+                window.follow_tip(app);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
@@ -444,23 +566,30 @@ impl Host {
                     winit::event::MouseButton::Middle => MouseButton::Middle,
                     _ => return,
                 };
-                let position = self.window.mouse;
+                // A late notice may say that the pointer left, but a button is
+                // only pressed where it is.
+                window.move_mouse(self.pointer);
+                let position = window.mouse;
                 if state == ElementState::Pressed {
                     self.pressed = Some(button);
+                    window.dismiss_tip();
+                    let click_count = self.count_press(button, position);
                     let event = MouseDownEvent {
                         button,
                         position,
                         modifiers,
+                        click_count,
                     };
-                    self.window.dispatch_mouse(&event, app);
+                    window.dispatch_mouse(&event, app);
                 } else {
                     self.pressed = None;
                     let event = MouseUpEvent {
                         button,
                         position,
                         modifiers,
+                        click_count: self.clicks,
                     };
-                    self.window.dispatch_mouse(&event, app);
+                    window.dispatch_mouse(&event, app);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -475,16 +604,17 @@ impl Host {
                 };
                 // The system turns the wheel of the window under the pointer, so it
                 // is here even if a late notice said that it left.
-                self.window.move_mouse(self.pointer);
-                let position = self.window.mouse;
+                window.move_mouse(self.pointer);
+                window.dismiss_tip();
+                let position = window.mouse;
                 let event = ScrollWheelEvent {
                     position,
                     delta,
                     modifiers,
                 };
-                self.window.dispatch_mouse(&event, app);
+                window.dispatch_mouse(&event, app);
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            WindowEvent::KeyboardInput { event, .. } => {
                 let text = event
                     .text
                     .as_deref()
@@ -494,25 +624,46 @@ impl Host {
                 let Some(key) = key_name(&event).or(text.map(str::to_owned)) else {
                     return;
                 };
-                let event = KeyDownEvent {
-                    keystroke: Keystroke {
-                        modifiers,
-                        key,
-                        key_char: text.map(str::to_owned),
-                    },
-                    is_held: event.repeat,
+                let keystroke = Keystroke {
+                    modifiers,
+                    key,
+                    key_char: text.map(str::to_owned),
                 };
-                self.window.dispatch_key(&event, app);
+                if event.state == ElementState::Pressed {
+                    window.dismiss_tip();
+                    let event = KeyDownEvent {
+                        keystroke,
+                        is_held: event.repeat,
+                    };
+                    window.dispatch_key(&event, app);
+                } else {
+                    window.dispatch_key_up(&KeyUpEvent { keystroke }, app);
+                }
             }
             WindowEvent::Ime(Ime::Preedit(text, caret)) => {
-                (self.window).with_input(|input, window| input.compose(&text, caret, window, app));
+                window.with_input(|input, window| input.compose(&text, caret, window, app));
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
-                (self.window).with_input(|input, window| input.write(&text, window, app));
+                window.with_input(|input, window| input.write(&text, window, app));
             }
             _ => {}
         }
     }
+}
+
+/// The longest time between the presses of a double click, from the settings
+/// of the system.
+fn double_click() -> Duration {
+    #[cfg(windows)]
+    if let Some(time) = windows_registry::CURRENT_USER
+        .open(r"Control Panel\Mouse")
+        .and_then(|mouse| mouse.get_string("DoubleClickSpeed"))
+        .ok()
+        .and_then(|time| time.parse().ok())
+    {
+        return Duration::from_millis(time);
+    }
+    Duration::from_millis(500)
 }
 
 /// What the user chose in the settings of the system. The library that opens
@@ -551,17 +702,55 @@ fn key_name(event: &winit::event::KeyEvent) -> Option<String> {
 
 impl Runner {
     fn settle(&mut self, event_loop: &ActiveEventLoop) {
-        for (options, build) in std::mem::take(&mut self.app.opening) {
-            match Host::open(event_loop, options, build, &mut self.app, self.wake.clone()) {
-                Ok(host) => self.hosts.push(host),
-                Err(error) => log::error!("The window could not open: {error:#}"),
+        // Work that goes on may change something, and that may begin more
+        // work. What remains after a while waits for the next turn.
+        for _ in 0..16 {
+            {
+                let app = &mut *self.app.borrow_mut();
+                app.flush();
+                for (options, build) in std::mem::take(&mut app.opening) {
+                    match Host::open(event_loop, options, build, app, self.wake.clone()) {
+                        Ok(host) => self.hosts.push(host),
+                        Err(error) => log::error!("The window could not open: {error:#}"),
+                    }
+                }
+                if std::mem::take(&mut app.notified) {
+                    for host in &self.hosts {
+                        host.window.borrow_mut().dirty = true;
+                    }
+                }
+                for host in &mut self.hosts {
+                    host.settle(app);
+                }
+            }
+            // Nothing is borrowed now, so that they can use the program.
+            let ready: Vec<_> = self.queue.try_iter().collect();
+            let idle = ready.is_empty();
+            for runnable in ready {
+                runnable.run();
+            }
+            if idle && !self.app.borrow().notified {
+                break;
             }
         }
-        for host in &mut self.hosts {
-            host.settle(&mut self.app);
+        let app = &mut *self.app.borrow_mut();
+        let closed: Vec<_> = self
+            .hosts
+            .extract_if(.., |host| host.window.borrow().removed)
+            .collect();
+        for host in closed {
+            let id = host.id;
+            drop(host);
+            app.window_closed(id);
         }
-        if self.app.quitting || self.hosts.is_empty() {
+        if app.quitting || self.hosts.is_empty() {
             event_loop.exit();
+        }
+    }
+
+    fn refresh(&self) {
+        for host in &self.hosts {
+            host.window.borrow_mut().dirty = true;
         }
     }
 }
@@ -569,25 +758,46 @@ impl Runner {
 impl ApplicationHandler<Wake> for Runner {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(start) = self.start.take() {
-            start(&mut self.app);
+            start(&mut self.app.borrow_mut());
             self.settle(event_loop);
         }
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, _: Wake) {
-        for host in &mut self.hosts {
-            host.window.dirty = true;
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
+        if let Wake::Refresh = wake {
+            self.refresh();
         }
         self.settle(event_loop);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if matches!(event, WindowEvent::CloseRequested) {
-            self.hosts.retain(|host| host.native.id() != id);
-        } else if let Some(host) = self.hosts.iter_mut().find(|host| host.native.id() == id) {
+        if let Some(host) = self.hosts.iter_mut().find(|host| host.native.id() == id) {
+            let app = &mut *self.app.borrow_mut();
             host.access.process_event(&host.native, &event);
-            host.event(event, &mut self.app);
+            if matches!(event, WindowEvent::CloseRequested) {
+                let window = &mut *host.window.borrow_mut();
+                // A question that is open has to be answered before.
+                window.removed = window.prompt.is_none() && window.closes(app);
+            } else {
+                host.event(event, app);
+            }
         }
         self.settle(event_loop);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let (timer, frame) = {
+            let app = &mut *self.app.borrow_mut();
+            let due = app.frame_at.take_if(|at| *at <= Instant::now());
+            if due.is_some() {
+                self.refresh();
+            }
+            (app.tasks.wake_due(), app.frame_at)
+        };
+        self.settle(event_loop);
+        event_loop.set_control_flow(match timer.into_iter().chain(frame).min() {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
     }
 }

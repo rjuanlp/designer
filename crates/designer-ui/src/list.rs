@@ -4,8 +4,8 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use crate::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hitbox, InspectorElementId,
-    InteractiveElement, IntoElement, LayoutId, Pixels, ScrollWheelEvent, StyleRefinement, Styled,
-    Window, div::Interactivity, point, px, size,
+    InteractiveElement, IntoElement, LayoutId, Pixels, ScrollHandle, ScrollWheelEvent, Size,
+    StyleRefinement, Styled, Window, div::Interactivity, point, px, size,
 };
 
 /// Where a row ends up when the list moves to it.
@@ -17,16 +17,28 @@ pub enum ScrollStrategy {
     Center,
 }
 
-#[derive(Default)]
-struct Scroll {
-    /// How far the first row is above the top.
-    offset: f32,
+/// The measures of a list in its last frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ItemSize {
+    /// A row.
+    pub item: Size<Pixels>,
+    /// All of them.
+    pub contents: Size<Pixels>,
+}
+
+/// Where a list is.
+#[derive(Clone, Debug, Default)]
+pub struct UniformListScrollState {
+    /// Its place and how far it moved.
+    pub base_handle: ScrollHandle,
+    /// Its measures, once it was drawn.
+    pub last_item_size: Option<ItemSize>,
     wanted: Option<(usize, ScrollStrategy)>,
 }
 
 /// Moves a list from outside.
-#[derive(Clone, Default)]
-pub struct UniformListScrollHandle(Rc<RefCell<Scroll>>);
+#[derive(Clone, Debug, Default)]
+pub struct UniformListScrollHandle(pub Rc<RefCell<UniformListScrollState>>);
 
 impl UniformListScrollHandle {
     /// A handle for a new list.
@@ -96,26 +108,37 @@ impl IntoElement for UniformList {
     }
 }
 
-/// The offset after a wish to show a row, and the rows in view.
-fn place(scroll: &mut Scroll, count: usize, row: f32, height: f32) -> Range<usize> {
-    if count == 0 || row <= 0.0 {
-        return 0..0;
-    }
-    if let Some((index, strategy)) = scroll.wanted.take() {
+/// How far the first row is above the top, after a wish to show a row.
+fn place(
+    offset: f32,
+    wanted: Option<(usize, ScrollStrategy)>,
+    count: usize,
+    row: f32,
+    height: f32,
+) -> f32 {
+    let mut offset = offset;
+    if let (Some((index, strategy)), true) = (wanted, count > 0) {
         let top = index.min(count - 1) as f32 * row;
-        if top < scroll.offset || top + row > scroll.offset + height {
-            scroll.offset = match strategy {
+        if top < offset || top + row > offset + height {
+            offset = match strategy {
                 // Coming from above, the row stops at the bottom.
-                ScrollStrategy::Top if top > scroll.offset => top + row - height,
+                ScrollStrategy::Top if top > offset => top + row - height,
                 ScrollStrategy::Top => top,
                 ScrollStrategy::Center => top - (height - row) / 2.0,
             };
         }
     }
     let most = (count as f32 * row - height).max(0.0);
-    scroll.offset = scroll.offset.clamp(0.0, most);
-    let first = (scroll.offset / row).floor() as usize;
-    let last = ((scroll.offset + height) / row).ceil() as usize;
+    offset.clamp(0.0, most)
+}
+
+/// The rows in view.
+fn seen(offset: f32, count: usize, row: f32, height: f32) -> Range<usize> {
+    if count == 0 || row <= 0.0 {
+        return 0..0;
+    }
+    let first = (offset / row).floor() as usize;
+    let last = ((offset + height) / row).ceil() as usize;
     first..last.min(count)
 }
 
@@ -141,7 +164,7 @@ impl Element for UniformList {
         _: &mut App,
     ) -> (LayoutId, ()) {
         let layout = self.interactivity.style.layout.clone();
-        (window.request_layout(layout, &[]), ())
+        (window.add_layout(layout, &[]), ())
     }
     fn prepaint(
         &mut self,
@@ -172,8 +195,17 @@ impl Element for UniformList {
             });
             let (range, offset) = {
                 let scroll = &mut *scroll.0.borrow_mut();
-                let range = place(scroll, self.count, row.0, bounds.size.height.0);
-                (range, scroll.offset)
+                let (height, wanted) = (bounds.size.height.0, scroll.wanted.take());
+                let list = &scroll.base_handle;
+                let offset = place(-list.offset().y.0, wanted, self.count, row.0, height);
+                let contents = size(width, row * self.count as f32);
+                list.set_offset(point(px(0.0), px(-offset)));
+                list.measure(bounds, contents, Vec::new());
+                scroll.last_item_size = Some(ItemSize {
+                    item: size(width, row),
+                    contents,
+                });
+                (seen(offset, self.count, row.0, height), offset)
             };
             let first = range.start;
             let mut rows = (self.rows)(range, window, cx);
@@ -211,9 +243,11 @@ impl Element for UniformList {
                 None => bounds.contains(&event.position),
             };
             if phase.bubble() && over {
-                scroll.0.borrow_mut().offset -= event.delta.pixel_delta(line).y.0;
+                let by = point(px(0.0), event.delta.pixel_delta(line).y);
+                if scroll.0.borrow().base_handle.scroll_by(by) {
+                    window.refresh();
+                }
                 cx.stop_propagation();
-                window.refresh();
             }
         });
         let rows = &mut state.rows;
@@ -238,34 +272,28 @@ mod tests {
 
     #[test]
     fn only_the_rows_in_view_are_made_and_the_ends_hold() {
-        let mut scroll = Scroll::default();
-        assert_eq!(place(&mut scroll, 0, 28.0, 100.0), 0..0);
-        assert_eq!(place(&mut scroll, 10_000, 28.0, 100.0), 0..4);
-        scroll.offset = 14.0;
-        assert_eq!(place(&mut scroll, 10_000, 28.0, 100.0), 0..5);
-        scroll.offset = 1e9;
-        assert_eq!(place(&mut scroll, 10_000, 28.0, 112.0), 9_996..10_000);
-        scroll.offset = -5.0;
-        assert_eq!(place(&mut scroll, 2, 28.0, 100.0), 0..2);
-        assert_eq!(scroll.offset, 0.0);
+        let rows = |offset: f32, count: usize, height: f32| {
+            let offset = place(offset, None, count, 28.0, height);
+            seen(offset, count, 28.0, height)
+        };
+        assert_eq!(rows(0.0, 0, 100.0), 0..0);
+        assert_eq!(rows(0.0, 10_000, 100.0), 0..4);
+        assert_eq!(rows(14.0, 10_000, 100.0), 0..5);
+        assert_eq!(rows(1e9, 10_000, 112.0), 9_996..10_000);
+        assert_eq!(rows(-5.0, 2, 100.0), 0..2);
+        assert_eq!(seen(0.0, 5, 0.0, 100.0), 0..0);
     }
 
     #[test]
     fn a_wanted_row_comes_into_view_without_moving_more_than_needed() {
-        let mut scroll = Scroll {
-            wanted: Some((2, ScrollStrategy::Top)),
-            ..Scroll::default()
-        };
-        place(&mut scroll, 100, 10.0, 50.0);
-        assert_eq!(scroll.offset, 0.0);
-        scroll.wanted = Some((9, ScrollStrategy::Top));
-        place(&mut scroll, 100, 10.0, 50.0);
-        assert_eq!(scroll.offset, 50.0);
-        scroll.wanted = Some((3, ScrollStrategy::Top));
-        place(&mut scroll, 100, 10.0, 50.0);
-        assert_eq!(scroll.offset, 30.0);
-        scroll.wanted = Some((50, ScrollStrategy::Center));
-        place(&mut scroll, 100, 10.0, 50.0);
-        assert_eq!(scroll.offset, 480.0);
+        let show = |offset, row, strategy| place(offset, Some((row, strategy)), 100, 10.0, 50.0);
+        assert_eq!(show(0.0, 2, ScrollStrategy::Top), 0.0);
+        assert_eq!(show(0.0, 9, ScrollStrategy::Top), 50.0);
+        assert_eq!(show(50.0, 3, ScrollStrategy::Top), 30.0);
+        assert_eq!(show(30.0, 50, ScrollStrategy::Center), 480.0);
+        assert_eq!(
+            place(0.0, Some((3, ScrollStrategy::Top)), 0, 10.0, 50.0),
+            0.0
+        );
     }
 }

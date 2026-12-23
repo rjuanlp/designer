@@ -3,12 +3,12 @@
 use std::{cell::RefCell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
 
 use parley::{FontContext, FontFamilyName, GenericFamily, Layout, LayoutContext, StyleProperty};
-use vello::kurbo::Affine;
+use vello::kurbo::{Affine, Diagonal2};
 
 use crate::{
     App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement,
     LayoutId, Pixels, Point, Window, px, size,
-    style::{Font, TextStyle},
+    style::{Font, FontStyle, TextAlign, TextStyle},
 };
 
 /// A text that is cheap to copy.
@@ -53,6 +53,16 @@ impl Deref for SharedString {
         self.0.text()
     }
 }
+impl Default for SharedString {
+    fn default() -> Self {
+        Self::new_static("")
+    }
+}
+impl AsRef<str> for SharedString {
+    fn as_ref(&self) -> &str {
+        self
+    }
+}
 impl From<&'static str> for SharedString {
     fn from(text: &'static str) -> Self {
         Self::new_static(text)
@@ -94,6 +104,7 @@ struct Key {
     family: SharedString,
     size: u32,
     weight: u32,
+    style: FontStyle,
     width: Option<u32>,
 }
 
@@ -143,6 +154,7 @@ impl TextSystem {
             family: font.family.clone(),
             size: size.0.to_bits(),
             weight: font.weight.0.to_bits(),
+            style: font.style,
             width: width.map(f32::to_bits),
         };
         let shaper = &mut *self.0.borrow_mut();
@@ -155,6 +167,25 @@ impl TextSystem {
         };
         shaper.current.insert(key, shaped.clone());
         shaped
+    }
+
+    /// Prepare a text that breaks into lines. The font and color of the first
+    /// run are used for all.
+    pub fn shape_text(
+        &self,
+        text: SharedString,
+        size: Pixels,
+        runs: &[TextRun],
+        wrap: Option<Pixels>,
+        _most_lines: Option<usize>,
+    ) -> anyhow::Result<Vec<WrappedLine>> {
+        let line = self.shape_line(text, size, runs, None);
+        let font = runs.first().map(|run| run.font.clone());
+        let font = font.unwrap_or_else(|| TextStyle::default().font());
+        Ok(vec![WrappedLine {
+            shaped: self.shape(&line.text, &font, size, wrap.map(|width| width.0)),
+            color: line.color,
+        }])
     }
 
     /// Prepare a line. The font and color of the first run are used for all.
@@ -191,6 +222,9 @@ impl Shaper {
         builder.push_default(StyleProperty::FontWeight(parley::FontWeight::new(
             font.weight.0,
         )));
+        if font.style == FontStyle::Italic {
+            builder.push_default(StyleProperty::FontStyle(parley::FontStyle::Italic));
+        }
         let mut layout = builder.build(text);
         layout.break_all_lines(width);
         let mut stops = Vec::new();
@@ -251,7 +285,40 @@ impl ShapedLine {
         window: &mut Window,
         _cx: &mut App,
     ) -> anyhow::Result<()> {
-        paint(&self.shaped, origin, line_height, self.color, window);
+        let room = (TextAlign::Left, 0.0);
+        paint(&self.shaped, origin, line_height, self.color, room, window);
+        Ok(())
+    }
+}
+
+/// A text with its lines ready to be drawn.
+#[derive(Clone)]
+pub struct WrappedLine {
+    shaped: Rc<Shaped>,
+    color: Hsla,
+}
+
+impl WrappedLine {
+    /// The room it takes with lines of some height.
+    pub fn size(&self, line_height: Pixels) -> crate::Size<Pixels> {
+        size(
+            px(self.shaped.width),
+            line_height * self.shaped.lines() as f32,
+        )
+    }
+    /// Draw it from a point, with its lines at a side of an area.
+    pub fn paint(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        bounds: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> anyhow::Result<()> {
+        let width = bounds.map_or(self.shaped.width, |bounds| bounds.size.width.0);
+        let room = (align, width);
+        paint(&self.shaped, origin, line_height, self.color, room, window);
         Ok(())
     }
 }
@@ -261,19 +328,40 @@ fn paint(
     origin: Point<Pixels>,
     line_height: Pixels,
     color: Hsla,
+    (align, room): (TextAlign, f32),
     window: &mut Window,
 ) {
+    if window.opacity <= 0.0 {
+        return;
+    }
     let scale = f64::from(window.scale_factor());
-    let brush = vello::peniko::Color::from(crate::Rgba::from(color));
+    let brush = crate::paint::faded(color, window.opacity);
+    // Light letters on a dark background look thinner than they are, and small
+    // ones thinner than the system draws them. This makes up for it, always
+    // by the same part of a pixel.
+    let more = (0.07 + 0.07 * f64::from(color.l)) / scale;
+    let bold = vello::FontEmbolden::new(Diagonal2::new(more, more * 0.7));
+    // The box of the text starts on a whole pixel, as those around it do.
+    let start = (origin.y.0 * window.scale_factor()).round() / window.scale_factor();
     for (index, line) in shaped.layout.lines().enumerate() {
         let metrics = line.metrics();
-        let ascent = metrics.baseline - metrics.content_block_min_coord;
-        let height = metrics.content_block_max_coord - metrics.content_block_min_coord;
-        let top = origin.y.0 + index as f32 * line_height.0 + (line_height.0 - height) / 2.0;
+        // The layout only has these in whole pixels.
+        let (ascent, descent) = line.runs().fold((0.0_f32, 0.0_f32), |(up, down), run| {
+            let metrics = run.font_metrics();
+            (up.max(metrics.ascent), down.max(metrics.descent))
+        });
+        let top = start + index as f32 * line_height.0;
+        let baseline = top + (line_height.0 + ascent - descent) / 2.0;
         // Baselines on whole pixels, or the letters of a line would blur.
-        let baseline = (f64::from(top + ascent) * scale).floor();
-        let place =
-            Affine::translate((f64::from(origin.x.0) * scale, baseline)) * Affine::scale(scale);
+        let baseline = (f64::from(baseline) * scale).floor();
+        let free = room - metrics.advance;
+        let left = origin.x.0
+            + match align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => free / 2.0,
+                TextAlign::Right => free,
+            };
+        let place = Affine::translate((f64::from(left) * scale, baseline)) * Affine::scale(scale);
         for item in line.items() {
             let parley::PositionedLayoutItem::GlyphRun(glyphs) = item else {
                 continue;
@@ -290,6 +378,7 @@ fn paint(
                 .font_size(run.font_size())
                 .normalized_coords(&coords)
                 .hint(true)
+                .font_embolden(bold)
                 .transform(place)
                 .brush(brush)
                 .draw(
@@ -363,13 +452,14 @@ impl Element for TextElement {
         let (font, font_size, line, wraps) = (
             style.font(),
             style.font_size,
-            style.line_height().0,
+            style.text_line_height().0,
             style.wraps,
         );
         let layout = window.request_measured_layout(move |known, available| {
             let limit = known.width.or(match available.width {
                 taffy::AvailableSpace::Definite(width) => Some(width),
-                taffy::AvailableSpace::MinContent if wraps => Some(0.0),
+                // A text breaks when its container is narrow, but does not
+                // make it narrower.
                 _ => None,
             });
             let natural = system.shape(&text, &font, font_size, None);
@@ -421,7 +511,15 @@ impl Element for TextElement {
         }
         // The color may have changed since the layout, with the pointer.
         let color = window.text_style().color;
-        paint(&shaped, bounds.origin, style.line_height(), color, window);
+        let room = (style.text_align, width);
+        paint(
+            &shaped,
+            bounds.origin,
+            style.text_line_height(),
+            color,
+            room,
+            window,
+        );
     }
 }
 
