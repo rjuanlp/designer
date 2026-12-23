@@ -306,10 +306,18 @@ fn changed(before: &[u8], now: &[u8], width: usize) -> Option<[usize; 4]> {
     for line in top..=bottom {
         let from = line * row;
         let (old, new) = (&before[from..from + row], &now[from..from + row]);
-        let mut pairs = old.chunks_exact(PIXEL).zip(new.chunks_exact(PIXEL));
+        let mut pairs = old
+            .as_chunks::<PIXEL>()
+            .0
+            .iter()
+            .zip(new.as_chunks::<PIXEL>().0.iter());
         if let Some(at) = pairs.position(|(old, new)| old != new) {
             left = left.min(at);
-            let mut pairs = old.chunks_exact(PIXEL).zip(new.chunks_exact(PIXEL));
+            let mut pairs = old
+                .as_chunks::<PIXEL>()
+                .0
+                .iter()
+                .zip(new.as_chunks::<PIXEL>().0.iter());
             right = right.max(pairs.rposition(|(old, new)| old != new).unwrap_or(at));
         }
     }
@@ -526,7 +534,10 @@ impl Colors {
     /// surfaces stay exact.
     pub fn of(pictures: &[Vec<u8>], most: usize) -> Self {
         let mut counts: HashMap<[u8; 3], u64> = HashMap::new();
-        for pixel in pictures.iter().flat_map(|all| all.chunks_exact(PIXEL)) {
+        for pixel in pictures
+            .iter()
+            .flat_map(|all| all.as_chunks::<PIXEL>().0.iter())
+        {
             if pixel[3] >= 128 {
                 *counts.entry([pixel[0], pixel[1], pixel[2]]).or_default() += 1;
             }
@@ -829,7 +840,7 @@ mod tests {
         let mut all = Vec::new();
         while let Some(frame) = reader.read_next_frame().expect("frame") {
             let place = (frame.left as usize, frame.top as usize);
-            for (at, pixel) in frame.buffer.chunks_exact(4).enumerate() {
+            for (at, pixel) in frame.buffer.as_chunks::<4>().0.iter().enumerate() {
                 let x = place.0 + at % frame.width as usize;
                 let y = place.1 + at / frame.width as usize;
                 if pixel[3] > 0 {

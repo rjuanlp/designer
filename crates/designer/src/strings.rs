@@ -585,13 +585,13 @@ pub fn constant() -> &'static str {
     pick("Constante", "Constant")
 }
 pub fn ease_in() -> &'static str {
-    pick("Entrada suave", "Ease in")
+    curve_leave()
 }
 pub fn ease_out() -> &'static str {
-    pick("Salida suave", "Ease out")
+    curve_arrive()
 }
 pub fn ease_in_out() -> &'static str {
-    pick("Entrada/salida suave", "Ease in and out")
+    curve_soft()
 }
 pub fn ease_custom() -> &'static str {
     pick("Curva personalizada", "Custom curve")

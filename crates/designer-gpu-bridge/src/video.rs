@@ -131,11 +131,7 @@ impl Mp4 {
     /// When the file cannot be made, or this Windows has no encoder.
     pub fn new(path: &Path, size: (u32, u32), fps: u32, quality: f32) -> Result<Self, String> {
         let system = System::new().map_err(failed)?;
-        let writer = Self::open(path, size, fps, quality).map_err(failed);
-        let (writer, stream) = match writer {
-            Ok(made) => made,
-            Err(error) => return Err(error),
-        };
+        let (writer, stream) = Self::open(path, size, fps, quality).map_err(failed)?;
         Ok(Self {
             writer,
             stream,
@@ -234,7 +230,7 @@ impl Mp4 {
 fn to_nv12(pixels: &[u8], width: usize, to: &mut [u8]) {
     const HALF: i32 = 1 << 15;
     let (bright, tint) = to.split_at_mut(pixels.len() / 4);
-    for (pixel, bright) in pixels.chunks_exact(4).zip(bright) {
+    for (pixel, bright) in pixels.as_chunks::<4>().0.iter().zip(bright) {
         let [r, g, b] = [0, 1, 2].map(|at| i32::from(pixel[at]));
         *bright = (16 + ((11_966 * r + 40_254 * g + 4_064 * b + HALF) >> 16)) as u8;
     }
@@ -244,10 +240,10 @@ fn to_nv12(pixels: &[u8], width: usize, to: &mut [u8]) {
         .zip(tint.chunks_exact_mut(width))
     {
         let (above, below) = lines.split_at(row);
-        let blocks = above.chunks_exact(8).zip(below.chunks_exact(8));
-        for ((above, below), tint) in blocks.zip(tint.chunks_exact_mut(2)) {
+        let blocks = (above.as_chunks::<8>().0.iter()).zip(below.as_chunks::<8>().0);
+        for ((above, below), tint) in blocks.zip(tint.as_chunks_mut::<2>().0) {
             let [r, g, b] = [0, 1, 2].map(|at| {
-                let sum = |line: &[u8]| i32::from(line[at]) + i32::from(line[at + 4]);
+                let sum = |line: &[u8; 8]| i32::from(line[at]) + i32::from(line[at + 4]);
                 (sum(above) + sum(below) + 2) >> 2
             });
             tint[0] = (128 + ((-6_596 * r - 22_189 * g + 28_785 * b + HALF) >> 16)) as u8;

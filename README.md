@@ -30,8 +30,11 @@ What works today:
   the preview.
 - **Files:** save, open, recovery after an unexpected exit, and import of
   Figma `.fig` files, or structured JSON, with a report of what was lost.
-- **Interface:** three modes (design, animate, prototype), a movable tool bar
-  and ten color themes, each light and dark.
+- **Export:** PNG and SVG of a page or a layer, and animations as MP4 (Windows
+  only), GIF, APNG or single PNG frames.
+- **Interface:** three modes (design, animate, prototype); three arrangements
+  (at hand, clear and focus); floating panels, a quick wheel and a bar beside the
+  selection; and eighteen color themes, each light and dark.
 - **Agents:** an [MCP server](docs/mcp.md) that edits the open document or a
   file with the same undoable operations as the interface.
 
@@ -73,8 +76,7 @@ Development and testing have only been done on Windows 11.
 
 ## Scope
 
-There is no developer mode, code generation, cloud collaboration, animation
-export or writing of `.fig` files in scope. The application works offline;
+There is no developer mode, code generation, cloud collaboration or writing of `.fig` files in scope. The application works offline;
 it uses the network only when you browse or pick a font of the online catalog, or
 import a file with fonts you do not have.
 

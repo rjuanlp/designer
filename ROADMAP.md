@@ -11,7 +11,7 @@
 
 Next, in no fixed order and without promised dates: rotation,
 animated effects, drag reordering in auto layout, interactions from any state, tests on other GPUs, and a frozen
-`.dsg` format. No cloud, developer mode, code generation, animation export or
+`.dsg` format. No cloud, developer mode, code generation or
 writing of .fig files is planned. [Features](replica/features.csv) has the
 status in detail.
 
@@ -45,6 +45,8 @@ Wanted by the project owner; not scheduled.
   then it, its patch and the texture bridge can go. Not tried: a screen reader,
   input methods with lists of candidates, two screens with different scales and
   other computers.
+- **A prototype as one HTML file**, at the size it was designed, to send to someone.
+  Not to publish web sites.
 - **Faster start**, for example by keeping compiled GPU shaders on disk.
 
 ## History

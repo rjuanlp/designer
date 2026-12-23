@@ -7,7 +7,7 @@ use accesskit::{
 use designer_core::{Node, NodeId, Page, SharedNode};
 use designer_engine::{
     language::Language,
-    preferences::{Accent, PanelKind},
+    preferences::{Accent, Interface, PanelKind},
 };
 pub(crate) const A11Y_NAV_GROUP: u64 = 100;
 pub(crate) const A11Y_CONTENT_GROUP: u64 = 101;
@@ -133,6 +133,8 @@ pub(crate) const A11Y_CLOSE: u64 = 3062;
 pub(crate) const A11Y_IMPORT: u64 = 3063;
 /// Themes, in [`Accent::ALL`] order.
 pub(crate) const A11Y_ACCENT_BASE: u64 = 3070;
+/// Identity of the first arrangement of the interface in the settings window.
+pub(crate) const A11Y_INTERFACE_BASE: u64 = 3560;
 /// Tasks that start a document, in [`Screen::ALL`] order.
 pub(crate) const A11Y_TASK_BASE: u64 = 3090;
 /// Recent documents, most recent first.
@@ -187,6 +189,8 @@ pub(crate) struct A11ySnapshot<'a> {
     /// Whether that window can be closed: there is something behind it.
     pub(crate) can_close: bool,
     pub(crate) accent: Accent,
+    /// How the interface is arranged.
+    pub(crate) interface: Interface,
     /// Names of the recent documents.
     pub(crate) recent: Vec<String>,
     /// The workspaces and what they have, while they are offered.
@@ -250,6 +254,7 @@ impl A11ySnapshot<'_> {
             dialog,
             can_close,
             accent,
+            interface,
             recent,
             workspaces,
             projects,
@@ -284,6 +289,7 @@ impl A11ySnapshot<'_> {
             dialog,
             can_close,
             accent,
+            interface,
             recent,
             workspaces,
             projects,
@@ -321,6 +327,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         dialog,
         can_close,
         accent,
+        interface,
         recent,
         workspaces,
         projects,
@@ -766,6 +773,14 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                     Some(item == accent),
                 ));
             }
+            for (index, item) in Interface::ALL.into_iter().enumerate() {
+                controls.push((
+                    A11Y_INTERFACE_BASE + index as u64,
+                    strings::interface(item).0,
+                    true,
+                    Some(item == interface),
+                ));
+            }
         }
     }
     if dialog.is_some() {
@@ -1191,7 +1206,13 @@ mod tests {
             ),
             (
                 window(Dialog::Settings),
-                vec![A11Y_THEME, A11Y_LANGUAGE_BASE, A11Y_ACCENT_BASE, A11Y_CLOSE],
+                vec![
+                    A11Y_THEME,
+                    A11Y_LANGUAGE_BASE,
+                    A11Y_ACCENT_BASE,
+                    A11Y_INTERFACE_BASE,
+                    A11Y_CLOSE,
+                ],
             ),
         ];
         for (state, ids) in expected {
@@ -1385,6 +1406,8 @@ mod tests {
             A11Y_PANEL_BASE..A11Y_PANEL_LAST + 1,
             A11Y_PROPERTY_BASE..A11Y_PROPERTY_BASE + 11,
             A11Y_ACCENT_BASE..A11Y_ACCENT_BASE + Accent::ALL.len() as u64,
+            A11Y_INTERFACE_BASE..A11Y_INTERFACE_BASE + Interface::ALL.len() as u64,
+            A11Y_FILM_BASE..A11Y_FILM_LAST + 1,
             A11Y_TASK_BASE..A11Y_TASK_BASE + Screen::ALL.len() as u64,
             A11Y_RECENT_BASE..A11Y_RECENT_BASE + designer_engine::preferences::MAX_RECENT as u64,
         ] {
@@ -1402,6 +1425,7 @@ mod tests {
             dialog: None,
             can_close: true,
             accent: Accent::Plum,
+            interface: Interface::Clear,
             recent: vec!["Tienda".into()],
             workspaces: Vec::new(),
             projects: vec![(1, "Percha".into(), true), (4, "Tienda".into(), false)],
@@ -1477,15 +1501,15 @@ mod tests {
         let recent = tree.nodes.iter().find(|(n, _)| n.0 == A11Y_RECENT_BASE);
         assert_eq!(recent.expect("recent").1.label(), Some("Tienda"));
         let tree = build_accessibility_tree(window(Dialog::Settings));
-        let chosen = tree
-            .nodes
-            .iter()
-            .filter(|(id, node)| {
-                (A11Y_ACCENT_BASE..A11Y_ACCENT_BASE + Accent::ALL.len() as u64).contains(&id.0)
+        let chosen = |base: u64, len: usize| -> Vec<u64> {
+            let nodes = tree.nodes.iter().filter(|(id, node)| {
+                (base..base + len as u64).contains(&id.0)
                     && node.toggled() == Some(accesskit::Toggled::True)
-            })
-            .count();
-        assert_eq!(chosen, 1);
+            });
+            nodes.map(|(id, _)| id.0 - base).collect()
+        };
+        assert_eq!(chosen(A11Y_ACCENT_BASE, Accent::ALL.len()).len(), 1);
+        assert_eq!(chosen(A11Y_INTERFACE_BASE, Interface::ALL.len()), [1]);
     }
 
     #[test]

@@ -887,11 +887,8 @@ impl Shell {
         let offset = timing.map_or(0, |(offset, _, _)| offset);
         let duration = timing.map_or(page.animation.duration_ms, |(_, duration, _)| duration);
         let lines = track_lines(page, sequence, self.selection, self.animation.channel);
-        let shown = if self.animation.preview {
-            time as f32 / duration.max(1) as f32
-        } else {
-            0.0
-        };
+        // Where a key would go, whether that moment is seen or not.
+        let shown = time as f32 / duration.max(1) as f32;
         let ticks = ticks(duration);
 
         let transport = self.transport(page, time, duration, wide, palette, cx);

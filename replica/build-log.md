@@ -1331,3 +1331,42 @@ files are taken has a test) and the flight of the window to its tab, which is to
 short for the screenshots.
 
 Final check: `verify.ps1 -Gpu` with both engines, 614 passed, 0 failed, 14 ignored.
+
+## 2026-12-23: the design area, and animations that can be exported
+
+By Claude, on `claude/design-area`, from the approved pages of
+`propuestas/zona-de-disenar-3.dsg`: eight more themes, the button that keeps proportions,
+saved gradients and presets (schema 10), floating panels by mode that dock in the
+properties, the quick wheel with its editor, the clear and focus arrangements, the bar
+beside the selection, and animations as MP4, GIF, APNG and PNG frames. Tried in the app,
+own engine, with a data folder for tests:
+
+- the three arrangements in the three modes, in light and dark, and the window at 760 px;
+  the arrangement is kept after closing and opening;
+- the bar: durations, curves, what starts an interaction and its preview;
+- the four formats, a part of the time, one layer, 1080 and 4K. Read back: GIF of 50
+  frames, APNG of 120 with transparency, 91 numbered PNGs, and the MP4 decoded by Windows.
+  The size told before was 98 KB for a file of 91, 56 for 57 and 720 for 840;
+- an export stopped in the middle leaves nothing in the folder.
+
+Found and fixed there: editing the base, the time label said 2000 at the place of 0;
+dark texts could not be read in the miniatures of focus; its notes went under the
+properties; and a curve had two names. The arrangements were not told to screen readers.
+
+`--benchmark` with 10,000 layers and 200 frames, one run each, the version before and this
+one, median and p99 in ms: everything 19.91, 21.33 and 20.48, 21.93; 50 % 7.02, 8.11 and
+7.04, 7.83; 100 % 7.01, 7.90 and 7.03, 7.98; 400 % 7.01, 8.27 and 6.93, 8.56.
+
+Memory with the sample open: 170 MB in use and 660 private before, 169 and 658 now; 188
+and 673 in focus. Exporting MP4 in 4K (2778 x 2160) reached 1,448 MB in use and stayed at
+345. The Windows encoder by itself takes about 1,050 MB at that size, the same with 40,
+120 or 240 frames.
+
+Not tried by hand: the wheel after restarting, own curves, the panels of images and styles
+with real content, the history with many steps, and a screen reader. The buttons of the
+wheel and of the bar are not in the accessibility tree; what they do is, elsewhere.
+
+`verify.ps1 -Gpu` with both engines: exit 0, 683 passed, 0 failed, 16 ignored (the
+ignored ones run apart with the card). The run before it hung: six tests opened the card
+at once and the NVIDIA driver locked up, seen in the stacks. They now go one at a time.
+The application opens it with Direct3D only and was not affected.

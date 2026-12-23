@@ -61,11 +61,12 @@ struct Note {
 }
 
 /// Where the notes go: for each one its corner and whether it is at the
-/// right. `points` are what they are about.
+/// right. `points` are what they are about and `limit` is where something
+/// else begins at the right.
 fn arrange(
     points: &[(f32, f32)],
     piece: ((f32, f32), (f32, f32)),
-    canvas: (f32, f32),
+    limit: f32,
 ) -> Vec<Option<((f32, f32), bool)>> {
     let ((left, top), (width, height)) = piece;
     let center = left + width / 2.0;
@@ -91,7 +92,10 @@ fn arrange(
         let x = if side == 0 {
             (left - AWAY - NOTE.0).max(EDGE)
         } else {
-            (left + width + AWAY).min(canvas.0 - NOTE.0 - EDGE)
+            // Never on the piece, even if something covers a part of it.
+            (left + width + AWAY)
+                .min(limit - NOTE.0 - EDGE)
+                .max(left + width + metrics::SPACE_XS)
         };
         let all = notes.len() as f32 * (NOTE.1 + NOTE_GAP) - NOTE_GAP;
         let mut y = (top + height / 2.0 - all / 2.0).max(EDGE);
@@ -441,12 +445,17 @@ impl Shell {
         let over = [0.0, EDGE + PATH, 0.0, bottom + below];
         self.canvas.borrow_mut().set_stage(over);
         let shown = page.zip(self.focused.node);
-        let notes = shown
-            .filter(|_| self.drag.is_none() && !self.editing_text())
-            .map(|(page, id)| self.notes_view(page, id, origin, size, palette, cx))
-            .unwrap_or_default();
         let open = self.focused.properties || self.wants_properties();
         let inspector = self.panel_size(panels::Panel::Inspector, window);
+        let free = if open {
+            size.0 - EDGE - inspector
+        } else {
+            size.0
+        };
+        let notes = shown
+            .filter(|_| self.drag.is_none() && !self.editing_text())
+            .map(|(page, id)| self.notes_view(page, id, origin, (size.0, free), palette, cx))
+            .unwrap_or_default();
         let room = size.1 - 2.0 * EDGE - 44.0 - metrics::SPACE_M - bottom;
         if !open {
             self.no_properties_area();
@@ -620,12 +629,13 @@ impl Shell {
     }
 
     /// The notes around the piece, with a line from each to what it is about.
+    /// `width` is that of the canvas, and how much of it no panel covers.
     fn notes_view(
         &self,
         page: &Page,
         id: NodeId,
         origin: (f32, f32),
-        size: (f32, f32),
+        width: (f32, f32),
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -645,7 +655,7 @@ impl Shell {
         };
         let piece = (from, (to.0 - from.0, to.1 - from.1));
         // Looked at from so near, or so far, that they would be on top of it.
-        if piece.1.0 > size.0 - 2.0 * (NOTE.0 + EDGE) {
+        if piece.1.0 > width.0 - 2.0 * (NOTE.0 + EDGE) {
             return Vec::new();
         }
         let notes: Vec<(Note, (f32, f32))> = notes(page, id, self.screen)
@@ -653,7 +663,7 @@ impl Shell {
             .filter_map(|note| place(note.at).map(|at| (note, at)))
             .collect();
         let points: Vec<(f32, f32)> = notes.iter().map(|(_, at)| *at).collect();
-        let places = arrange(&points, piece, size);
+        let places = arrange(&points, piece, width.1);
         let (_, seen) = self.arrival();
         let accent = palette.accent;
         let lines: Vec<((f32, f32), (f32, f32))> = (places.iter().zip(&points))
@@ -756,7 +766,11 @@ impl Shell {
         let tiles = nodes.iter().map(|node| {
             let id = node.id;
             let chosen = self.focused.node == Some(id);
-            let (sample, _) = self.node_sample(node, f64::from(MINI.0 / MINI.1), page.background);
+            let (sample, _) = self.node_sample(
+                node,
+                f64::from(MINI.0 / MINI.1),
+                behind(node, page.background),
+            );
             let accent = palette.accent;
             div()
                 .id(("sibling", id.0))
@@ -838,7 +852,7 @@ impl Shell {
                 .child(self.properties_area());
         };
         let aspect = f64::from((width - 2.0 * metrics::SPACE_M) / 84.0);
-        let (sample, region) = self.node_sample(node, aspect, page.background);
+        let (sample, region) = self.node_sample(node, aspect, behind(node, page.background));
         // Where what is selected is in the miniature.
         let mark = self.focused.inner.and_then(|id| {
             let inner = absolute_bounds(page, id)?;
@@ -984,6 +998,28 @@ fn find(nodes: &[SharedNode], id: NodeId) -> Option<&SharedNode> {
     })
 }
 
+/// What goes behind the miniature of a node: the color of the page, unless
+/// it is a text that could not be read there.
+fn behind(node: &Node, page: Color) -> Color {
+    let NodeKind::Text { .. } = node.kind else {
+        return page;
+    };
+    let light = |color: Color| {
+        crate::theme::luminance(u32::from_be_bytes([0, color.r, color.g, color.b])) + 0.05
+    };
+    let Some(ink) = node.fill.map(light) else {
+        return page;
+    };
+    let paper = light(page);
+    if ink.max(paper) / ink.min(paper) >= 2.0 {
+        page
+    } else if ink > 0.4 {
+        Color::rgb(30, 31, 36)
+    } else {
+        Color::rgb(250, 250, 252)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1001,7 +1037,15 @@ mod tests {
             (560.0, 305.0),
             (680.0, 320.0),
         ];
-        let places = arrange(&points, piece, (1100.0, 700.0));
+        let places = arrange(&points, piece, 1100.0);
+        let right = |limit| {
+            let places = arrange(&points, piece, limit);
+            let mut right = places.iter().flatten().filter(|(_, right)| *right);
+            right.next().expect("a note at the right").0.0
+        };
+        // A panel moves them nearer, but not over the piece.
+        assert_eq!(right(860.0), 860.0 - NOTE.0 - EDGE);
+        assert!(right(860.0) < right(1100.0) && right(720.0) > 700.0);
         // Six fit; the one nearest to the middle that finds none goes without.
         assert_eq!(places.iter().flatten().count(), 6);
         for (index, a) in places.iter().enumerate() {
@@ -1051,5 +1095,25 @@ mod tests {
             siblings(page, None).len(),
             page.nodes.iter().filter(|node| node.visible).count()
         );
+    }
+
+    #[test]
+    fn texts_are_read_in_their_miniatures() {
+        let document = designer_core::sample_document();
+        let mut waiting: Vec<_> = document.pages[0].nodes.clone();
+        let mut text = loop {
+            let node = waiting.pop().expect("a text");
+            if matches!(node.kind, NodeKind::Text { .. }) {
+                break Node::clone(&node);
+            }
+            waiting.extend(node.children.iter().cloned());
+        };
+        let (dark, light) = (Color::rgb(30, 31, 36), Color::rgb(250, 250, 252));
+        text.fill = Some(Color::rgb(20, 20, 20));
+        assert_eq!((behind(&text, dark), behind(&text, light)), (light, light));
+        text.fill = Some(Color::rgb(255, 255, 255));
+        assert_eq!((behind(&text, dark), behind(&text, light)), (dark, dark));
+        text.kind = NodeKind::Ellipse;
+        assert_eq!(behind(&text, light), light);
     }
 }

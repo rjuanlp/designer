@@ -61,7 +61,7 @@ use designer_engine::{
     dsg,
     import::{self, ImportResult},
     language::Language,
-    preferences::{Accent, PanelKind, ToolbarPlace},
+    preferences::{Accent, Interface, PanelKind, ToolbarPlace},
     recovery::{AutosaveClock, Orphan, RecoveryStore},
 };
 use designer_render::document::hit_test;
@@ -339,7 +339,7 @@ pub struct Shell {
     /// The wheel of the right button.
     wheel: wheel_view::WheelState,
     /// How the window is arranged.
-    interface: designer_engine::preferences::Interface,
+    interface: Interface,
     /// Whether its quick choice is open.
     interface_menu: bool,
     /// When it was last changed.
@@ -1121,6 +1121,9 @@ impl Shell {
         } else if let Some(index) = within(A11Y_ACCENT_BASE, Accent::ALL.len()) {
             self.set_accent(Accent::ALL[index], cx);
             self.save_preferences(window);
+        } else if let Some(index) = within(A11Y_INTERFACE_BASE, Interface::ALL.len()) {
+            self.a11y_focus = A11yNodeId(target);
+            self.choose_interface(Interface::ALL[index], cx);
         } else if let Some(index) = within(A11Y_TASK_BASE, Screen::ALL.len()) {
             self.begin(Pending::Task(Screen::ALL[index]), window, cx);
         } else if target == A11Y_WORKSPACE_NEW {
@@ -1177,6 +1180,7 @@ impl Shell {
             can_close: self.can_close_dialog(),
             export: (self.dialog == Some(Dialog::Export)).then(|| self.export_told()),
             accent: self.accent,
+            interface: self.interface,
             workspaces: if self.dialog == Some(Dialog::Documents) {
                 let cards = self.workspace_cards();
                 (cards.iter().take(MAX_WORKSPACES))
