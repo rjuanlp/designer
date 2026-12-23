@@ -1010,12 +1010,22 @@ impl Shell {
             view.update(cx, |view, _| view.sync(value, palette));
             return;
         }
-        let shell = cx.weak_entity();
+        let (shell, leaving) = (cx.weak_entity(), cx.weak_entity());
         let view = cx.new(|cx| {
             FieldView::new(value, palette, window, cx, move |text, _, cx| {
                 shell
                     .update(cx, |this, cx| this.commit_canvas_color(page, &text, cx))
                     .unwrap_or(text)
+            })
+            .with_leave(move |window, cx| {
+                leaving
+                    .update(cx, |this, cx| {
+                        window.focus(&this.focus);
+                        this.page_card = false;
+                        this.show_focus_properties(false);
+                        cx.notify();
+                    })
+                    .ok();
             })
             .with_inset(LABEL_LEFT + metrics::SWATCH + metrics::SPACE_XS)
         });

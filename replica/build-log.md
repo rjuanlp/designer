@@ -1398,3 +1398,27 @@ layers, and a drop inside a selected frame. The columns, the search and which la
 the panel are not in the accessibility tree.
 
 `verify.ps1 -Gpu` with both engines: exit 0, 689 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: a report when it closes because of an error
+
+By Claude, on `claude/design-area`. Juan's window closed by itself while an animation
+played and nothing said why. Each instance now keeps the last things it did in
+`<data>/errors`; an error adds its message, file, line and stack; and the next start tells
+of it, with a button that opens the report. Nothing is sent anywhere. The last 20 are kept,
+without names of documents (an error of its own may name a file).
+
+Tried in the app, own engine: an error put on purpose in the play button, only in a test
+build, closed it with code 101, and Windows recorded nothing, as in Juan's case. Its
+report had the line of the code and «Animate, playing». A forced end is told as «did not
+close properly»; a normal close leaves nothing. The cause of Juan's close is still unknown.
+
+«Color del lienzo» is also in the menu of the empty canvas. In focus it did not open the
+properties, and in clear its panel could not be closed: Esc and a press on the canvas do.
+
+Playing two animations for one or two minutes, memory grew 10 to 15 MB a minute (from 696
+to 720 and from 715 to 741 private). Not explained yet.
+
+Not tried by hand: the button that opens the report, and an instance that was running
+when the computer went off (it has a test).
+
+`verify.ps1 -Gpu` with both engines: exit 0, 693 passed, 0 failed, 16 ignored.

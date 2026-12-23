@@ -64,6 +64,8 @@ mod canvas;
 #[cfg(windows)]
 mod canvas_layers;
 #[cfg(windows)]
+mod crash;
+#[cfg(windows)]
 mod engine;
 #[cfg(windows)]
 mod image_insert;
@@ -321,6 +323,10 @@ mod app {
         fn log(&self, record: &log::Record<'_>) {
             if self.enabled(record.metadata()) {
                 eprintln!("[{}] {}", record.level(), record.args());
+                // What other programs leave to Vulkan, which is not used, is no news.
+                if !record.target().starts_with("wgpu_hal::vulkan") {
+                    crate::crash::warned(format!("[{}] {}", record.level(), record.args()));
+                }
             }
         }
 
@@ -465,7 +471,12 @@ fn main() -> std::process::ExitCode {
     };
     #[cfg(windows)]
     if !(options.can_join() && bridge::ask_running(options.open.as_deref())) {
+        // Notes would be part of what a benchmark measures.
+        if options.benchmark.is_none() {
+            crash::watch();
+        }
         app::run(options);
+        crash::finish();
     }
     #[cfg(not(windows))]
     {

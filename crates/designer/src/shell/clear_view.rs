@@ -10,7 +10,7 @@ const EDGE: f32 = metrics::FLOAT_MARGIN;
 /// Height of the cards at the top.
 pub(super) const CARD: f32 = 44.0;
 /// Where the panels begin.
-const UNDER: f32 = EDGE + CARD + EDGE;
+pub(super) const UNDER: f32 = EDGE + CARD + EDGE;
 /// Size of a miniature, and of its tile.
 pub(super) const MINI: (f32, f32) = (52.0, 34.0);
 const TILE: (f32, f32) = (60.0, 58.0);

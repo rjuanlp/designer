@@ -833,6 +833,11 @@ impl Shell {
             )
     }
 
+    /// Open or close the properties, that this arrangement keeps closed.
+    pub(super) fn show_focus_properties(&mut self, open: bool) {
+        self.focused.properties = open;
+    }
+
     /// The piece and what it has inside, each with its properties when it is
     /// pressed.
     fn focus_properties(

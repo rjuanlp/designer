@@ -35,6 +35,39 @@ pub fn cursor_position() -> Option<(i32, i32)> {
     read.is_ok().then_some((at.x, at.y))
 }
 
+/// Memory only this program uses, in bytes, as Windows counts it.
+pub fn memory_in_use() -> Option<u64> {
+    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    // SAFETY: the handle of the current process needs no closing, and
+    // `counters` is alive and as large as `size` for the whole call.
+    let read = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) };
+    read.as_bool().then_some(counters.PagefileUsage as u64)
+}
+
+/// Time since the computer started.
+pub fn uptime() -> std::time::Duration {
+    // SAFETY: GetTickCount64 takes nothing and always answers.
+    let elapsed = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    std::time::Duration::from_millis(elapsed)
+}
+
+/// The time on the clock of the user: year, month, day, hour, minute and second.
+pub fn local_time() -> [u16; 6] {
+    // SAFETY: GetLocalTime takes nothing and always answers.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    [
+        now.wYear,
+        now.wMonth,
+        now.wDay,
+        now.wHour,
+        now.wMinute,
+        now.wSecond,
+    ]
+}
+
 /// Characters that programs write without a key, such as those of the panel of
 /// emojis. The long ones come in two halves, each as a key of its own.
 #[cfg(feature = "winit")]

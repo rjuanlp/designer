@@ -894,7 +894,7 @@ impl Shell {
         Some(
             div()
                 .absolute()
-                .top(px(20.0))
+                .top(px(self.notice_top()))
                 .left(px(
                     (room - width) / 2.0 + motion::OPEN_DISTANCE * (shown - 1.0)
                 ))

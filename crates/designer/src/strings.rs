@@ -2661,6 +2661,34 @@ pub fn interface_title() -> &'static str {
 pub fn back() -> &'static str {
     pick("Volver", "Back")
 }
+pub fn closed_badly(known: bool) -> &'static str {
+    if known {
+        pick(
+            "Designer se cerró por un error la última vez",
+            "Designer closed because of an error last time",
+        )
+    } else {
+        pick(
+            "Designer no se cerró bien la última vez",
+            "Designer did not close properly last time",
+        )
+    }
+}
+pub fn report_kept() -> &'static str {
+    pick(
+        "Hay un informe guardado en este equipo.",
+        "There is a report kept on this computer.",
+    )
+}
+pub fn see_report() -> &'static str {
+    pick("Ver el informe", "See the report")
+}
+pub fn closed_without_reason() -> &'static str {
+    pick(
+        "Se cerró sin decir por qué: pudo ser Windows, el controlador de la tarjeta gráfica o que alguien lo cerró a la fuerza.",
+        "It closed without saying why: it may have been Windows, the graphics driver, or someone who forced it to close.",
+    )
+}
 pub fn search_page() -> &'static str {
     pick("Buscar página", "Find a page")
 }

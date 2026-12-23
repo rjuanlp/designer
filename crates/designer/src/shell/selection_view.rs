@@ -96,6 +96,7 @@ enum Command {
     Fold(bool),
     FoldAll,
     UnfoldAll,
+    CanvasColor,
     SelectAll,
     Fit,
     AutoLayout,
@@ -982,6 +983,7 @@ impl Shell {
             return vec![
                 vec![Command::Paste],
                 vec![Command::SelectAll, Command::Fit],
+                vec![Command::CanvasColor],
                 vec![Command::Export],
             ];
         };
@@ -1064,6 +1066,7 @@ impl Shell {
             Command::Fold(false) => (Icon::ChevronDown, strings::unfold_layer(), ""),
             Command::FoldAll => (Icon::FoldAll, strings::fold_all(), ""),
             Command::UnfoldAll => (Icon::UnfoldAll, strings::unfold_all(), ""),
+            Command::CanvasColor => (Icon::FillAdd, strings::canvas_color(), ""),
             Command::SelectAll => (Icon::Shapes, strings::select_all(), "Ctrl+A"),
             Command::Fit => (Icon::ZoomFit, strings::zoom_fit(), "Ctrl+0"),
             Command::AutoLayout if auto => (
@@ -1083,6 +1086,7 @@ impl Shell {
             window.focus(&self.focus);
         }
         match command {
+            Command::CanvasColor => return self.edit_canvas_color(window, cx),
             Command::SelectAll => return self.select_all(&SelectAll, window, cx),
             Command::Fit => return self.zoom_fit(&ZoomFit, window, cx),
             Command::Copy => {

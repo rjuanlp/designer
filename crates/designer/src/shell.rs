@@ -8,6 +8,7 @@ mod clear_view;
 mod clipboard_view;
 mod color_view;
 mod component_view;
+mod crash_view;
 mod dialogs;
 mod effects_view;
 mod export_view;
@@ -345,6 +346,8 @@ pub struct Shell {
     interface_menu: bool,
     /// When it was last changed.
     interface_since: Option<Instant>,
+    /// The notice that it closed badly the last time.
+    crash: Option<crash_view::CrashNotice>,
     /// The panel with all the pages, while it is open.
     all_pages: Option<all_pages::AllPages>,
     /// The miniatures of the pages, and the page they were last moved to.
@@ -655,6 +658,10 @@ impl Shell {
             interface: preferences.preferences.interface,
             interface_menu: false,
             interface_since: None,
+            crash: (first && options.benchmark.is_none())
+                .then(crate::crash::left)
+                .flatten()
+                .map(crash_view::CrashNotice::new),
             all_pages: None,
             strip_scroll: gpui::ScrollHandle::new(),
             strip_page: Cell::new(None),
@@ -765,6 +772,7 @@ impl Shell {
                         this.autosave_projects(window, cx);
                         this.keep_workspace(window);
                         this.rest_exporter(cx);
+                        this.note_doing();
                     })
                     .is_err()
                 {
@@ -2026,6 +2034,7 @@ impl Shell {
         }
         self.status = None;
         self.preview = None;
+        self.page_card = false;
         if self.path_down(point, event.click_count, cx) {
             return;
         }
@@ -2534,6 +2543,7 @@ impl Shell {
             self.drag = None;
             self.preview = None;
             self.animation.toggle_play(Instant::now(), duration);
+            self.note_doing();
             self.redraw(cx);
         }
     }
@@ -3205,7 +3215,10 @@ impl Shell {
                     .children(self.floating(inside, stage, palette, cx))
                     // Its lists open over the tools.
                     .children(list)
-                    .children(self.font_notice(stage.0, palette, cx)),
+                    .children(
+                        (self.font_notice(stage.0, palette, cx))
+                            .or_else(|| self.crash_notice(stage.0, palette, cx)),
+                    ),
             )
     }
 
@@ -3547,6 +3560,7 @@ impl Render for Shell {
             self.wheel_moving(),
             self.interface_moving(),
             self.all_pages_moving(),
+            self.crash_moving(),
             self.focus_moving(window),
             self.beside_moving(window),
         ];

@@ -11,6 +11,7 @@
 //! revision-checked session protocol used by the Windows GUI/MCP IPC.
 
 pub mod bridge;
+pub mod crash;
 pub mod dsg;
 pub mod export;
 mod figma_fig;
