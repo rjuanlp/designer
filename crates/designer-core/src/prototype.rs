@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Color, Node, NodeId, Page, Rect,
+    Color, Node, NodeId, Page, Rect, SharedNode,
     animation::{Easing, MAX_DURATION_MS},
 };
 
@@ -281,7 +281,7 @@ pub fn interpolate_prototype_pages(
         return None;
     }
     for (target, source) in page.nodes.iter_mut().zip(&to.nodes) {
-        if !interpolate_node(target, source, progress) {
+        if !target.is_same(source) && !interpolate_node(target, source, progress) {
             return None;
         }
     }
@@ -359,15 +359,25 @@ fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {
         target.visible = source.visible;
     }
     for (target_child, source_child) in target.children.iter_mut().zip(&source.children) {
-        if !interpolate_node(target_child, source_child, progress) {
+        if !target_child.is_same(source_child)
+            && !interpolate_node(target_child, source_child, progress)
+        {
             return false;
         }
     }
     true
 }
 
-/// Apply and take out the changes of these nodes, in one walk of the tree.
-fn apply_overrides(nodes: &mut [Node], changes: &mut HashMap<NodeId, &NodeOverride>) {
+/// Whether some of these layers, or of those inside, has a change.
+fn holds(nodes: &[SharedNode], changes: &HashMap<NodeId, &NodeOverride>) -> bool {
+    nodes
+        .iter()
+        .any(|node| changes.contains_key(&node.id) || holds(&node.children, changes))
+}
+
+/// Apply and take out the changes of these nodes. Only the changed ones and
+/// those that contain them are written, so the rest stays shared.
+fn apply_overrides(nodes: &mut [SharedNode], changes: &mut HashMap<NodeId, &NodeOverride>) {
     for node in nodes {
         if changes.is_empty() {
             return;
@@ -375,7 +385,9 @@ fn apply_overrides(nodes: &mut [Node], changes: &mut HashMap<NodeId, &NodeOverri
         if let Some(change) = changes.remove(&node.id) {
             apply_override(node, change);
         }
-        apply_overrides(&mut node.children, changes);
+        if holds(&node.children, changes) {
+            apply_overrides(&mut node.children, changes);
+        }
     }
 }
 
@@ -481,7 +493,7 @@ mod tests {
             id: PageId(1),
             name: "page".to_owned(),
             background: Color::rgb(0, 0, 0),
-            nodes: vec![Node {
+            nodes: vec![SharedNode::from(Node {
                 stroke: None,
                 id: NodeId(1),
                 name: "button".to_owned(),
@@ -497,7 +509,7 @@ mod tests {
                 component: None,
                 layout: Default::default(),
                 children: Vec::new(),
-            }],
+            })],
             animation: Animation::default(),
             prototype,
         }
@@ -566,7 +578,7 @@ mod tests {
     fn interpolation_rejects_pages_with_different_tree_shapes() {
         let from = page();
         let mut to = from.clone();
-        to.nodes.push(Node {
+        to.nodes.push(SharedNode::from(Node {
             stroke: None,
             id: NodeId(2),
             name: "extra".to_owned(),
@@ -582,7 +594,7 @@ mod tests {
             component: None,
             layout: Default::default(),
             children: Vec::new(),
-        });
+        }));
         assert!(interpolate_prototype_pages(&from, &to, 0.5, Easing::Linear).is_none());
     }
 

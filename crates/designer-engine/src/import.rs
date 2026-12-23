@@ -12,7 +12,7 @@ use std::{
 
 use designer_core::{
     Color, Document, MAX_NAME_CHARS, MAX_TEXT_CHARS, ModelError, Node, NodeId, NodeKind, Page,
-    PageId, Rect,
+    PageId, Rect, SharedNode,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -458,7 +458,7 @@ impl ImportContext {
         source_nodes: &[Value],
         parent_origin: (f64, f64),
         parent_path: &str,
-    ) -> Result<Vec<Node>, ImportError> {
+    ) -> Result<Vec<SharedNode>, ImportError> {
         source_nodes
             .iter()
             .enumerate()
@@ -480,6 +480,7 @@ impl ImportContext {
                 }
                 let source_path = limited_path(parent_path, &name);
                 self.node(source, parent_origin, &source_path, source_id, name)
+                    .map(SharedNode::from)
             })
             .collect()
     }
@@ -947,7 +948,7 @@ impl ImportContext {
             self.added.push((picture, format!("{own_id}{PICTURE_ID}")));
             children.insert(
                 0,
-                Node {
+                SharedNode::from(Node {
                     id: picture,
                     name: pick("Imagen de fondo", "Background picture").to_owned(),
                     kind,
@@ -968,7 +969,7 @@ impl ImportContext {
                     component: None,
                     styles: Default::default(),
                     children: Vec::new(),
-                },
+                }),
             );
         }
         let group = matches!(kind, NodeKind::Group);
@@ -1783,10 +1784,11 @@ impl ImportContext {
             .collect();
         // Variant properties from names inside sets.
         for page in &mut document.pages {
-            fn sets(nodes: &mut [Node]) {
+            fn sets(nodes: &mut [SharedNode]) {
                 for node in nodes {
                     if matches!(node.component, Some(ComponentRole::Set)) {
                         for child in &mut node.children {
+                            let child = &mut **child;
                             if let (Some(ComponentRole::Main { properties }), Some(parsed)) =
                                 (&mut child.component, variant_properties(&child.name))
                             {
@@ -1800,9 +1802,9 @@ impl ImportContext {
             sets(&mut page.nodes);
         }
         // Mains by id, to compare instance layers against.
-        let mut mains: HashMap<NodeId, Node> = HashMap::new();
+        let mut mains: HashMap<NodeId, SharedNode> = HashMap::new();
         for page in &document.pages {
-            fn collect(nodes: &[Node], out: &mut HashMap<NodeId, Node>) {
+            fn collect(nodes: &[SharedNode], out: &mut HashMap<NodeId, SharedNode>) {
                 for node in nodes {
                     if matches!(node.component, Some(ComponentRole::Main { .. })) {
                         out.insert(node.id, node.clone());
@@ -1860,7 +1862,7 @@ impl ImportContext {
             };
             let overridden = links.link(node, main_node, None);
             node.component = Some(ComponentRole::Instance { main, overridden });
-            fn mark(nodes: &[Node], inside: &mut HashSet<NodeId>) {
+            fn mark(nodes: &[SharedNode], inside: &mut HashSet<NodeId>) {
                 for node in nodes {
                     inside.insert(node.id);
                     mark(&node.children, inside);
@@ -2053,7 +2055,7 @@ impl Links<'_> {
             }
         } else {
             // Such as another icon in place of the main's: it stays as it is.
-            fn unlink(nodes: &mut [Node]) {
+            fn unlink(nodes: &mut [SharedNode]) {
                 for node in nodes {
                     node.component = None;
                     unlink(&mut node.children);

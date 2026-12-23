@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The undo history shares the layers that did not change: 200 edits of a page of
+  10,000 layers take 23 MB instead of 853.
 - Pages with many large pictures draw all of them, without the pause when they
   open and with half the memory. Each is read apart, at the size it is seen, and
   only the blocks in view go to the graphics card. Close up it is as sharp as

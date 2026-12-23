@@ -704,7 +704,7 @@ impl Shell {
         self.redraw(cx);
     }
     /// What a field shows: its value, unless the selected layers differ.
-    fn shown_value(&self, field: Field, nodes: &[Node]) -> String {
+    fn shown_value(&self, field: Field, nodes: &[SharedNode]) -> String {
         let mut values = nodes
             .iter()
             .filter(|node| field.available(node))
@@ -717,11 +717,11 @@ impl Shell {
         }
     }
     /// The layers of a target with the values shown.
-    fn effective_nodes(&self, target: &Target) -> Vec<Node> {
+    fn effective_nodes(&self, target: &Target) -> Vec<SharedNode> {
         target
             .nodes
             .iter()
-            .filter_map(|id| self.effective_node(*id))
+            .filter_map(|id| self.effective_node(*id).map(SharedNode::from))
             .collect()
     }
     pub(super) fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {

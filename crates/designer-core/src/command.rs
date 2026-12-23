@@ -9,9 +9,10 @@ use std::{error::Error, fmt};
 
 use serde::{Deserialize, Serialize};
 
+use crate::model::place_mut;
 use crate::{
     Color, ComponentRole, Document, Easing, Keyframe, ModelError, MorphKeyframe, Node, NodeId,
-    NodeKind, PageId, PathData, Property, Prototype, Rect, Sequence, SequenceId,
+    NodeKind, PageId, PathData, Property, Prototype, Rect, Sequence, SequenceId, SharedNode,
 };
 
 /// Most operations one transaction may contain.
@@ -768,24 +769,18 @@ fn collect_ids(node: &Node, ids: &mut Vec<NodeId>) {
 }
 
 /// Remove a node from a list or from any descendant list.
-fn remove(nodes: &mut Vec<Node>, id: NodeId) -> Option<Node> {
-    if let Some(index) = nodes.iter().position(|node| node.id == id) {
-        return Some(nodes.remove(index));
-    }
-    nodes
-        .iter_mut()
-        .find_map(|node| remove(&mut node.children, id))
+fn remove(nodes: &mut Vec<SharedNode>, id: NodeId) -> Option<SharedNode> {
+    let (list, index) = place_mut(nodes, id)?;
+    Some(list.remove(index))
 }
 
-fn reorder(nodes: &mut Vec<Node>, id: NodeId, index: usize) -> bool {
-    if let Some(old) = nodes.iter().position(|node| node.id == id) {
-        let node = nodes.remove(old);
-        nodes.insert(index.min(nodes.len()), node);
-        return true;
-    }
-    nodes
-        .iter_mut()
-        .any(|node| reorder(&mut node.children, id, index))
+fn reorder(nodes: &mut Vec<SharedNode>, id: NodeId, index: usize) -> bool {
+    let Some((list, old)) = place_mut(nodes, id) else {
+        return false;
+    };
+    let node = list.remove(old);
+    list.insert(index.min(list.len()), node);
+    true
 }
 
 /// Every node of a subtree with its counterpart in a copy, the root first.
@@ -805,35 +800,32 @@ pub(crate) fn strip_mains(node: &mut Node) {
     ) {
         node.component = None;
     }
-    node.children.iter_mut().for_each(strip_mains);
+    node.children
+        .iter_mut()
+        .for_each(|child| strip_mains(child));
 }
 
 /// Nodes in a tree.
 fn count(node: &Node) -> u64 {
-    1 + node.children.iter().map(count).sum::<u64>()
+    1 + node.children.iter().map(|child| count(child)).sum::<u64>()
 }
 
 /// Check the texts of a tree that comes from outside.
 fn check_tree(node: &Node) -> Result<(), CommandError> {
     check_text(&node.name, Some(&node.kind))?;
-    node.children.iter().try_for_each(check_tree)
+    node.children.iter().try_for_each(|child| check_tree(child))
 }
 
 /// Turn an instance and what it holds into plain layers.
 fn unlink(node: &mut Node) {
     node.component = None;
-    node.children.iter_mut().for_each(unlink);
+    node.children.iter_mut().for_each(|child| unlink(child));
 }
 
 /// Put `new` right above `id` among its siblings.
-fn insert_after(nodes: &mut Vec<Node>, id: NodeId, new: Node) {
-    if let Some(index) = nodes.iter().position(|node| node.id == id) {
-        nodes.insert(index + 1, new);
-    } else if let Some(node) = nodes
-        .iter_mut()
-        .find(|node| parent_id(std::slice::from_ref(node), id).is_some())
-    {
-        insert_after(&mut node.children, id, new);
+fn insert_after(nodes: &mut Vec<SharedNode>, id: NodeId, new: Node) {
+    if let Some((list, index)) = place_mut(nodes, id) {
+        list.insert(index + 1, new.into());
     }
 }
 
@@ -841,7 +833,7 @@ fn insert_after(nodes: &mut Vec<Node>, id: NodeId, new: Node) {
 const VARIANT_KEY: &str = "Variante";
 
 /// Whether any node in a tree is a main component or a component set.
-fn has_role(nodes: &[Node]) -> bool {
+fn has_role(nodes: &[SharedNode]) -> bool {
     nodes.iter().any(|n| {
         matches!(
             n.component,
@@ -852,8 +844,8 @@ fn has_role(nodes: &[Node]) -> bool {
 
 /// Whether some ancestor of `id` is a main component or (part of) an
 /// instance; component sets may hold mains.
-fn ancestors_have_role(nodes: &[Node], id: NodeId) -> bool {
-    fn walk(nodes: &[Node], id: NodeId, inherited: bool) -> Option<bool> {
+fn ancestors_have_role(nodes: &[SharedNode], id: NodeId) -> bool {
+    fn walk(nodes: &[SharedNode], id: NodeId, inherited: bool) -> Option<bool> {
         nodes.iter().find_map(|n| {
             if n.id == id {
                 Some(inherited)
@@ -874,7 +866,7 @@ fn ancestors_have_role(nodes: &[Node], id: NodeId) -> bool {
 }
 
 /// The parent of `id`, or `None` when it is top level or missing.
-fn parent_id(nodes: &[Node], id: NodeId) -> Option<NodeId> {
+fn parent_id(nodes: &[SharedNode], id: NodeId) -> Option<NodeId> {
     nodes.iter().find_map(|n| {
         if n.children.iter().any(|c| c.id == id) {
             Some(n.id)
@@ -1200,7 +1192,7 @@ impl Document {
                     }
                     None => &mut page.nodes,
                 };
-                siblings.push(Node {
+                siblings.push(SharedNode::from(Node {
                     stroke: None,
                     id,
                     name: name.clone(),
@@ -1220,7 +1212,7 @@ impl Document {
                     component: None,
                     layout: Default::default(),
                     children: Vec::new(),
-                });
+                }));
                 affected.push(id);
             }
             Operation::DuplicateNode { page, node, dx, dy } => {
@@ -1254,9 +1246,9 @@ impl Document {
                         if !matches!(target.kind, NodeKind::Frame { .. } | NodeKind::Group) {
                             return Err(CommandError::WrongNodeKind(*parent));
                         }
-                        target.children.push(copy);
+                        target.children.push(copy.into());
                     }
-                    None => page.nodes.push(copy),
+                    None => page.nodes.push(copy.into()),
                 }
                 self.next_node_id = next;
                 affected.push(id);
@@ -1873,7 +1865,7 @@ impl Document {
                     }
                     None => &mut page.nodes,
                 };
-                siblings.push(instance);
+                siblings.push(instance.into());
                 affected.push(id);
             }
             Operation::DetachInstance { page, node } => {
@@ -1969,7 +1961,7 @@ impl Document {
                     moved.component = Some(ComponentRole::Main { properties });
                     siblings.insert(
                         index,
-                        Node {
+                        SharedNode::from(Node {
                             id: set_id,
                             name: main.name.clone(),
                             kind: NodeKind::Frame {
@@ -2000,7 +1992,7 @@ impl Document {
                             },
                             component: Some(ComponentRole::Set),
                             children: vec![moved],
-                        },
+                        }),
                     );
                     affected.push(set_id);
                     set_id
@@ -2030,7 +2022,7 @@ impl Document {
                     .iter()
                     .position(|n| n.id == *node)
                     .map_or(set.children.len(), |i| i + 1);
-                set.children.insert(index, variant);
+                set.children.insert(index, variant.into());
                 self.next_node_id = next;
             }
             _ => unreachable!("only component operations are routed here"),
@@ -2093,6 +2085,9 @@ impl Document {
                 if crate::structure::fit_groups(page, base) {
                     crate::layout::resolve(&mut page.nodes);
                 }
+                if let Some(base) = base {
+                    crate::model::share_equal(&mut page.nodes, &base.nodes);
+                }
             }
         }
         next.validate_after(self).map_err(CommandError::Invalid)?;
@@ -2108,10 +2103,10 @@ impl Document {
     /// that no layout, group or component depends on, so the result is what
     /// the transaction would give.
     pub fn shift(&mut self, operations: &[Operation]) -> bool {
-        fn free(nodes: &[Node], id: NodeId) -> Option<&Node> {
+        fn free(nodes: &[SharedNode], id: NodeId) -> Option<&Node> {
             nodes.iter().find_map(|node| {
                 if node.id == id {
-                    return Some(node);
+                    return Some(&**node);
                 }
                 let plain = matches!(node.kind, NodeKind::Frame { .. })
                     && node.component.is_none()
@@ -2824,7 +2819,7 @@ mod tests {
             .iter()
             .find(|node| node.children.len() > 1 && node.layout.auto.is_none() && !node.locked)
             .expect("a frame with layers");
-        let moved = |nodes: &[&Node], by: f64| -> Vec<Operation> {
+        let moved = |nodes: &[&SharedNode], by: f64| -> Vec<Operation> {
             nodes
                 .iter()
                 .map(|node| Operation::SetBounds {

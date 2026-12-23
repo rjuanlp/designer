@@ -26,13 +26,17 @@ fn count_overrides(node: &Node) -> usize {
         .as_ref()
         .and_then(ComponentRole::overridden)
         .map_or(0, |o| o.len())
-        + node.children.iter().map(count_overrides).sum::<usize>()
+        + node
+            .children
+            .iter()
+            .map(|child| count_overrides(child))
+            .sum::<usize>()
 }
 
 fn scan(
     page: PageId,
-    nodes: &[Node],
-    mains: &mut Vec<(PageId, Node)>,
+    nodes: &[SharedNode],
+    mains: &mut Vec<(PageId, SharedNode)>,
     instances: &mut Vec<InstanceInfo>,
 ) {
     for node in nodes {

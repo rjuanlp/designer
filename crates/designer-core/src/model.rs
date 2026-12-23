@@ -475,7 +475,7 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "crate::StyleRefs::is_empty")]
     pub styles: crate::StyleRefs,
     /// Children, painted in order (later children on top).
-    pub children: Vec<Node>,
+    pub children: Vec<SharedNode>,
 }
 
 /// A page with its own canvas background and top-level nodes.
@@ -488,12 +488,125 @@ pub struct Page {
     /// Canvas color behind all nodes.
     pub background: Color,
     /// Top-level nodes, painted in order.
-    pub nodes: Vec<Node>,
+    pub nodes: Vec<SharedNode>,
     /// Keyframe animation of this page.
     pub animation: Animation,
     /// Interactive states and triggers for this page.
     #[serde(default)]
     pub prototype: Prototype,
+}
+
+/// A layer that document versions share until one of them changes it.
+///
+/// It reads and writes like the [`Node`] it holds, which has its layers shared
+/// in turn. Copying it is free, and writing to a shared one copies that layer
+/// alone, so what an edit leaves in the history is the layer it changes and
+/// the ones that contain it. Writing is what copies: look before writing in a
+/// walk of a whole tree.
+#[derive(Clone, Debug)]
+pub struct SharedNode(std::sync::Arc<Node>);
+
+impl SharedNode {
+    /// Whether both are the same untouched layer, without comparing content.
+    pub fn is_same(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The layer itself, copied only if something else shares it.
+    pub fn into_node(self) -> Node {
+        std::sync::Arc::unwrap_or_clone(self.0)
+    }
+}
+
+impl From<Node> for SharedNode {
+    fn from(node: Node) -> Self {
+        Self(std::sync::Arc::new(node))
+    }
+}
+
+impl std::ops::Deref for SharedNode {
+    type Target = Node;
+    fn deref(&self) -> &Node {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SharedNode {
+    fn deref_mut(&mut self) -> &mut Node {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl PartialEq for SharedNode {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_same(other) || *self.0 == *other.0
+    }
+}
+
+impl Serialize for SharedNode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedNode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Node::deserialize(deserializer).map(Self::from)
+    }
+}
+
+/// The list that holds a layer and its place there. Only the layers that
+/// contain it stop being shared.
+pub(crate) fn place_mut(
+    nodes: &mut Vec<SharedNode>,
+    id: NodeId,
+) -> Option<(&mut Vec<SharedNode>, usize)> {
+    fn find(nodes: &[SharedNode], id: NodeId, path: &mut Vec<usize>) -> bool {
+        nodes.iter().enumerate().any(|(index, node)| {
+            path.push(index);
+            let found = node.id == id || find(&node.children, id, path);
+            if !found {
+                path.pop();
+            }
+            found
+        })
+    }
+    let mut path = Vec::new();
+    find(nodes, id, &mut path);
+    let index = path.pop()?;
+    let mut list = nodes;
+    for step in path {
+        list = &mut list[step].children;
+    }
+    Some((list, index))
+}
+
+/// Share again with `old` the layers of `new` that came out the same, for
+/// those that were copied to be changed and then were not.
+pub(crate) fn share_equal(new: &mut [SharedNode], old: &[SharedNode]) {
+    // Made only if the lists do not match one to one.
+    let mut by_id: Option<std::collections::HashMap<NodeId, &SharedNode>> = None;
+    for (index, node) in new.iter_mut().enumerate() {
+        let before = match old.get(index).filter(|old| old.id == node.id) {
+            Some(before) => before,
+            None => {
+                let by_id = by_id.get_or_insert_with(|| old.iter().map(|o| (o.id, o)).collect());
+                let Some(before) = by_id.get(&node.id) else {
+                    continue;
+                };
+                before
+            }
+        };
+        if node.is_same(before) {
+            continue;
+        }
+        if let Some(own) = std::sync::Arc::get_mut(&mut node.0) {
+            share_equal(&mut own.children, &before.children);
+        }
+        if node == before {
+            *node = before.clone();
+        }
+    }
 }
 
 /// A page that document versions share until one of them changes it.
@@ -643,7 +756,7 @@ impl Error for ModelError {}
 impl Node {
     /// Number of nodes in this subtree, including this node.
     pub fn count(&self) -> usize {
-        1 + self.children.iter().map(Node::count).sum::<usize>()
+        1 + self.children.iter().map(|node| node.count()).sum::<usize>()
     }
 
     fn find(&self, id: NodeId) -> Option<&Node> {
@@ -651,15 +764,6 @@ impl Node {
             return Some(self);
         }
         self.children.iter().find_map(|child| child.find(id))
-    }
-
-    fn find_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        if self.id == id {
-            return Some(self);
-        }
-        self.children
-            .iter_mut()
-            .find_map(|child| child.find_mut(id))
     }
 
     fn validate(
@@ -726,12 +830,13 @@ impl Page {
 
     /// Find a node anywhere in the page, for modification.
     pub fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        self.nodes.iter_mut().find_map(|node| node.find_mut(id))
+        let (list, index) = place_mut(&mut self.nodes, id)?;
+        Some(&mut *list[index])
     }
 
     /// Identifiers of every node in the page.
     fn node_ids(&self) -> HashSet<NodeId> {
-        fn collect(nodes: &[Node], ids: &mut HashSet<NodeId>) {
+        fn collect(nodes: &[SharedNode], ids: &mut HashSet<NodeId>) {
             for node in nodes {
                 ids.insert(node.id);
                 collect(&node.children, ids);
@@ -744,7 +849,7 @@ impl Page {
 
     /// Add the assets used by the base tree or any prototype state view.
     fn collect_assets(&self, ids: &mut std::collections::BTreeSet<AssetId>) {
-        fn collect(nodes: &[Node], ids: &mut std::collections::BTreeSet<AssetId>) {
+        fn collect(nodes: &[SharedNode], ids: &mut std::collections::BTreeSet<AssetId>) {
             for node in nodes {
                 if let NodeKind::Image { asset, .. } = &node.kind {
                     ids.insert(asset.clone());
@@ -762,7 +867,7 @@ impl Page {
 
     /// Number of nodes in the page.
     pub fn node_count(&self) -> usize {
-        self.nodes.iter().map(Node::count).sum()
+        self.nodes.iter().map(|node| node.count()).sum()
     }
 }
 
@@ -939,7 +1044,7 @@ impl Document {
     /// Embedded fonts whose family some text layer uses (names compared
     /// without case).
     pub fn used_fonts(&self) -> std::collections::BTreeSet<AssetId> {
-        fn families(nodes: &[Node], out: &mut std::collections::BTreeSet<String>) {
+        fn families(nodes: &[SharedNode], out: &mut std::collections::BTreeSet<String>) {
             for node in nodes {
                 if let NodeKind::Text { style, .. } = &node.kind {
                     out.insert(style.family.trim().to_lowercase());
@@ -969,7 +1074,7 @@ impl Document {
 }
 
 fn collect_paths<'a>(
-    nodes: &'a [Node],
+    nodes: &'a [SharedNode],
     paths: &mut std::collections::HashMap<NodeId, &'a PathData>,
 ) {
     for node in nodes {
@@ -984,8 +1089,8 @@ fn collect_paths<'a>(
 mod tests {
     use super::*;
 
-    fn node(id: u64, bounds: Rect, children: Vec<Node>) -> Node {
-        Node {
+    fn node(id: u64, bounds: Rect, children: Vec<SharedNode>) -> SharedNode {
+        SharedNode::from(Node {
             stroke: None,
             id: NodeId(id),
             name: format!("n{id}"),
@@ -1001,10 +1106,10 @@ mod tests {
             component: None,
             layout: Default::default(),
             children,
-        }
+        })
     }
 
-    fn document(nodes: Vec<Node>) -> Document {
+    fn document(nodes: Vec<SharedNode>) -> Document {
         Document {
             assets: BTreeMap::new(),
             fonts: Default::default(),

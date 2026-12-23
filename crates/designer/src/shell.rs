@@ -41,7 +41,7 @@ use designer_core::{
     Color, DEFAULT_PROTOTYPE_DURATION_MS, Document, Easing, FillOverride, INITIAL_STATE,
     MAX_PROTOTYPE_STATES, Node, NodeId, NodeKind, NodeOverride, Operation, Page, PageId,
     PrototypeState, PrototypeStateId, PrototypeTransition, PrototypeTrigger, Rect, SequenceId,
-    SharedPage, sample_document,
+    SharedNode, SharedPage, sample_document,
 };
 use designer_engine::{
     Session,
@@ -2925,7 +2925,7 @@ fn next_tab_index(current: Option<usize>, len: usize, delta: isize) -> Option<us
     Some((current.unwrap_or(0) as isize + delta).rem_euclid(len as isize) as usize)
 }
 
-fn flatten<'a>(nodes: &'a [Node], depth: usize, rows: &mut Vec<(usize, &'a Node)>) {
+fn flatten<'a>(nodes: &'a [SharedNode], depth: usize, rows: &mut Vec<(usize, &'a Node)>) {
     // Topmost layer first, as painted last.
     for node in nodes.iter().rev() {
         rows.push((depth, node));

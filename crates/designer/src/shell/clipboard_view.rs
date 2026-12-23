@@ -25,7 +25,7 @@ fn is_open(node: &Node) -> bool {
 fn unlink(node: &mut Node) {
     node.component = None;
     node.styles = Default::default();
-    node.children.iter_mut().for_each(unlink);
+    node.children.iter_mut().for_each(|child| unlink(child));
 }
 
 /// The images and fonts some layers use.

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use designer_core::{ComponentRole, Node, NodeId, NodeKind, Operation, Page, Rect};
+use designer_core::{ComponentRole, Node, NodeId, NodeKind, Operation, Page, Rect, SharedNode};
 
 use crate::inspector;
 
@@ -17,9 +17,9 @@ pub(crate) struct Row<'a> {
 }
 
 /// The rows in view, topmost layer first, without what is folded away.
-pub(crate) fn rows<'a>(nodes: &'a [Node], folded: &HashSet<NodeId>) -> Vec<Row<'a>> {
+pub(crate) fn rows<'a>(nodes: &'a [SharedNode], folded: &HashSet<NodeId>) -> Vec<Row<'a>> {
     fn walk<'a>(
-        nodes: &'a [Node],
+        nodes: &'a [SharedNode],
         depth: usize,
         folded: &HashSet<NodeId>,
         rows: &mut Vec<Row<'a>>,
@@ -53,8 +53,8 @@ pub(crate) fn range(rows: &[Row], from: NodeId, to: NodeId) -> Vec<NodeId> {
 }
 
 /// The layers that contain `id`, outermost first.
-pub(crate) fn ancestors(nodes: &[Node], id: NodeId) -> Vec<NodeId> {
-    fn walk(nodes: &[Node], id: NodeId, path: &mut Vec<NodeId>) -> bool {
+pub(crate) fn ancestors(nodes: &[SharedNode], id: NodeId) -> Vec<NodeId> {
+    fn walk(nodes: &[SharedNode], id: NodeId, path: &mut Vec<NodeId>) -> bool {
         nodes.iter().any(|node| {
             if node.id == id {
                 return true;
@@ -73,7 +73,7 @@ pub(crate) fn ancestors(nodes: &[Node], id: NodeId) -> Vec<NodeId> {
 }
 
 /// Every layer that has layers inside.
-pub(crate) fn parents(nodes: &[Node]) -> Vec<NodeId> {
+pub(crate) fn parents(nodes: &[SharedNode]) -> Vec<NodeId> {
     nodes
         .iter()
         .filter(|node| !node.children.is_empty())
@@ -82,13 +82,13 @@ pub(crate) fn parents(nodes: &[Node]) -> Vec<NodeId> {
 }
 
 /// Whether some outermost layer has layers inside.
-pub(crate) fn nested(nodes: &[Node]) -> bool {
+pub(crate) fn nested(nodes: &[SharedNode]) -> bool {
     nodes.iter().any(|node| !node.children.is_empty())
 }
 
 /// Whether some layer shows what it has inside, so the tree can be gathered
 /// down to its outermost layers.
-pub(crate) fn any_open(nodes: &[Node], folded: &HashSet<NodeId>) -> bool {
+pub(crate) fn any_open(nodes: &[SharedNode], folded: &HashSet<NodeId>) -> bool {
     nodes
         .iter()
         .any(|node| !node.children.is_empty() && !folded.contains(&node.id))
@@ -97,7 +97,7 @@ pub(crate) fn any_open(nodes: &[Node], folded: &HashSet<NodeId>) -> bool {
 /// The chosen layers in paint order, without those inside another chosen one
 /// nor those that are locked or follow a main component: what can be moved,
 /// deleted or copied as a whole.
-pub(crate) fn roots<'a>(nodes: &'a [Node], chosen: &HashSet<NodeId>) -> Vec<&'a Node> {
+pub(crate) fn roots<'a>(nodes: &'a [SharedNode], chosen: &HashSet<NodeId>) -> Vec<&'a Node> {
     nodes
         .iter()
         .filter(|node| !node.locked)
@@ -106,7 +106,7 @@ pub(crate) fn roots<'a>(nodes: &'a [Node], chosen: &HashSet<NodeId>) -> Vec<&'a 
                 if inspector::is_copy(node) {
                     Vec::new()
                 } else {
-                    vec![node]
+                    vec![&**node]
                 }
             } else {
                 roots(&node.children, chosen)
@@ -128,7 +128,7 @@ pub(crate) fn is_backdrop(page: &Page, id: NodeId) -> bool {
 /// inside a frame of the page, or of the frame it started in.
 pub(crate) fn in_box(page: &Page, area: Rect, start: (f64, f64)) -> Vec<NodeId> {
     fn walk(
-        nodes: &[Node],
+        nodes: &[SharedNode],
         origin: (f64, f64),
         top: bool,
         area: Rect,
@@ -193,7 +193,7 @@ pub(crate) fn pick(page: &Page, hit: NodeId, selected: &HashSet<NodeId>, inside:
         .unwrap_or(hit)
 }
 
-fn find_chosen(nodes: &[Node], chosen: &HashSet<NodeId>, found: &mut Vec<NodeId>) {
+fn find_chosen(nodes: &[SharedNode], chosen: &HashSet<NodeId>, found: &mut Vec<NodeId>) {
     if chosen.is_empty() {
         return;
     }
@@ -370,7 +370,7 @@ pub(crate) fn put(page: &Page, chosen: &HashSet<NodeId>, place: &Place) -> Vec<O
 /// The frames under a page point, innermost first, looking through the
 /// chosen layers.
 fn frames_under<'a>(
-    nodes: &'a [Node],
+    nodes: &'a [SharedNode],
     origin: (f64, f64),
     chosen: &HashSet<NodeId>,
     point: (f64, f64),
@@ -491,7 +491,12 @@ pub(crate) enum Order {
 /// The operations that reorder the chosen layers, keeping their own order.
 /// Nothing when they are already there.
 pub(crate) fn order(page: &Page, chosen: &HashSet<NodeId>, to: Order) -> Vec<Operation> {
-    fn walk(page: &Page, nodes: &[Node], moving: &HashSet<NodeId>, to: Order) -> Vec<Operation> {
+    fn walk(
+        page: &Page,
+        nodes: &[SharedNode],
+        moving: &HashSet<NodeId>,
+        to: Order,
+    ) -> Vec<Operation> {
         let mut ids: Vec<NodeId> = nodes.iter().map(|node| node.id).collect();
         let mut operations = Vec::new();
         let mut step = |ids: &mut Vec<NodeId>, from: usize, index: usize| {

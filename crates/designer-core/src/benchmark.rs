@@ -6,8 +6,8 @@
 //! benchmark also pays for keeping instances in step with their main.
 
 use crate::{
-    Color, ComponentRole, Document, Node, NodeId, NodeKind, Operation, PageId, Rect, Stroke,
-    TextSizing, TextStyle,
+    Color, ComponentRole, Document, Node, NodeId, NodeKind, Operation, PageId, Rect, SharedNode,
+    Stroke, TextSizing, TextStyle,
 };
 
 /// Layers in one card.
@@ -139,8 +139,14 @@ pub fn scene(layers: usize) -> Result<Scene, SceneError> {
     })
 }
 
-fn layer(id: NodeId, name: String, kind: NodeKind, bounds: Rect, fill: Option<Color>) -> Node {
-    Node {
+fn layer(
+    id: NodeId,
+    name: String,
+    kind: NodeKind,
+    bounds: Rect,
+    fill: Option<Color>,
+) -> SharedNode {
+    SharedNode::from(Node {
         id,
         name,
         kind,
@@ -156,10 +162,10 @@ fn layer(id: NodeId, name: String, kind: NodeKind, bounds: Rect, fill: Option<Co
         component: None,
         layout: Default::default(),
         children: Vec::new(),
-    }
+    })
 }
 
-fn card(id: &mut impl FnMut() -> NodeId, index: usize, (x, y): (f64, f64)) -> Node {
+fn card(id: &mut impl FnMut() -> NodeId, index: usize, (x, y): (f64, f64)) -> SharedNode {
     let number = index + 1;
     let mut frame = layer(
         id(),

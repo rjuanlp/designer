@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Color, Node, NodeKind, TextStyle};
+use crate::{Color, NodeKind, SharedNode, TextStyle};
 
 /// Most styles of each kind in a document.
 pub const MAX_STYLES: usize = 512;
@@ -135,15 +135,20 @@ impl StyleRefs {
 }
 
 /// Whether any layer of a tree links a style.
-pub(crate) fn linked(nodes: &[Node]) -> bool {
+pub(crate) fn linked(nodes: &[SharedNode]) -> bool {
     nodes
         .iter()
         .any(|node| !node.styles.is_empty() || linked(&node.children))
 }
 
 /// Copy linked style values into every layer of a tree.
-pub(crate) fn apply(nodes: &mut [Node], styles: &Styles) {
+pub(crate) fn apply(nodes: &mut [SharedNode], styles: &Styles) {
     for node in nodes {
+        // Only what has a link is written, so the rest stays shared.
+        if !linked(std::slice::from_ref(node)) {
+            continue;
+        }
+        let node = &mut **node;
         if let Some(style) = node.styles.fill.and_then(|id| styles.colors.get(&id)) {
             node.fill = Some(style.color);
             node.gradient = None;
@@ -168,8 +173,11 @@ pub(crate) fn apply(nodes: &mut [Node], styles: &Styles) {
 }
 
 /// Remove links to a deleted style, keeping the layers' current values.
-pub(crate) fn unlink(nodes: &mut [Node], id: StyleId) {
+pub(crate) fn unlink(nodes: &mut [SharedNode], id: StyleId) {
     for node in nodes {
+        if !linked(std::slice::from_ref(node)) {
+            continue;
+        }
         for slot in [StyleSlot::Fill, StyleSlot::Stroke, StyleSlot::Text] {
             if node.styles.get(slot) == Some(id) {
                 node.styles.set(slot, None);
@@ -180,7 +188,7 @@ pub(crate) fn unlink(nodes: &mut [Node], id: StyleId) {
 }
 
 /// Whether every link points at a style of the right kind.
-pub(crate) fn links_valid(nodes: &[Node], styles: &Styles) -> bool {
+pub(crate) fn links_valid(nodes: &[SharedNode], styles: &Styles) -> bool {
     nodes.iter().all(|n| {
         n.styles
             .fill
@@ -196,7 +204,7 @@ pub(crate) fn links_valid(nodes: &[Node], styles: &Styles) -> bool {
 }
 
 /// How many layers link to each style.
-pub fn usage(nodes: &[Node], counts: &mut BTreeMap<StyleId, usize>) {
+pub fn usage(nodes: &[SharedNode], counts: &mut BTreeMap<StyleId, usize>) {
     for node in nodes {
         for slot in [StyleSlot::Fill, StyleSlot::Stroke, StyleSlot::Text] {
             if let Some(id) = node.styles.get(slot) {

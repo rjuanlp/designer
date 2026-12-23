@@ -1158,3 +1158,30 @@ A scene has at most 128 blocks: with more, as on a 4K screen full of pictures,
 some are drawn with the next smaller level.
 
 `scripts\verify.ps1 -Gpu`: exit 0, 579 passed, 0 failed, 13 ignored.
+
+## 2026-12-23: history that shares layers
+
+By Claude, on `claude/shared-history`. The layers of a page are held by shared
+pointers (`SharedNode`), so a step of the history copies the layer that changed
+and the ones around it, and shares the rest. The files and the MCP replies are
+the same as before. Layouts, styles, components and prototype states write only
+where something changes, and what they leave equal is shared again.
+
+App of the release profile, own engine, 200 changes of color by MCP in a page of
+10,000 layers, one run of each:
+
+| | Before | After |
+| --- | --- | --- |
+| Memory they add | 853 MB | 23 MB |
+| Each edit, median and p99 | 33.6 and 42.0 ms | 32.8 and 38.5 ms |
+
+The first version drew slower, 16.5 to 16.9 ms on the canvas with everything in
+view, because the page was walked twice in each frame. It is walked once now.
+`--benchmark` with 10,000 layers, medians of two runs of each, before and after:
+20.0 and 20.1 ms with everything in view; 7.03 and 7.03 at 50 %; 7.03 and 7.00 at
+100 %; 7.01 and 6.93 at 400 %.
+
+In the app, 60 changes of three kinds undone and done again gave the same
+document at each point that was compared.
+
+`scripts\verify.ps1 -Gpu`: exit 0, 581 passed, 0 failed, 13 ignored.

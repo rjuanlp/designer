@@ -133,7 +133,7 @@ impl Picker {
 fn page_colors(page: &Page) -> Vec<Color> {
     /// How often each color appears, and when it was first seen.
     type Found = HashMap<[u8; 4], (usize, usize)>;
-    fn walk(nodes: &[Node], found: &mut Found) {
+    fn walk(nodes: &[SharedNode], found: &mut Found) {
         for node in nodes {
             let stops = node.gradient.iter().flat_map(|gradient| &gradient.stops);
             let plain = node.fill.filter(|_| node.gradient.is_none());

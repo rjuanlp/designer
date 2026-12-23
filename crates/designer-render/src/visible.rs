@@ -25,27 +25,35 @@ pub fn visible_items(page: &Page, view: ViewTransform, size: (u32, u32)) -> Vec<
     let (left, top) = view.to_page(-MARGIN, -MARGIN);
     let (right, bottom) = view.to_page(f64::from(size.0) + MARGIN, f64::from(size.1) + MARGIN);
     let seen = Rect::new(left, top, right - left, bottom - top);
-    let base = Some(page.background);
     let mut items = Vec::new();
-    // What a layer blurs behind it may start out of view, and the picture of
-    // it is kept while the view moves, so it needs every layer.
-    let early = (!page.nodes.iter().any(blurs_behind)).then_some(seen);
+    // Each layer is looked at once and copied while it is at hand: going twice
+    // through a page of thousands is most of the work with a part in view.
     for node in &page.nodes {
-        let start = items.len();
-        let clips = &mut Vec::new();
-        collect(node, (0.0, 0.0), 1.0, base, early, clips, &mut items);
-        // The rest was looked at when it was made.
-        if early.is_some() {
-            keep(&mut items, start, |item| {
-                let effect = matches!(item.shape, Shape::BoxShadow { .. } | Shape::Effect { .. });
-                !effect || shows(item, seen)
-            });
+        if blurs_behind(node) {
+            // What it blurs may start out of view, and the picture of it is
+            // kept while the view moves, so it needs every layer.
+            items.clear();
+            for node in &page.nodes {
+                add(page, node, None, &mut items);
+            }
+            keep(&mut items, 0, |item| shows(item, seen));
+            return items;
         }
-    }
-    if early.is_none() {
-        keep(&mut items, 0, |item| shows(item, seen));
+        let start = items.len();
+        add(page, node, Some(seen), &mut items);
+        // The rest was looked at when it was made.
+        keep(&mut items, start, |item| {
+            let effect = matches!(item.shape, Shape::BoxShadow { .. } | Shape::Effect { .. });
+            !effect || shows(item, seen)
+        });
     }
     items
+}
+
+/// Add the items of a layer of the page, or only those that `seen` shows.
+fn add(page: &Page, node: &Node, seen: Option<Rect>, items: &mut Vec<DrawItem>) {
+    let base = Some(page.background);
+    collect(node, (0.0, 0.0), 1.0, base, seen, &mut Vec::new(), items);
 }
 
 /// Leave out some of the items from `start` on.
@@ -64,7 +72,7 @@ fn keep(items: &mut Vec<DrawItem>, start: usize, wanted: impl Fn(&DrawItem) -> b
 
 fn blurs_behind(node: &Node) -> bool {
     let blurs = |effect: &designer_core::Effect| effect.kind == EffectKind::BackgroundBlur;
-    node.effects.iter().any(blurs) || node.children.iter().any(blurs_behind)
+    node.effects.iter().any(blurs) || node.children.iter().any(|child| blurs_behind(child))
 }
 
 /// Whether what a node paints itself, without what it holds or its effects,

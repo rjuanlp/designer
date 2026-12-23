@@ -2,8 +2,8 @@
 use designer_core::{
     Color, ComponentRole, Document, FillOverride, HorizontalConstraint, ImageScaleMode,
     LayoutAlign, LayoutDirection, LayoutJustify, LineHeight, Node, NodeId, NodeKind, NodeOverride,
-    Operation, Padding, Page, PrototypeStateId, Rect, Stroke, TextAlign, TextSizing, TextStyle,
-    VerticalConstraint,
+    Operation, Padding, Page, PrototypeStateId, Rect, SharedNode, Stroke, TextAlign, TextSizing,
+    TextStyle, VerticalConstraint,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -745,10 +745,10 @@ pub(crate) fn is_copy(node: &Node) -> bool {
 
 /// The node that contains `id`, if it is not top level.
 pub(crate) fn parent_of(page: &Page, id: NodeId) -> Option<&Node> {
-    fn find(nodes: &[Node], id: NodeId) -> Option<&Node> {
+    fn find(nodes: &[SharedNode], id: NodeId) -> Option<&Node> {
         nodes.iter().find_map(|n| {
             if n.children.iter().any(|c| c.id == id) {
-                Some(n)
+                Some(&**n)
             } else {
                 find(&n.children, id)
             }
@@ -1167,7 +1167,7 @@ pub(crate) fn state_operation(
 }
 
 /// Raising moves towards the end of paint order (the start of the layer list).
-pub(crate) fn reorder(nodes: &[Node], id: NodeId, raise: bool) -> Option<usize> {
+pub(crate) fn reorder(nodes: &[SharedNode], id: NodeId, raise: bool) -> Option<usize> {
     if let Some(i) = nodes.iter().position(|n| n.id == id) {
         return if raise {
             (i + 1 < nodes.len()).then_some(i + 1)
@@ -1179,7 +1179,7 @@ pub(crate) fn reorder(nodes: &[Node], id: NodeId, raise: bool) -> Option<usize> 
 }
 
 /// Locked ancestors protect their descendants as well.
-pub(crate) fn editable(nodes: &[Node], id: NodeId) -> bool {
+pub(crate) fn editable(nodes: &[SharedNode], id: NodeId) -> bool {
     nodes
         .iter()
         .any(|n| !n.locked && (n.id == id || editable(&n.children, id)))
@@ -1296,10 +1296,10 @@ mod tests {
                     content: String::new(),
                     style: TextStyle::default(),
                 },
-                ..n.clone()
+                ..Node::clone(n)
             }) && !field.available(&Node {
                 kind: NodeKind::Ellipse,
-                ..n.clone()
+                ..Node::clone(n)
             }) {
                 NodeKind::Text {
                     content: "Hola".into(),
@@ -1478,17 +1478,17 @@ mod tests {
                     ]
                     .into(),
                 }),
-                ..sample_document().pages[0].nodes[0].clone()
+                ..Node::clone(&sample_document().pages[0].nodes[0])
             }
             .with_id(id)
         };
         let mut set = sample_document().pages[0].nodes[0].clone();
         set.component = Some(ComponentRole::Set);
         set.children = vec![
-            main(10, "Normal", "S"),
-            main(11, "Hover", "S"),
-            main(12, "Normal", "L"),
-            main(13, "Hover", "L"),
+            main(10, "Normal", "S").into(),
+            main(11, "Hover", "S").into(),
+            main(12, "Normal", "L").into(),
+            main(13, "Hover", "L").into(),
         ];
         assert_eq!(
             variant_axes(&set),

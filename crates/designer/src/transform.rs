@@ -4,7 +4,7 @@
 //! Everything is worked out in page coordinates.
 use std::collections::HashSet;
 
-use designer_core::{Node, NodeId, NodeKind, NodeLayout, Operation, Page, Rect};
+use designer_core::{Node, NodeId, NodeKind, NodeLayout, Operation, Page, Rect, SharedNode};
 
 use crate::inspector::{self, Field};
 
@@ -50,7 +50,7 @@ pub(crate) fn handle_at(area: Rect, x: f64, y: f64) -> Option<Handle> {
 /// gives them, with their place on the page.
 fn placed<'a>(page: &'a Page, chosen: &HashSet<NodeId>) -> Vec<(&'a Node, Rect)> {
     fn walk<'a>(
-        nodes: &'a [Node],
+        nodes: &'a [SharedNode],
         origin: (f64, f64),
         chosen: &HashSet<NodeId>,
         found: &mut Vec<(&'a Node, Rect)>,

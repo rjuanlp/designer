@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use designer_core::{
-    Easing, Node, NodeId, Page, PrototypeStateId, PrototypeTransition, PrototypeTrigger,
+    Easing, NodeId, Page, PrototypeStateId, PrototypeTransition, PrototypeTrigger, SharedNode,
     interpolate_prototype_pages,
 };
 
@@ -168,7 +168,7 @@ impl PrototypePreview {
 
 /// A layer followed by its ancestors, or nothing if it is not on the page.
 fn ancestry(page: &Page, node: NodeId) -> Vec<NodeId> {
-    fn find(nodes: &[Node], target: NodeId, path: &mut Vec<NodeId>) -> bool {
+    fn find(nodes: &[SharedNode], target: NodeId, path: &mut Vec<NodeId>) -> bool {
         nodes.iter().any(|node| {
             path.push(node.id);
             if node.id == target || find(&node.children, target, path) {
@@ -248,7 +248,7 @@ mod tests {
             id: PageId(1),
             name: "test".into(),
             background: Color::rgb(0, 0, 0),
-            nodes: vec![Node {
+            nodes: vec![SharedNode::from(Node {
                 stroke: None,
                 id: NodeId(1),
                 name: "target".into(),
@@ -264,7 +264,7 @@ mod tests {
                 component: None,
                 layout: Default::default(),
                 children: Vec::new(),
-            }],
+            })],
             animation: Animation::default(),
             prototype,
         }

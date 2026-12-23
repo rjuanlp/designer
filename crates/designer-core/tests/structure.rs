@@ -74,7 +74,7 @@ fn apply(document: &Document, operations: &[Operation]) -> Document {
     document.transact(operations).expect("valid").0
 }
 
-fn ids(nodes: &[Node]) -> Vec<u64> {
+fn ids(nodes: &[SharedNode]) -> Vec<u64> {
     nodes.iter().map(|node| node.id.0).collect()
 }
 
@@ -84,7 +84,7 @@ fn bounds(document: &Document, id: u64) -> Rect {
 
 /// Where a node is on the page.
 fn place(document: &Document, id: u64) -> (f64, f64) {
-    fn walk(nodes: &[Node], id: NodeId, at: (f64, f64)) -> Option<(f64, f64)> {
+    fn walk(nodes: &[SharedNode], id: NodeId, at: (f64, f64)) -> Option<(f64, f64)> {
         nodes.iter().find_map(|node| {
             let here = (at.0 + node.bounds.x, at.1 + node.bounds.y);
             if node.id == id {

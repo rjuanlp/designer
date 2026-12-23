@@ -1,7 +1,7 @@
 //! Display-list contract tests. They need no GPU.
 use designer_core::{
     Animation, Color, Easing, Keyframe, Node, NodeId, NodeKind, Page, PageId, PathData, PathPoint,
-    PathSegment, Property, Prototype, Rect, Track, sample_document,
+    PathSegment, Property, Prototype, Rect, SharedNode, Track, sample_document,
 };
 use designer_render::document::{
     Shape, ViewTransform, absolute_bounds, content_bounds, display_list, fit_view,
@@ -76,8 +76,8 @@ fn images_paint_without_fill_and_respect_ancestor_clips() {
     assert!(display_list(&p).is_empty());
 }
 
-fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
-    Node {
+fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<SharedNode>) -> SharedNode {
+    SharedNode::from(Node {
         stroke: None,
         id: NodeId(id),
         name: String::new(),
@@ -93,10 +93,10 @@ fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
         component: None,
         layout: Default::default(),
         children,
-    }
+    })
 }
 
-fn page(nodes: Vec<Node>) -> Page {
+fn page(nodes: Vec<SharedNode>) -> Page {
     Page {
         id: PageId(1),
         name: String::new(),
@@ -1241,7 +1241,7 @@ fn page_that_overflows() -> Page {
     use designer_core::{
         Effect, EffectKind, Stroke, StrokeAlign, TextAlign, TextSizing, TextStyle,
     };
-    let ink = |mut node: Node, color| {
+    let ink = |mut node: SharedNode, color| {
         node.fill = Some(color);
         node
     };

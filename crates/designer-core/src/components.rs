@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Document, Node, NodeId, NodeKind};
+use crate::{Document, Node, NodeId, NodeKind, SharedNode};
 
 /// Most variant properties on one component.
 pub const MAX_VARIANT_PROPERTIES: usize = 16;
@@ -217,7 +217,7 @@ fn copy_property(from: &Node, to: &mut Node, property: Overridable) {
     }
 }
 
-fn collect_mains(nodes: &[Node], mains: &mut HashMap<NodeId, Node>) {
+fn collect_mains(nodes: &[SharedNode], mains: &mut HashMap<NodeId, SharedNode>) {
     for node in nodes {
         if matches!(node.component, Some(ComponentRole::Main { .. })) {
             mains.insert(node.id, node.clone());
@@ -234,8 +234,13 @@ fn keeps_children(node: &Node) -> bool {
 }
 
 /// Take every copy out of an instance's subtree, keyed by source.
-fn take_copies(nodes: Vec<Node>, copies: &mut HashMap<NodeId, Node>, by_name: &mut Vec<Node>) {
-    for mut node in nodes {
+fn take_copies(
+    nodes: Vec<SharedNode>,
+    copies: &mut HashMap<NodeId, Node>,
+    by_name: &mut Vec<Node>,
+) {
+    for node in nodes {
+        let mut node = node.into_node();
         if !keeps_children(&node) {
             let children = std::mem::take(&mut node.children);
             take_copies(children, copies, by_name);
@@ -271,7 +276,9 @@ impl Builder<'_> {
             // Its own layers are copied below.
             Vec::new()
         } else {
-            main_child.children.iter().map(|c| self.build(c)).collect()
+            (main_child.children.iter())
+                .map(|c| self.build(c).into())
+                .collect()
         };
         let overridden = previous
             .as_ref()
@@ -302,7 +309,7 @@ impl Builder<'_> {
 /// that disappeared.
 fn sync_instance(
     instance: &mut Node,
-    mains: &HashMap<NodeId, Node>,
+    mains: &HashMap<NodeId, SharedNode>,
     next_id: &mut u64,
 ) -> Vec<NodeId> {
     let Some(ComponentRole::Instance { main, overridden }) = instance.component.clone() else {
@@ -329,7 +336,7 @@ fn sync_instance(
     if overridden.contains(&Overridable::Children) {
         return Vec::new();
     }
-    fn ids(nodes: &[Node], out: &mut BTreeSet<NodeId>) {
+    fn ids(nodes: &[SharedNode], out: &mut BTreeSet<NodeId>) {
         for n in nodes {
             out.insert(n.id);
             ids(&n.children, out);
@@ -359,7 +366,9 @@ fn sync_instance(
         leftovers,
         next_id,
     };
-    instance.children = main.children.iter().map(|c| builder.build(c)).collect();
+    instance.children = (main.children.iter())
+        .map(|c| builder.build(c).into())
+        .collect();
     let mut kept = BTreeSet::new();
     ids(&instance.children, &mut kept);
     let mut removed: Vec<NodeId> = builder
@@ -374,21 +383,26 @@ fn sync_instance(
 }
 
 fn sync_nodes(
-    nodes: &mut [Node],
-    mains: &HashMap<NodeId, Node>,
+    nodes: &mut [SharedNode],
+    mains: &HashMap<NodeId, SharedNode>,
     next_id: &mut u64,
     removed: &mut Vec<NodeId>,
 ) {
     for node in nodes {
         if matches!(node.component, Some(ComponentRole::Instance { .. })) {
+            let before = [node.clone()];
             removed.extend(sync_instance(node, mains, next_id));
-        } else {
+            // Keep sharing what came out the same.
+            crate::model::share_equal(std::slice::from_mut(node), &before);
+        } else if any_role(&node.children, |role| {
+            matches!(role, ComponentRole::Instance { .. })
+        }) {
             sync_nodes(&mut node.children, mains, next_id, removed);
         }
     }
 }
 
-fn any_role(nodes: &[Node], wanted: fn(&ComponentRole) -> bool) -> bool {
+fn any_role(nodes: &[SharedNode], wanted: fn(&ComponentRole) -> bool) -> bool {
     nodes
         .iter()
         .any(|node| node.component.as_ref().is_some_and(wanted) || any_role(&node.children, wanted))
@@ -464,7 +478,7 @@ pub(crate) fn duplicate(node: &Node, next_id: &mut u64) -> Node {
     copy.children = node
         .children
         .iter()
-        .map(|c| duplicate(c, next_id))
+        .map(|c| duplicate(c, next_id).into())
         .collect();
     copy
 }
@@ -473,7 +487,7 @@ pub(crate) fn duplicate(node: &Node, next_id: &mut u64) -> Node {
 /// never inside another main or an instance, and copies only live inside
 /// instances. Returns the first offending node.
 pub(crate) fn validate_roles(
-    nodes: &[Node],
+    nodes: &[SharedNode],
     inside_instance: bool,
     inside_main: bool,
 ) -> Result<(), NodeId> {

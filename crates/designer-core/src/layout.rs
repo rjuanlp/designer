@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Node, NodeKind, Rect};
+use crate::{Node, NodeKind, Rect, SharedNode};
 
 /// Largest accepted gap or padding, in document units.
 pub const MAX_SPACING: f64 = 100_000.0;
@@ -228,6 +228,7 @@ pub(crate) fn apply_constraints(node: &mut Node, old: Rect, new: Rect) {
     // A group is its content, so it stretches as a whole.
     let group = matches!(node.kind, NodeKind::Group);
     for child in &mut node.children {
+        let child = &mut **child;
         let before = child.bounds;
         let b = &mut child.bounds;
         let (horizontal, vertical) = if group {
@@ -262,9 +263,16 @@ pub(crate) fn apply_constraints(node: &mut Node, old: Rect, new: Rect) {
 
 /// Resolve every auto layout frame in a tree, innermost first. Returns
 /// whether any bounds changed.
-pub(crate) fn resolve(nodes: &mut [Node]) -> bool {
+pub(crate) fn resolve(nodes: &mut [SharedNode]) -> bool {
+    fn has_auto(node: &Node) -> bool {
+        node.layout.auto.is_some() || node.children.iter().any(|child| has_auto(child))
+    }
     let mut changed = false;
     for node in nodes.iter_mut() {
+        // Only what has a layout is written, so the rest stays shared.
+        if !has_auto(node) {
+            continue;
+        }
         changed |= resolve(&mut node.children);
         if let Some(auto) = node.layout.auto
             && matches!(node.kind, NodeKind::Frame { .. })
@@ -291,7 +299,7 @@ pub enum LayoutLoss {
 /// For documents that come from another program, whose layout may follow
 /// rules this one does not have. Two are translated: a border that takes
 /// space becomes padding, and a frame with a least size gets a fixed one.
-pub fn keep_placed(nodes: &mut [Node], tolerance: f64) -> Vec<(crate::NodeId, LayoutLoss)> {
+pub fn keep_placed(nodes: &mut [SharedNode], tolerance: f64) -> Vec<(crate::NodeId, LayoutLoss)> {
     let mut changed = Vec::new();
     for node in nodes {
         changed.extend(keep_placed(&mut node.children, tolerance));
@@ -486,8 +494,8 @@ mod tests {
     use super::*;
     use crate::NodeId;
 
-    fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<Node>) -> Node {
-        Node {
+    fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<SharedNode>) -> SharedNode {
+        SharedNode::from(Node {
             id: NodeId(id),
             name: format!("n{id}"),
             kind,
@@ -503,10 +511,10 @@ mod tests {
             component: None,
             layout: NodeLayout::default(),
             children,
-        }
+        })
     }
 
-    fn rect(id: u64, w: f64, h: f64) -> Node {
+    fn rect(id: u64, w: f64, h: f64) -> SharedNode {
         node(
             id,
             NodeKind::Rectangle { corner_radius: 0.0 },
@@ -515,7 +523,7 @@ mod tests {
         )
     }
 
-    fn frame(children: Vec<Node>, auto: AutoLayout, w: f64, h: f64) -> Node {
+    fn frame(children: Vec<SharedNode>, auto: AutoLayout, w: f64, h: f64) -> SharedNode {
         let mut f = node(
             1,
             NodeKind::Frame {

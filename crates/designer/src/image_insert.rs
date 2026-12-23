@@ -160,7 +160,7 @@ mod tests {
             layout: Default::default(),
             children: vec![],
         };
-        document.pages[0].nodes.push(frame);
+        document.pages[0].nodes.push(frame.into());
         document.next_node_id = 2;
         let page = document.pages[0].clone();
         let images = vec![("a".to_owned(), png(10, 10)), ("b".to_owned(), png(10, 10))];

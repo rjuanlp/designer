@@ -4,7 +4,7 @@ use accesskit::{
     Action as A11yAction, Node as A11yNode, NodeId as A11yNodeId, Rect as A11yRect,
     Role as A11yRole, TreeId, TreeInfo, TreeUpdate,
 };
-use designer_core::{Node, NodeId, Page};
+use designer_core::{Node, NodeId, Page, SharedNode};
 use designer_engine::{language::Language, preferences::Accent};
 pub(crate) const A11Y_NAV_GROUP: u64 = 100;
 pub(crate) const A11Y_CONTENT_GROUP: u64 = 101;
@@ -948,7 +948,7 @@ fn accessible_button(
     (A11yNodeId(id), node)
 }
 
-fn flatten<'a>(nodes: &'a [Node], depth: usize, rows: &mut Vec<(usize, &'a Node)>) {
+fn flatten<'a>(nodes: &'a [SharedNode], depth: usize, rows: &mut Vec<(usize, &'a Node)>) {
     // Topmost layer first, as painted last.
     for node in nodes.iter().rev() {
         rows.push((depth, node));

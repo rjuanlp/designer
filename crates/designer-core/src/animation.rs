@@ -942,7 +942,7 @@ mod tests {
             id: PageId(1),
             name: String::new(),
             background: Color::rgb(0, 0, 0),
-            nodes: vec![Node {
+            nodes: vec![crate::SharedNode::from(Node {
                 stroke: None,
                 id: NodeId(1),
                 name: String::new(),
@@ -958,7 +958,7 @@ mod tests {
                 component: None,
                 layout: Default::default(),
                 children: Vec::new(),
-            }],
+            })],
             animation: Animation::default(),
             prototype: crate::Prototype::default(),
         }

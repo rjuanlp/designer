@@ -202,7 +202,7 @@ impl TextEdit {
 /// page bounds and fill. New text goes inside it.
 pub(crate) fn frame_at(page: &Page, point: (f64, f64)) -> Option<(NodeId, Rect, Option<Color>)> {
     fn find(
-        nodes: &[designer_core::Node],
+        nodes: &[designer_core::SharedNode],
         origin: (f64, f64),
         point: (f64, f64),
     ) -> Option<(NodeId, Rect, Option<Color>)> {

@@ -537,7 +537,7 @@ mod tests {
         document.pages[0].nodes = (0..2000_u32)
             .map(|index| {
                 let side = 1.0 + f64::from(index % 1000);
-                Node {
+                SharedNode::from(Node {
                     id: NodeId(10_000 + u64::from(index)),
                     kind: NodeKind::Rectangle { corner_radius: 0.0 },
                     bounds: Rect::new(0.0, 0.0, side, side),
@@ -545,8 +545,8 @@ mod tests {
                     stroke: None,
                     visible: true,
                     children: Vec::new(),
-                    ..model.clone()
-                }
+                    ..Node::clone(&model)
+                })
             })
             .collect();
         let items = Thumbnail::new(&document).items;

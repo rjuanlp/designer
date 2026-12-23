@@ -331,7 +331,7 @@ fn variant_clearance(
     if delta <= 0.0 {
         return Vec::new();
     }
-    let in_row: Vec<&Node> = siblings
+    let in_row: Vec<&SharedNode> = siblings
         .iter()
         .filter(|s| s.id != set_id && s.bounds.x >= old_right - 0.5)
         .filter(|s| {
@@ -358,7 +358,7 @@ fn variant_clearance(
 }
 
 /// Whether any layer in a tree overrides a property.
-pub(super) fn has_overrides(nodes: &[Node]) -> bool {
+pub(super) fn has_overrides(nodes: &[SharedNode]) -> bool {
     nodes.iter().any(|n| {
         n.component
             .as_ref()

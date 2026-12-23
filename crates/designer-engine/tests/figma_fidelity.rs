@@ -23,7 +23,7 @@ fn import(children: Value) -> ImportResult {
 }
 
 fn places(document: &Document) -> HashMap<NodeId, (Rect, NodeKind)> {
-    fn walk(nodes: &[Node], out: &mut HashMap<NodeId, (Rect, NodeKind)>) {
+    fn walk(nodes: &[SharedNode], out: &mut HashMap<NodeId, (Rect, NodeKind)>) {
         for node in nodes {
             out.insert(node.id, (node.bounds, node.kind.clone()));
             walk(&node.children, out);
@@ -50,10 +50,10 @@ fn touched(document: &Document) -> Document {
 }
 
 fn find<'a>(document: &'a Document, name: &str) -> &'a Node {
-    fn walk<'a>(nodes: &'a [Node], name: &str) -> Option<&'a Node> {
+    fn walk<'a>(nodes: &'a [SharedNode], name: &str) -> Option<&'a Node> {
         nodes.iter().find_map(|node| {
             (node.name == name)
-                .then_some(node)
+                .then_some(&**node)
                 .or_else(|| walk(&node.children, name))
         })
     }

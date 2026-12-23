@@ -8,12 +8,13 @@ use std::collections::HashSet;
 
 use crate::{
     CommandError, ComponentRole, Document, MAX_PAGES, Node, NodeId, NodeKind, Page, PageId, Rect,
-    components, model::SharedPage,
+    components,
+    model::{SharedNode, SharedPage},
 };
 
 /// The containers of a node, outermost first; `None` when it is missing.
-fn containers(nodes: &[Node], id: NodeId) -> Option<Vec<&Node>> {
-    fn walk<'a>(nodes: &'a [Node], id: NodeId, path: &mut Vec<&'a Node>) -> bool {
+fn containers(nodes: &[SharedNode], id: NodeId) -> Option<Vec<&Node>> {
+    fn walk<'a>(nodes: &'a [SharedNode], id: NodeId, path: &mut Vec<&'a Node>) -> bool {
         nodes.iter().any(|node| {
             if node.id == id {
                 return true;
@@ -50,7 +51,7 @@ fn union(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
     })
 }
 
-fn siblings(page: &mut Page, parent: Option<NodeId>) -> Result<&mut Vec<Node>, CommandError> {
+fn siblings(page: &mut Page, parent: Option<NodeId>) -> Result<&mut Vec<SharedNode>, CommandError> {
     Ok(match parent {
         Some(id) => {
             &mut page
@@ -138,7 +139,7 @@ pub(crate) fn move_node(
 }
 
 /// The chosen nodes in paint order, without those inside another one.
-fn outermost(nodes: &[Node], chosen: &HashSet<NodeId>, found: &mut Vec<NodeId>) {
+fn outermost(nodes: &[SharedNode], chosen: &HashSet<NodeId>, found: &mut Vec<NodeId>) {
     for node in nodes {
         if chosen.contains(&node.id) {
             found.push(node.id);
@@ -188,7 +189,7 @@ pub(crate) fn group(
         .ok_or(CommandError::UnknownNode(top))?;
     list.insert(
         at + 1,
-        Node {
+        SharedNode::from(Node {
             id,
             name: name.to_owned(),
             kind: NodeKind::Group,
@@ -204,7 +205,7 @@ pub(crate) fn group(
             layout: Default::default(),
             component: None,
             children: Vec::new(),
-        },
+        }),
     );
     for member in members {
         move_node(page, member, Some(id), None)?;
@@ -247,15 +248,16 @@ pub(crate) fn ungroup(page: &mut Page, id: NodeId) -> Result<Vec<NodeId>, Comman
 /// a group always covers what it holds. Returns whether any changed.
 pub(crate) fn fit_groups(page: &mut Page, base: Option<&Page>) -> bool {
     /// The groups to fit, innermost first.
-    fn stale(nodes: &[Node], old: &[Node], base: &Page, found: &mut Vec<NodeId>) {
+    fn stale(nodes: &[SharedNode], old: &[SharedNode], base: &Page, found: &mut Vec<NodeId>) {
         for (index, node) in nodes.iter().enumerate() {
-            if node.children.is_empty() {
+            if node.children.is_empty() || old.get(index).is_some_and(|old| old.is_same(node)) {
                 continue;
             }
             // Unmoved nodes are found at once; the rest are looked up.
             let before = old
                 .get(index)
                 .filter(|old| old.id == node.id)
+                .map(|old| &**old)
                 .or_else(|| base.node(node.id));
             let Some(before) = before else {
                 stale(&node.children, &[], base, found);
@@ -345,7 +347,7 @@ pub(crate) fn duplicate_page(
             let mut node = components::duplicate(original, &mut next);
             crate::command::pair_ids(original, &node, &mut pairs);
             crate::command::strip_mains(&mut node);
-            node
+            SharedNode::from(node)
         })
         .collect();
     copy.nodes = nodes;

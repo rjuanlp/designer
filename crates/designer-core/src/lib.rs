@@ -44,8 +44,8 @@ pub use command::{
 };
 pub use model::{
     Color, Document, MAX_PATH_SEGMENTS, ModelError, Node, NodeId, NodeKind, Page, PageId,
-    PathContour, PathData, PathPoint, PathSegment, Rect, SharedPage, Stroke, StrokeAlign,
-    StrokeSides,
+    PathContour, PathData, PathPoint, PathSegment, Rect, SharedNode, SharedPage, Stroke,
+    StrokeAlign, StrokeSides,
 };
 pub use prototype::{
     DEFAULT_PROTOTYPE_DURATION_MS, FillOverride, INITIAL_STATE, MAX_NODE_OVERRIDES,

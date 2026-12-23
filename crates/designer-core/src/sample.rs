@@ -5,7 +5,7 @@
 
 use crate::{
     Animation, Color, Document, Node, NodeId, NodeKind, Page, PageId, PathData, PathPoint,
-    PathSegment, Prototype, Rect,
+    PathSegment, Prototype, Rect, SharedNode,
 };
 
 const CANVAS: Color = Color::rgb(30, 31, 36);
@@ -31,8 +31,14 @@ impl Ids {
     }
 }
 
-fn node(ids: &mut Ids, name: &str, kind: NodeKind, bounds: Rect, fill: Option<Color>) -> Node {
-    Node {
+fn node(
+    ids: &mut Ids,
+    name: &str,
+    kind: NodeKind,
+    bounds: Rect,
+    fill: Option<Color>,
+) -> SharedNode {
+    SharedNode::from(Node {
         stroke: None,
         id: ids.next(),
         name: name.to_owned(),
@@ -48,7 +54,7 @@ fn node(ids: &mut Ids, name: &str, kind: NodeKind, bounds: Rect, fill: Option<Co
         component: None,
         layout: Default::default(),
         children: Vec::new(),
-    }
+    })
 }
 
 fn rounded(radius: f64) -> NodeKind {
