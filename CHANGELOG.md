@@ -24,6 +24,10 @@
   another to join it over or under, or drop it on a heading to share the tabs; joined ones
   move together. Drag a corner to resize, and double click a tab to fold the panel to its
   heading. The design goes to the middle of the room that is left.
+- In focus, a button at the left opens the layers, floating, and the properties are a
+  panel as well. Go from one piece to another in the tree. The piece, its notes and the
+  strip of the pieces beside are centered in the room the panels leave, and none covers
+  another.
 - The curve editor is a panel too, in a tab beside the timeline.
 - Turn layers. Drag from just outside a corner: a dial shows how far, it stops at
   whole degrees and easily at eighths of a turn. Shift goes by 15° and Ctrl by

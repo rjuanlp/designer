@@ -1711,3 +1711,40 @@ Benchmark of 10,000 layers, step 4 and now, twice each: 20.7 and 21.4 ms before,
 20.9 ms now, on average.
 
 `verify.ps1 -Gpu`: exit 0, 563 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: panels and tree, step 7: focus
+
+By Claude, from page 5; the height of the tree (376 with its heading) is that of the drawing.
+
+- The tree and the properties of focus are the same floating panels as in clear, each with
+  its button. The stage of the canvas, the bar, the zoom, the strip of pieces and the notes
+  use only what the panels at the edges leave (`side_insets`).
+- Tests: the notes stay between the panels and never on the piece, at both sides. The code
+  of the edges that no longer exist is gone from `shell/panels.rs`, with its test; how the
+  panels give way in a small window is tested with the joined ones.
+- By hand, simulated input: page 5 whole, in its order (going to a piece, the tree, another
+  piece from it, the properties, under the tree with the place lit, `Esc`), 1440 x 900 and
+  1000 x 700 with both panels, the three modes, dark and light, Spanish and English. Nothing
+  covered another at either size. Clear and at hand looked at again.
+
+Differences with the drawing:
+
+- The properties keep the miniature and the rows of what the piece has inside, that focus
+  already had. The drawing shows only the plain properties.
+- Joined panels are 8 apart, as the guide says; the drawing leaves 16.
+- The bar of tools goes to the middle of the room with the piece, as in clear. In the drawing
+  it stays in the middle of the window.
+
+Decided here:
+
+- With less than 480 px between the panels there are no notes, and the piece takes their
+  room. The zoom goes over the piece when it does not fit beside the bar.
+- When the timeline does not fit between the panels, they end over it.
+- Which panels are open in focus is kept, as in the other two, for each mode.
+- A note under a panel left in the middle of the canvas is not shown.
+
+Benchmark of 10,000 layers, step 6 and now, five runs each in turns: 21.4 ms on average
+before (20.9 to 22.4) and 22.1 now (20.8 to 23.2). The difference is smaller than that
+between runs of the same program, and what is measured, the panels at hand, did not change.
+
+`verify.ps1 -Gpu`: exit 0, 562 passed, 0 failed, 16 ignored.

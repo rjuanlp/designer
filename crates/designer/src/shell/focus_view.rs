@@ -2,15 +2,20 @@
 //! selected, the rest dims, and what matters of it is told around it.
 
 use super::clear_view::card;
+use super::pieces::Area;
 use super::*;
 use crate::{layers, motion};
 use designer_core::{Animation, Sequence};
-use designer_engine::preferences::{Dock, Interface};
+use designer_engine::preferences::{Dock, Interface, PanelKind};
 use designer_render::document::{Veil, absolute_bounds};
 
 const EDGE: f32 = metrics::FLOAT_MARGIN;
 /// Part of the canvas the piece takes, across and down.
 const TAKES: (f64, f64) = (0.44, 0.72);
+/// Least room for a piece with notes at both sides.
+const WITH_NOTES: f32 = 480.0;
+/// Size of the buttons of the panels, which float under them.
+const BUTTON: f32 = 44.0;
 /// Largest zoom to look at something.
 const CLOSEST: f64 = 12.0;
 /// How much of the rest is covered.
@@ -27,6 +32,8 @@ const NOTES: usize = 3;
 /// Size of the miniature of a sibling, and of its tile.
 const MINI: (f32, f32) = (84.0, 34.0);
 const TILE: (f32, f32) = (96.0, 64.0);
+/// Room at a side of the canvas for the zoom.
+const CORNER: f32 = 174.0;
 /// Siblings drawn at once, around the one looked at.
 const SIBLINGS: usize = 24;
 /// Size of the timeline.
@@ -40,11 +47,15 @@ pub(super) struct Focused {
     node: Option<NodeId>,
     /// Something inside it that is selected without going to it.
     inner: Option<NodeId>,
-    /// Whether its properties are shown.
-    properties: bool,
+    /// What the panels took at each side when it was gone to.
+    /// With them, also the width of the window.
+    beside: [f32; 3],
     /// Drawings left until everything has its place and the page can be
     /// fitted between what floats.
     arriving: u8,
+    /// The pieces beside, and which one was brought into view.
+    scroll: designer_ui::ScrollHandle,
+    in_view: std::cell::Cell<Option<NodeId>>,
     /// When the rest began to dim.
     since: Option<Instant>,
 }
@@ -61,12 +72,12 @@ struct Note {
 }
 
 /// Where the notes go: for each one its corner and whether it is at the
-/// right. `points` are what they are about and `limit` is where something
-/// else begins at the right.
+/// right. `points` are what they are about and `limits` are where something
+/// else ends at the left and begins at the right.
 fn arrange(
     points: &[(f32, f32)],
     piece: ((f32, f32), (f32, f32)),
-    limit: f32,
+    limits: (f32, f32),
 ) -> Vec<Option<((f32, f32), bool)>> {
     let ((left, top), (width, height)) = piece;
     let center = left + width / 2.0;
@@ -90,11 +101,13 @@ fn arrange(
     for (side, mut notes) in sides.into_iter().enumerate() {
         notes.sort_by(|a, b| points[*a].1.total_cmp(&points[*b].1));
         let x = if side == 0 {
-            (left - AWAY - NOTE.0).max(EDGE)
-        } else {
             // Never on the piece, even if something covers a part of it.
+            (left - AWAY - NOTE.0)
+                .max(limits.0 + EDGE)
+                .min(left - NOTE.0 - metrics::SPACE_XS)
+        } else {
             (left + width + AWAY)
-                .min(limit - NOTE.0 - EDGE)
+                .min(limits.1 - NOTE.0 - EDGE)
                 .max(left + width + metrics::SPACE_XS)
         };
         let all = notes.len() as f32 * (NOTE.1 + NOTE_GAP) - NOTE_GAP;
@@ -330,10 +343,29 @@ impl Shell {
         if self.focused.screen.replace(self.screen) != Some(self.screen) {
             self.focused.arriving = 2;
         }
+        // The panels leave another room, once they are let go.
+        let [left, right] = self.side_insets();
+        let width = if left + right > 0.0 {
+            self.free_area(window).2
+        } else {
+            0.0
+        };
+        let beside = [left, right, width];
+        if beside != self.focused.beside && self.pieces.at_rest() {
+            self.focused.beside = beside;
+            self.focused.arriving = self.focused.arriving.max(1);
+            self.canvas.borrow_mut().hold_in_window();
+            return true;
+        }
         if self.focused.arriving > 0 {
             self.focused.arriving -= 1;
             if self.focused.arriving == 0 {
-                self.focus_on(self.selection);
+                let inner = self.focused.inner;
+                self.focus_on(match inner {
+                    Some(_) => self.focused.node,
+                    None => self.selection,
+                });
+                self.focused.inner = inner;
             }
             return true;
         }
@@ -359,7 +391,12 @@ impl Shell {
         };
         let area = match id {
             Some(id) => match absolute_bounds(page, id) {
-                Some(bounds) => Some((bounds, TAKES.0, TAKES.1)),
+                Some(bounds) => {
+                    let room = (self.pieces.stage.get()).map_or(f32::MAX, |(_, size)| size.0);
+                    // Without room for the notes, it takes theirs.
+                    let across = if room < WITH_NOTES { TAKES.1 } else { TAKES.0 };
+                    Some((bounds, across, TAKES.1))
+                }
                 None => return,
             },
             None => None,
@@ -385,12 +422,22 @@ impl Shell {
             return false;
         };
         if self.focused.inner.take().is_some() {
-            self.selection = Some(node);
+            self.go_to(Some(node));
             return true;
         }
-        self.selection = (self.session.document().page(self.page))
+        let holder = (self.session.document().page(self.page))
             .and_then(|page| layers::ancestors(&page.nodes, node).last().copied());
+        self.go_to(holder);
         true
+    }
+
+    /// Select something that is not pressed in the tree, whose row comes into
+    /// view.
+    fn go_to(&mut self, id: Option<NodeId>) {
+        self.selection = id;
+        if let Some(id) = id {
+            self.reveal_layer(id);
+        }
     }
 
     /// What dims the canvas around the piece.
@@ -425,13 +472,36 @@ impl Shell {
         );
         let (away, seen) = self.arrival();
         let page = (self.session.document().pages.iter()).find(|page| page.id == self.page);
-        let bar = if self.toolbar.dock == Dock::Bottom {
+        let animating = self.screen == Screen::Animate;
+        // The panels float under their buttons.
+        let under = BUTTON + metrics::SPACE_M;
+        let mut yard = (
+            (origin.0, origin.1 + under),
+            (size.0, (size.1 - under).max(1.0)),
+        );
+        self.pieces.canvas.set(Some(yard));
+        self.pieces.tree.set(self.tree_height());
+        let [at_left, at_right] = self.side_insets();
+        let room = size.0 - at_left - at_right;
+        let at_bottom = self.toolbar.dock == Dock::Bottom;
+        let bar = if at_bottom {
             metrics::TOOLBAR + metrics::SPACE_M
+        } else if room < 2.0 * (EDGE + CORNER) + 3.0 * TILE.0 {
+            // Over the zoom, with no room beside it.
+            metrics::TOOL + 2.0 * metrics::SPACE_M
         } else {
             0.0
         };
+        let bottom = EDGE + bar;
+        // Without room for the timeline between them, the panels end over it.
+        let crowded = animating && room - 2.0 * EDGE < TIMELINE.0.min(size.0 - 2.0 * EDGE);
+        let (timeline_left, timeline_room) = if crowded {
+            yard.1.1 = (yard.1.1 - bottom - TIMELINE.1).max(1.0);
+            (0.0, size.0)
+        } else {
+            (at_left, room)
+        };
         let beside = page.map_or_else(Vec::new, |page| siblings(page, self.focused.node));
-        let animating = self.screen == Screen::Animate;
         let below = if animating {
             TIMELINE.1 + metrics::SPACE_M
         } else if beside.len() > 1 {
@@ -439,29 +509,30 @@ impl Shell {
         } else {
             0.0
         };
-        let bottom = EDGE + bar;
-        let canvas =
-            self.staged_canvas(origin, ((0.0, 0.0), size), size, None, window, palette, cx);
+        // The bar and the zoom go in what the panels leave.
+        let top = EDGE + PATH;
+        let stage = ((at_left, top), (room, (size.1 - top).max(1.0)));
+        let canvas = self.staged_canvas(origin, stage, size, Some(yard), window, palette, cx);
         // What is looked at goes between the path and what is below.
-        let over = [0.0, EDGE + PATH, 0.0, bottom + below];
-        self.canvas.borrow_mut().set_stage(over);
-        let shown = page.zip(self.focused.node);
-        let open = self.focused.properties || self.wants_properties();
-        let inspector = self.panel_size(panels::Panel::Inspector, window);
-        let free = if open {
-            size.0 - EDGE - inspector
+        // In a narrow room the zoom is over it too.
+        let zoom = self.fixed_over_canvas(stage.1)[1];
+        let high = if zoom.y < stage.1.1 / 2.0 {
+            zoom.bottom()
         } else {
-            size.0
+            0.0
         };
-        let notes = shown
+        let over = [at_left, top + high, at_right, bottom + below];
+        self.canvas.borrow_mut().set_stage(over);
+        let notes = page
+            .zip(self.focused.node)
             .filter(|_| self.drag.is_none() && !self.editing_text())
-            .map(|(page, id)| self.notes_view(page, id, origin, (size.0, free), palette, cx))
+            .map(|(page, id)| {
+                let limits = (at_left, size.0 - at_right);
+                self.notes_view(page, id, origin, limits, palette, cx)
+            })
             .unwrap_or_default();
-        let room = size.1 - 2.0 * EDGE - 44.0 - metrics::SPACE_M - bottom;
-        if !open {
-            self.no_properties_area();
-        }
         let path_width = 560.0_f32.min(size.0 - 2.0 * (EDGE + 60.0));
+        let properties = PanelKind::properties(self.screen.mode());
         div()
             .relative()
             .flex_1()
@@ -479,46 +550,34 @@ impl Shell {
                     .children(page.map(|page| self.focus_path(page, palette, cx))),
             )
             .child(
-                card(palette)
-                    .right(px(EDGE - away))
-                    .top(px(EDGE))
-                    .opacity(seen)
-                    .p(px(5.0))
-                    .bg(rgb(palette.raised))
-                    .child(
-                        icon_button(
-                            "focus-properties",
-                            Icon::Settings,
-                            strings::properties(),
-                            palette,
-                            open,
-                        )
-                        .size(px(metrics::TOOL))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.focused.properties = !this.focused.properties;
-                            cx.notify();
-                        })),
-                    ),
-            )
-            .when(open, |this| {
-                this.child(
-                    self.focus_properties(inspector, room, palette, cx)
-                        .right(px(EDGE))
-                        .top(px(EDGE + 44.0 + metrics::SPACE_M)),
+                self.focus_button(
+                    "focus-layers",
+                    Icon::PanelLeft,
+                    PanelKind::Layers,
+                    palette,
+                    cx,
                 )
-            })
+                .left(px(EDGE - away))
+                .opacity(seen),
+            )
+            .child(
+                self.focus_button("focus-properties", Icon::Settings, properties, palette, cx)
+                    .right(px(EDGE - away))
+                    .opacity(seen),
+            )
             .when(!animating && beside.len() > 1, |this| {
                 this.children(page.map(|page| {
-                    self.siblings_view(page, &beside, size.0, palette, cx)
+                    let place = (at_left, room, if bar > 0.0 { EDGE } else { EDGE + CORNER });
+                    self.siblings_view(page, &beside, place, palette, cx)
                         .bottom(px(bottom - away))
                         .opacity(seen)
                 }))
             })
             .when(animating, |this| {
-                let width = TIMELINE.0.min(size.0 - 2.0 * EDGE);
+                let width = TIMELINE.0.min(timeline_room - 2.0 * EDGE);
                 this.child(
                     card(palette)
-                        .left(px((size.0 - width) / 2.0))
+                        .left(px(timeline_left + (timeline_room - width) / 2.0))
                         .w(px(width))
                         .bottom(px(bottom - away))
                         .opacity(seen)
@@ -528,6 +587,33 @@ impl Shell {
                         ),
                 )
             })
+    }
+
+    /// The button that opens a panel, and closes it.
+    fn focus_button(
+        &self,
+        id: &'static str,
+        icon: Icon,
+        kind: PanelKind,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let open = self.piece_seen(kind);
+        card(palette)
+            .top(px(EDGE))
+            .p(px(5.0))
+            .bg(rgb(palette.raised))
+            .child(
+                icon_button(id, icon, strings::panel_name(kind), palette, open)
+                    .size(px(metrics::TOOL))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.piece_seen(kind) {
+                            this.close_piece(kind, cx);
+                        } else {
+                            this.open_piece(kind, None, cx);
+                        }
+                    })),
+            )
     }
 
     /// The way from the page to the piece.
@@ -589,7 +675,7 @@ impl Shell {
                             .child(name),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selection = id;
+                        this.go_to(id);
                         this.focused.inner = None;
                         this.redraw(cx);
                     }))
@@ -638,13 +724,13 @@ impl Shell {
     }
 
     /// The notes around the piece, with a line from each to what it is about.
-    /// `width` is that of the canvas, and how much of it no panel covers.
+    /// `limits` are where the panels end at the left and begin at the right.
     fn notes_view(
         &self,
         page: &Page,
         id: NodeId,
         origin: (f32, f32),
-        width: (f32, f32),
+        limits: (f32, f32),
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -664,7 +750,7 @@ impl Shell {
         };
         let piece = (from, (to.0 - from.0, to.1 - from.1));
         // Looked at from so near, or so far, that they would be on top of it.
-        if piece.1.0 > width.0 - 2.0 * (NOTE.0 + EDGE) {
+        if piece.1.0 > limits.1 - limits.0 - 2.0 * (NOTE.0 + EDGE) {
             return Vec::new();
         }
         let notes: Vec<(Note, (f32, f32))> = notes(page, id, self.screen)
@@ -672,7 +758,18 @@ impl Shell {
             .filter_map(|note| place(note.at).map(|at| (note, at)))
             .collect();
         let points: Vec<(f32, f32)> = notes.iter().map(|(_, at)| *at).collect();
-        let places = arrange(&points, piece, width.1);
+        let mut places = arrange(&points, piece, limits);
+        // A panel in the middle of the canvas covers no note, nor half of it.
+        let panels = self.floating_areas();
+        for place in &mut places {
+            let covered = place.is_some_and(|(at, _)| {
+                let note = Area::new(at, NOTE).moved(origin);
+                panels.iter().any(|panel| panel.near(note, 0.0))
+            });
+            if covered {
+                *place = None;
+            }
+        }
         let (_, seen) = self.arrival();
         let accent = palette.accent;
         let lines: Vec<((f32, f32), (f32, f32))> = (places.iter().zip(&points))
@@ -750,8 +847,11 @@ impl Shell {
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 match goes {
-                                    Some(id) => this.selection = Some(id),
-                                    None => this.focused.properties = true,
+                                    Some(id) => this.go_to(Some(id)),
+                                    None => {
+                                        let mode = this.screen.mode();
+                                        this.open_piece(PanelKind::properties(mode), None, cx);
+                                    }
                                 }
                                 this.redraw(cx);
                             })),
@@ -767,14 +867,20 @@ impl Shell {
         &self,
         page: &Page,
         nodes: &[SharedNode],
-        width: f32,
+        // The room between the panels, and what is left at each side of it.
+        (left, room, margin): (f32, f32, f32),
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let pad = metrics::SPACE_S;
         let step = TILE.0 + metrics::SPACE_XS;
         let wanted = nodes.len() as f32 * step - metrics::SPACE_XS + 2.0 * pad + 2.0;
-        let own = wanted.min((width - 2.0 * EDGE - 2.0 * 190.0).max(3.0 * step));
+        let own = wanted.min(room - 2.0 * margin);
+        if self.focused.in_view.replace(self.focused.node) != self.focused.node
+            && let Some(index) = (nodes.iter()).position(|node| Some(node.id) == self.focused.node)
+        {
+            self.focused.scroll.scroll_to_item(index);
+        }
         let tiles = nodes.iter().map(|node| {
             let id = node.id;
             let chosen = self.focused.node == Some(id);
@@ -821,12 +927,12 @@ impl Shell {
                         .child(node.name.clone()),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selection = Some(id);
+                    this.go_to(Some(id));
                     this.redraw(cx);
                 }))
         });
         card(palette)
-            .left(px((width - own) / 2.0))
+            .left(px(left + (room - own) / 2.0))
             .w(px(own))
             .child(
                 div()
@@ -835,26 +941,26 @@ impl Shell {
                     .gap(px(metrics::SPACE_XS))
                     .p(px(pad))
                     .overflow_x_scroll()
+                    .track_scroll(&self.focused.scroll)
                     .children(tiles),
             )
     }
 
-    /// Open or close the properties, that this arrangement keeps closed.
-    pub(super) fn show_focus_properties(&mut self, open: bool) {
-        self.focused.properties = open;
-    }
-
     /// The piece and what it has inside, each with its properties when it is
     /// pressed.
-    fn focus_properties(
+    pub(super) fn focus_properties(
         &self,
         width: f32,
         room: f32,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let panel = card(palette)
-            .w(px(width))
+        // The heading of the panel and the miniature are over the rows.
+        let above = 84.0 + 2.0 * metrics::SPACE_M + 2.0;
+        let kind = PanelKind::properties(self.screen.mode());
+        let panel = div()
+            .relative()
+            .w_full()
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 this.settle_text(window, cx);
             }));
@@ -998,7 +1104,15 @@ impl Shell {
                             .id("focus-scroll")
                             .min_h_0()
                             .overflow_y_scroll()
-                            .children(rows),
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_none()
+                                    .flex_col()
+                                    .children(rows)
+                                    .child(self.natural_height(kind, above)),
+                            ),
                     ),
             )
             .child(self.properties_area())
@@ -1054,15 +1168,24 @@ mod tests {
             (560.0, 305.0),
             (680.0, 320.0),
         ];
-        let places = arrange(&points, piece, 1100.0);
+        let places = arrange(&points, piece, (0.0, 1100.0));
         let right = |limit| {
-            let places = arrange(&points, piece, limit);
+            let places = arrange(&points, piece, (0.0, limit));
             let mut right = places.iter().flatten().filter(|(_, right)| *right);
             right.next().expect("a note at the right").0.0
         };
         // A panel moves them nearer, but not over the piece.
         assert_eq!(right(860.0), 860.0 - NOTE.0 - EDGE);
         assert!(right(860.0) < right(1100.0) && right(720.0) > 700.0);
+        // The same at the left.
+        let left = |limit| {
+            let places = arrange(&points, piece, (limit, 1100.0));
+            let mut left = places.iter().flatten().filter(|(_, right)| !*right);
+            left.next().expect("a note at the left").0.0
+        };
+        assert_eq!(left(0.0), 400.0 - AWAY - NOTE.0);
+        assert_eq!(left(240.0), 240.0 + EDGE);
+        assert!(left(380.0) + NOTE.0 < 400.0);
         // Six fit; the one nearest to the middle that finds none goes without.
         assert_eq!(places.iter().flatten().count(), 6);
         for (index, a) in places.iter().enumerate() {

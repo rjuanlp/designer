@@ -87,7 +87,7 @@ impl Shell {
     ) -> Div {
         let (left, top, width, height) = self.free_area(window);
         let timeline = if self.screen == Screen::Animate {
-            self.panel_size(panels::Panel::Timeline, window)
+            self.timeline_height(window)
         } else {
             0.0
         };
@@ -202,7 +202,7 @@ impl Shell {
                             self.timeline(LayoutMode::Wide, timeline, palette, cx)
                                 .border_color(rgb(palette.panel)),
                         )
-                        .child(self.grip(panels::Panel::Timeline, timeline, palette, cx)),
+                        .child(self.timeline_grip(timeline, palette, cx)),
                 )
             })
     }

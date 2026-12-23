@@ -3174,9 +3174,9 @@ impl Shell {
             .size_full()
             .bg(rgb(palette.panel))
             .child(if self.screen == Screen::Preview {
-                self.states_section(window, palette, cx)
+                self.states_section(palette, cx)
             } else {
-                self.pages_section(window, palette, cx)
+                self.pages_section(palette, cx)
             })
             .child(
                 div()
@@ -3474,11 +3474,10 @@ impl Shell {
         if mode == LayoutMode::Narrow && self.narrow_panel != NarrowPanel::Inspector {
             self.no_properties_area();
         }
-        // The panels at hand and those of the clear canvas are moved in the
-        // same way.
+        // The panels of the three interfaces are moved in the same way.
         self.pieces
             .whole
-            .set(mode == LayoutMode::Wide && !self.home && !self.is_focus(mode));
+            .set(mode == LayoutMode::Wide && !self.home);
         if self.is_clear(mode) {
             self.pieces.room.set(None);
             return self.clear_space(window, palette, cx);
@@ -3495,7 +3494,7 @@ impl Shell {
         let top = top + metrics::HEADER_HEIGHT;
         let animating = self.screen == Screen::Animate;
         let timeline = if animating {
-            self.panel_size(panels::Panel::Timeline, window)
+            self.timeline_height(window)
         } else {
             0.0
         };

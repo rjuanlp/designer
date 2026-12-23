@@ -176,13 +176,8 @@ impl Shell {
     }
 
     /// The pages over the layers, in a narrow window.
-    pub(super) fn pages_section(
-        &self,
-        window: &Window,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let height = self.panel_size(panels::Panel::Pages, window);
+    pub(super) fn pages_section(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let height = self.pages_height();
         div()
             .relative()
             .flex()
@@ -466,7 +461,10 @@ impl Shell {
         self.all_pages = None;
         self.selection = None;
         self.page_card = true;
-        self.show_focus_properties(true);
+        if self.interface == Interface::Focus {
+            // Nothing opens it by itself there.
+            self.open_piece(PanelKind::Properties, None, cx);
+        }
         if !self.screen.edits() {
             self.select_screen(Screen::Design, cx);
         }

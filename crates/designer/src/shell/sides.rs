@@ -581,6 +581,12 @@ impl Shell {
                     );
                 }
                 P::Properties | P::Interactions => {
+                    if self.interface == Interface::Focus {
+                        return (
+                            None,
+                            self.focus_properties(w, h, palette, cx).into_any_element(),
+                        );
+                    }
                     let own = div()
                         .relative()
                         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {

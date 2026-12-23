@@ -65,7 +65,7 @@ app before each step.
 4. At hand: move, join in tabs and resize. **Done.**
 5. Save arrangements, one for each mode, and go back to the original. **Done.**
 6. Clear: join floating panels to each other and fold them. **Done.**
-7. Focus: the button of the tree, and the piece making room for the panels.
+7. Focus: the button of the tree, and the piece making room for the panels. **Done.**
 
 - **Panels that each person arranges**: move them by their tab, join them in tabs,
   dock, float, resize and fold them, in the three arrangements (at hand, clear and

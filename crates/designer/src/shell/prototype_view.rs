@@ -165,13 +165,8 @@ impl Shell {
     }
 
     /// The states of the page over the layers, in a narrow window.
-    pub(super) fn states_section(
-        &self,
-        window: &Window,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let height = self.panel_size(panels::Panel::Pages, window);
+    pub(super) fn states_section(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let height = self.pages_height();
         div()
             .relative()
             .flex()

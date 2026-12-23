@@ -19,6 +19,8 @@ const NEAR: f32 = 14.0;
 pub(super) const CARRY: f32 = 4.0;
 /// Tallest content of a panel before it scrolls.
 const TALLEST: f32 = 480.0;
+/// Usual height of what the layers have inside in focus.
+const FOCUS_TREE: f32 = 340.0;
 /// Tallest something is while it is carried.
 const CARRIED: f32 = 300.0;
 /// Room at the left of the first tab.
@@ -200,16 +202,22 @@ fn shown(place: (f32, f32), size: (f32, f32), canvas: (f32, f32)) -> (f32, f32) 
 /// Give each of these heights what it wants, or take from all of them, as
 /// far as the least of each one, what does not fit.
 fn squeeze(wants: &[(f32, f32)], room: f32) -> Vec<f32> {
-    let total: f32 = wants.iter().map(|(want, _)| want).sum();
-    let slack: f32 = wants.iter().map(|(want, least)| want - least).sum();
-    let part = if slack > 0.0 {
-        ((total - room).max(0.0) / slack).min(1.0)
-    } else {
-        0.0
-    };
+    let part = gives(wants, room);
     (wants.iter())
         .map(|(want, least)| want - (want - least) * part)
         .collect()
+}
+
+/// How much, of what is between their least and what they want, all of them
+/// lose to fit in the room.
+fn gives(wants: &[(f32, f32)], room: f32) -> f32 {
+    let total: f32 = wants.iter().map(|(want, _)| want).sum();
+    let slack: f32 = wants.iter().map(|(want, least)| want - least).sum();
+    if slack > 0.0 {
+        ((total - room).max(0.0) / slack).min(1.0)
+    } else {
+        0.0
+    }
 }
 
 /// What floats, with its place and the height of each of its groups.
@@ -339,6 +347,11 @@ pub(super) struct Pieces {
 }
 
 impl Pieces {
+    /// Whether no panel is being carried nor resized.
+    pub fn at_rest(&self) -> bool {
+        self.stretch.is_none() && !self.drag.as_ref().is_some_and(|drag| drag.moved)
+    }
+
     pub fn new(all: Arrangements, mine: designer_engine::preferences::Mine) -> Self {
         let mut inside = pieces_body::Inside::default();
         inside.mine = mine;
@@ -531,6 +544,10 @@ impl Shell {
         let hand = !self.pieces.whole.get() || self.at_hand();
         match kind {
             kind if hand && P::MAIN.contains(&kind) => sides::floating_height(kind),
+            // Short at first in focus: another one goes under it.
+            P::Layers if self.interface == Interface::Focus => {
+                self.pieces.tree.get().min(FOCUS_TREE)
+            }
             P::Layers => self.pieces.tree.get(),
             P::Pages | P::States => clear_view::STRIP,
             P::Properties | P::Interactions => inside().unwrap_or(420.0),
@@ -634,13 +651,7 @@ impl Shell {
         };
         let (left, right) = (edge(true), edge(false));
         let room = canvas - 2.0 * metrics::FLOAT_MARGIN - sides::MIN_CANVAS;
-        let excess = (left.0 + right.0 - room).max(0.0);
-        let slack = left.0 - left.1 + right.0 - right.1;
-        let part = if slack > 0.0 {
-            (excess / slack).min(1.0)
-        } else {
-            0.0
-        };
+        let part = gives(&[left, right], room);
         want - (want - least(stack)).max(0.0) * part
     }
 

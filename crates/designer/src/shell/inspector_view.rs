@@ -1036,7 +1036,6 @@ impl Shell {
                     .update(cx, |this, cx| {
                         window.focus(&this.focus);
                         this.page_card = false;
-                        this.show_focus_properties(false);
                         cx.notify();
                     })
                     .ok();
