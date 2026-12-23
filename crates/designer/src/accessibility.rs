@@ -126,7 +126,7 @@ pub(crate) const A11Y_IMPORT: u64 = 3063;
 /// Themes, in [`Accent::ALL`] order.
 pub(crate) const A11Y_ACCENT_BASE: u64 = 3070;
 /// Tasks that start a document, in [`Screen::ALL`] order.
-pub(crate) const A11Y_TASK_BASE: u64 = 3080;
+pub(crate) const A11Y_TASK_BASE: u64 = 3090;
 /// Recent documents, most recent first.
 pub(crate) const A11Y_RECENT_BASE: u64 = 3200;
 /// Opens another window.
@@ -158,6 +158,8 @@ pub(crate) const A11Y_CHOICE_BASE: u64 = 5210;
 pub(crate) const A11Y_ORIGINAL_SIZE: u64 = 5300;
 /// Add or remove a frame's auto layout.
 pub(crate) const A11Y_AUTO_LAYOUT: u64 = 5301;
+/// Keep the proportions of layers when they change size.
+pub(crate) const A11Y_PROPORTIONAL: u64 = 5302;
 pub(crate) const A11Y_LAYER_CONTROL_BASE: u64 = 1 << 48;
 
 /// Open projects, by their identity.
@@ -198,6 +200,8 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) bounds: A11yRect,
     pub(crate) focus: A11yNodeId,
     pub(crate) dark: bool,
+    /// Layers keep their proportions when they change size.
+    pub(crate) proportional: bool,
     pub(crate) components: bool,
     pub(crate) timeline_state: Option<(
         crate::timeline::Channel,
@@ -251,6 +255,7 @@ impl A11ySnapshot<'_> {
             bounds,
             focus,
             dark,
+            proportional,
             components,
             timeline_state,
             playing,
@@ -284,6 +289,7 @@ impl A11ySnapshot<'_> {
             bounds,
             focus,
             dark,
+            proportional,
             components,
             timeline_state,
             playing,
@@ -321,6 +327,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         bounds,
         focus,
         dark,
+        proportional,
         components,
         timeline_state,
         playing,
@@ -915,6 +922,15 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 ));
                 content_children.push(A11yNodeId(A11Y_NO_FILL));
             }
+            if Field::Width.available(n) {
+                nodes.push(accessible_button(
+                    A11Y_PROPORTIONAL,
+                    strings::keep_proportions(),
+                    true,
+                    Some(proportional),
+                ));
+                content_children.push(A11yNodeId(A11Y_PROPORTIONAL));
+            }
             let parent = crate::inspector::parent_of(page, n.id);
             for (index, choice) in Choice::all().into_iter().enumerate() {
                 if choice.available_in(n, parent) {
@@ -1390,6 +1406,7 @@ mod tests {
             bounds: A11yRect::new(0.0, 0.0, 800.0, 600.0),
             focus: A11yNodeId(u64::MAX),
             dark: true,
+            proportional: false,
             components: true,
             timeline_state: None,
             playing: false,

@@ -315,6 +315,205 @@ const LAVENDER: Scheme = Scheme {
     ]),
 };
 
+const MINT: Scheme = Scheme {
+    modes: [
+        hue_of([0x02684a, 0x014631, 0x096b4d, 0x99d7bb, 0xe0f2e9, 0x223d31]),
+        hue_of([0xaf2c1f, 0x81140a, 0xaf2c1f, 0xffb1a3, 0xfee7e3, 0x512a24]),
+        hue_of([0x5d34a4, 0x3e1a76, 0x8460d2, 0xcbbcff, 0xeeeafd, 0x393052]),
+    ],
+    light: surfaces(
+        LIGHT,
+        [
+            0xd3e3db, 0xf7fcfa, 0xe7f1ec, 0xeff7f3, 0xfdfefe, 0xccdad3, 0xdceae3, 0x0d1e17,
+            0x465d52,
+        ],
+    ),
+    dark: surfaces(
+        DARK,
+        [
+            0x06160f, 0x092017, 0x153025, 0x0f271d, 0x163428, 0x254537, 0x1f3c30, 0xecf6f1,
+            0x9bbbac,
+        ],
+    ),
+    header: Some([
+        [0xc9f5e1, 0xa6e5ca, 0x0c3b2c],
+        [0x1b4236, 0x0f2a21, 0xe2fbf0],
+    ]),
+};
+
+const LEMON: Scheme = Scheme {
+    modes: [
+        hue_of([0x6c5901, 0x493c01, 0x6c5901, 0xd6c78f, 0xf1eddd, 0x3d371e]),
+        hue_of([0xb60254, 0x81043a, 0xb60254, 0xfeadbf, 0xfde6ea, 0x502932]),
+        hue_of([0x0c54a0, 0x01376f, 0x155aa7, 0xa2cafe, 0xe2eeff, 0x223853]),
+    ],
+    light: surfaces(
+        LIGHT,
+        [
+            0xe1dfd0, 0xfcfbf6, 0xf0eee5, 0xf6f5ee, 0xfefefd, 0xd9d7c9, 0xe9e7d9, 0x1d1b0b,
+            0x5b5742,
+        ],
+    ),
+    dark: surfaces(
+        DARK,
+        [
+            0x151205, 0x1f1c07, 0x2f2b13, 0x26220c, 0x332e13, 0x423e21, 0x3a361c, 0xf5f4ea,
+            0xb8b396,
+        ],
+    ),
+    header: Some([
+        [0xffe46b, 0xf0cc3f, 0x2e2600],
+        [0x463d0b, 0x2c2605, 0xfff4b8],
+    ]),
+};
+
+const SKY: Scheme = Scheme {
+    modes: [
+        hue_of([0x0068a5, 0x004976, 0x0068a5, 0x96cefe, 0xe0effd, 0x1e3950]),
+        hue_of([0x9e4604, 0x712e00, 0x9e4604, 0xfeb38d, 0xffe7dc, 0x4f2c1a]),
+        hue_of([0xae1a69, 0x7e0349, 0xae1a69, 0xffaacb, 0xfee5ee, 0x4f2938]),
+    ],
+    light: surfaces(
+        LIGHT,
+        [
+            0xd3e0e8, 0xf8fcfe, 0xe7eff5, 0xeff6f9, 0xfdfeff, 0xccd8e0, 0xdce8f0, 0x0e1c24,
+            0x475a65,
+        ],
+    ),
+    dark: surfaces(
+        DARK,
+        [
+            0x07141c, 0x0b1e28, 0x172d39, 0x11242f, 0x19313e, 0x274150, 0x213946, 0xecf5fa,
+            0x9cb7c7,
+        ],
+    ),
+    header: Some([
+        [0xd6ecff, 0xb2d8fa, 0x0b2a4a],
+        [0x1e3a55, 0x12273b, 0xe3f2ff],
+    ]),
+};
+
+const BUBBLEGUM: Scheme = Scheme {
+    modes: [
+        hue_of([0xbe037d, 0x8b005a, 0xbe037d, 0xfeaad1, 0xfee5f0, 0x4e293b]),
+        hue_of([0x7935c6, 0x561c93, 0x7935c6, 0xd1b9fe, 0xf0e9ff, 0x3b2f51]),
+        hue_of([0x08686c, 0x02464a, 0x08686c, 0x92d5d9, 0xdef1f2, 0x1e3c3e]),
+    ],
+    light: surfaces(
+        LIGHT,
+        [
+            0xead9e0, 0xfff9fc, 0xf6eaef, 0xfaf2f5, 0xfffefe, 0xe1d1d8, 0xf1e1e8, 0x25141c,
+            0x674f59,
+        ],
+    ),
+    dark: surfaces(
+        DARK,
+        [
+            0x1c0d14, 0x28141e, 0x3a212d, 0x301a24, 0x3f2431, 0x513241, 0x472c39, 0xfbf0f4,
+            0xc9a7b6,
+        ],
+    ),
+    header: Some([
+        [0xffd3e6, 0xf8b2d1, 0x4a0b2e],
+        [0x4d2139, 0x331324, 0xffe3f0],
+    ]),
+};
+
+const SUNSET: Scheme = Scheme {
+    modes: [
+        hue_of([0xbe3b02, 0x8c2900, 0xbe3b02, 0xfdb29b, 0xfde7e1, 0x512b1f]),
+        hue_of([0x70279a, 0x4d0c6e, 0x9b54c8, 0xddb3fd, 0xf3e8fc, 0x402d4e]),
+        hue_of([0xc00652, 0x8b0339, 0xc00652, 0xfdaebc, 0xfee6e9, 0x512931]),
+    ],
+    light: surfaces(
+        LIGHT,
+        [
+            0xdddcee, 0xfbfbfe, 0xedecf8, 0xf4f3fc, 0xfefefd, 0xd5d4e5, 0xe5e4f5, 0x1a172a,
+            0x56536d,
+        ],
+    ),
+    dark: surfaces(
+        DARK,
+        [
+            0x120f20, 0x1b172e, 0x2a2641, 0x211d36, 0x2d2847, 0x3d3859, 0x35314f, 0xf3f2fe,
+            0xb1add2,
+        ],
+    ),
+    header: None,
+};
+
+const WINE: Scheme = Scheme {
+    modes: [
+        hue_of([0x6b1426, 0x42000f, 0xb65963, 0xfcb0b4, 0xfee6e7, 0x4c2c2f]),
+        hue_of([0x785214, 0x543600, 0x785214, 0xe2c297, 0xf5ebdf, 0x423421]),
+        hue_of([0x3f5830, 0x253919, 0x4a643b, 0xb9d0ad, 0xe8efe5, 0x303a2c]),
+    ],
+    light: surfaces(
+        LIGHT,
+        [
+            0xe9dada, 0xfefafa, 0xf5ebeb, 0xfaf2f2, 0xfffefe, 0xe0d2d2, 0xf0e2e2, 0x241616,
+            0x655151,
+        ],
+    ),
+    dark: surfaces(
+        DARK,
+        [
+            0x1b0e0e, 0x271616, 0x382424, 0x2e1c1c, 0x3d2627, 0x4f3536, 0x462e2f, 0xfaf0f0,
+            0xc7aaaa,
+        ],
+    ),
+    header: None,
+};
+
+const AURORA: Scheme = Scheme {
+    modes: [
+        hue_of([0x017044, 0x014d2e, 0x017044, 0x95dab1, 0xdff3e6, 0x1f3e2d]),
+        hue_of([0x6834c6, 0x491a92, 0x8456e8, 0xc9bdfd, 0xedeafd, 0x383053]),
+        hue_of([0x0d687e, 0x054757, 0x0d687e, 0x8fd3e9, 0xdef1f7, 0x1d3c45]),
+    ],
+    light: surfaces(
+        LIGHT,
+        [
+            0xd7def1, 0xfafbfe, 0xe9eefa, 0xf1f4fe, 0xfffefd, 0xcfd6e7, 0xdfe6f7, 0x13192c,
+            0x4d5670,
+        ],
+    ),
+    dark: surfaces(
+        DARK,
+        [
+            0x0c1122, 0x131a31, 0x202845, 0x182039, 0x222c4b, 0x303b5d, 0x2a3453, 0xeff3fd,
+            0xa4b1d7,
+        ],
+    ),
+    header: None,
+};
+
+const INK: Scheme = Scheme {
+    modes: [
+        hue_of([0x282622, 0x0e0d0a, 0x5c5b56, 0xc9c7c3, 0xededeb, 0x373735]),
+        hue_of([0xb7191c, 0x86020b, 0xb7191c, 0xffb0a6, 0xfee7e4, 0x512a25]),
+        hue_of([0x254c96, 0x102e6a, 0x3057a3, 0xabc8fd, 0xe4edfe, 0x283752]),
+    ],
+    light: surfaces(
+        LIGHT,
+        [
+            0xe0deda, 0xfbfbf9, 0xefeeeb, 0xf5f4f2, 0xfefefe, 0xd7d6d2, 0xe7e6e2, 0x1c1a16,
+            0x595650,
+        ],
+    ),
+    dark: surfaces(
+        DARK,
+        [
+            0x14120e, 0x1d1b16, 0x2c2a23, 0x24211b, 0x302d26, 0x403d35, 0x38352e, 0xf4f3f0,
+            0xb5b2a9,
+        ],
+    ),
+    header: Some([
+        [0xf5f1e6, 0xe3dccb, 0x1a1814],
+        [0x2b2924, 0x191814, 0xf7f4ec],
+    ]),
+};
+
 fn scheme(accent: Accent) -> &'static Scheme {
     match accent {
         Accent::Plum => &PLUM,
@@ -327,6 +526,14 @@ fn scheme(accent: Accent) -> &'static Scheme {
         Accent::Graphite => &GRAPHITE,
         Accent::Clay => &CLAY,
         Accent::Lavender => &LAVENDER,
+        Accent::Mint => &MINT,
+        Accent::Lemon => &LEMON,
+        Accent::Sky => &SKY,
+        Accent::Bubblegum => &BUBBLEGUM,
+        Accent::Sunset => &SUNSET,
+        Accent::Wine => &WINE,
+        Accent::Aurora => &AURORA,
+        Accent::Ink => &INK,
     }
 }
 

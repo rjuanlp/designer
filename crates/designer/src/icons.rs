@@ -132,6 +132,10 @@ pub enum Icon {
     SpreadX,
     /// Leave the same room between layers, top to bottom.
     SpreadY,
+    /// Width and height tied together.
+    Link,
+    /// Width and height on their own.
+    Unlink,
     /// Align text to the left.
     AlignLeft,
     /// Center text.
@@ -228,7 +232,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 107] = [
+    pub const ALL: [Self; 109] = [
         Self::Window,
         Self::ToWindow,
         Self::DropShadow,
@@ -277,6 +281,8 @@ impl Icon {
         Self::Detach,
         Self::AutoLayout,
         Self::FontCatalog,
+        Self::Link,
+        Self::Unlink,
         Self::AlignLeft,
         Self::AlignCenter,
         Self::AlignRight,
@@ -670,6 +676,14 @@ impl Icon {
             Self::SpreadY => (
                 "icons/spread-y.svg",
                 r##"<path d="M2 2h12M2 14h12M4.5 6.5h7v3h-7Z"/>"##,
+            ),
+            Self::Link => (
+                "icons/link.svg",
+                r#"<path d="M6.5 4.5H5a3.5 3.5 0 0 0 0 7h1.5M9.5 4.5H11a3.5 3.5 0 0 1 0 7H9.5M5.5 8h5"/>"#,
+            ),
+            Self::Unlink => (
+                "icons/unlink.svg",
+                r#"<path d="M5.5 4.5H5a3.5 3.5 0 0 0 0 7h.5M10.5 4.5h.5a3.5 3.5 0 0 1 0 7h-.5"/>"#,
             ),
             Self::AlignLeft => (
                 "icons/align-left.svg",

@@ -129,6 +129,17 @@ pub(crate) fn resized(
     )
 }
 
+/// The other side of a layer whose width or height was typed, so that it keeps
+/// the proportions it had. Nothing if the layer had no size to keep.
+pub(crate) fn other_side(field: Field, before: Rect, after: Rect) -> Option<(Field, f64)> {
+    let (field, side, old, new) = match field {
+        Field::Width => (Field::Height, before.height, before.width, after.width),
+        Field::Height => (Field::Width, before.width, before.height, after.height),
+        _ => return None,
+    };
+    (old > 0.0).then(|| (field, (side * new / old * 100.0).round() / 100.0))
+}
+
 /// The operations that stretch the chosen layers as `from` becomes `to`.
 pub(crate) fn resize(
     page: &Page,
@@ -452,6 +463,25 @@ mod tests {
         assert_eq!(bounds(2), Rect::new(10.0, 20.0, 80.0, 30.0));
         assert_eq!(bounds(3), Rect::new(390.0, 100.0, 120.0, 30.0));
         assert_eq!(area(page, &chosen), Some(to));
+    }
+
+    #[test]
+    fn typing_one_side_works_out_the_other() {
+        let before = Rect::new(5.0, 5.0, 200.0, 100.0);
+        let wide = Rect::new(5.0, 5.0, 300.0, 100.0);
+        assert_eq!(
+            other_side(Field::Width, before, wide),
+            Some((Field::Height, 150.0))
+        );
+        let tall = Rect::new(5.0, 5.0, 200.0, 33.0);
+        assert_eq!(
+            other_side(Field::Height, before, tall),
+            Some((Field::Width, 66.0))
+        );
+        // Moving it is not resizing it.
+        assert_eq!(other_side(Field::X, before, wide), None);
+        let flat = Rect::new(0.0, 0.0, 0.0, 100.0);
+        assert_eq!(other_side(Field::Width, flat, wide), None);
     }
 
     #[test]

@@ -123,6 +123,14 @@ pub fn accent_label(accent: designer_engine::preferences::Accent) -> &'static st
         Accent::Graphite => pick("Grafito", "Graphite"),
         Accent::Clay => pick("Arcilla", "Clay"),
         Accent::Lavender => pick("Lavanda", "Lavender"),
+        Accent::Mint => pick("Menta", "Mint"),
+        Accent::Lemon => pick("Limón", "Lemon"),
+        Accent::Sky => pick("Cielo", "Sky"),
+        Accent::Bubblegum => pick("Chicle", "Bubblegum"),
+        Accent::Sunset => pick("Atardecer", "Sunset"),
+        Accent::Wine => pick("Vino", "Wine"),
+        Accent::Aurora => pick("Aurora", "Aurora"),
+        Accent::Ink => pick("Tinta", "Ink"),
     }
 }
 
@@ -2185,6 +2193,12 @@ pub fn instance_of(main: &str) -> String {
     say!("Instancia de «{main}»", "Instance of “{main}”")
 }
 
+pub fn keep_proportions() -> &'static str {
+    pick(
+        "Mantener la proporción (Mayús lo invierte)",
+        "Keep proportions (Shift does the opposite)",
+    )
+}
 pub fn auto_layout() -> &'static str {
     pick("Auto layout", "Auto layout")
 }

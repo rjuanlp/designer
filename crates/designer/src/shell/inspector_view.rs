@@ -244,6 +244,10 @@ impl Shell {
             }
             return true;
         }
+        if target == A11Y_PROPORTIONAL && request.action == A11yAction::Click {
+            self.toggle_proportional(cx);
+            return true;
+        }
         if target == A11Y_AUTO_LAYOUT && request.action == A11yAction::Click {
             if let Some(id) = self.selection {
                 self.toggle_auto_layout(id, cx);
@@ -497,6 +501,32 @@ impl Shell {
         self.redraw(cx);
     }
 
+    /// Tie the width and height of layers together, or let them go.
+    pub(super) fn toggle_proportional(&mut self, cx: &mut Context<Self>) {
+        use designer_engine::preferences::Preferences;
+        self.proportional = !self.proportional;
+        let data_dir = designer_engine::identity::data_dir();
+        let mut preferences = Preferences::load(&data_dir).preferences;
+        preferences.proportional = self.proportional;
+        if let Err(error) = preferences.save(&data_dir) {
+            self.status = Some(strings::preferences_save_failed(&error).into());
+        }
+        cx.notify();
+    }
+
+    /// The place and size of a layer as the field shows them.
+    fn shown_bounds(
+        &self,
+        page: &Page,
+        id: NodeId,
+        state: Option<PrototypeStateId>,
+    ) -> Option<designer_core::Rect> {
+        if self.showing_moment() {
+            return Some(page.at_time(self.animation.time_ms).node(id)?.bounds);
+        }
+        Some(inspector::effective_node(page, id, state)?.bounds)
+    }
+
     /// Add or remove a frame's auto layout as one transaction.
     pub(super) fn toggle_auto_layout(&mut self, id: NodeId, cx: &mut Context<Self>) {
         let result = self
@@ -595,8 +625,9 @@ impl Shell {
     ) -> Result<Vec<Operation>, ()> {
         let document = self.session.document();
         let mut operations = Vec::new();
-        // Changes to a prototype state replace all of it, so each one must
-        // start from the previous.
+        let tied = self.proportional && !reset && matches!(field, Field::Width | Field::Height);
+        // Changes to a prototype state replace all of it, and the second side
+        // of a size keeps the first, so each one must start from the previous.
         let mut changed: Option<Document> = None;
         for (id, value) in values {
             let page = changed
@@ -605,11 +636,29 @@ impl Shell {
                 .page(page_id)
                 .ok_or(())?;
             let next = self.field_operations(page, (page_id, *id, state), field, value, reset)?;
-            if state.is_some() && values.len() > 1 {
+            let other = if tied {
+                let base = changed.as_ref().unwrap_or(document);
+                let after = base.transact(&next).map_err(|_| ())?.0;
+                let bounds = |of: &Document| self.shown_bounds(of.page(page_id)?, *id, state);
+                let sides = bounds(base).zip(bounds(&after));
+                changed = Some(after);
+                sides.and_then(|(before, now)| crate::transform::other_side(field, before, now))
+            } else {
+                None
+            };
+            if !tied && state.is_some() && values.len() > 1 {
                 let base = changed.as_ref().unwrap_or(document);
                 changed = Some(base.transact(&next).map_err(|_| ())?.0);
             }
             operations.extend(next);
+            if let Some((side, value)) = other {
+                let base = changed.as_ref().unwrap_or(document);
+                let page = base.page(page_id).ok_or(())?;
+                let target = (page_id, *id, state);
+                let next = self.field_operations(page, target, side, &value.to_string(), false)?;
+                changed = Some(base.transact(&next).map_err(|_| ())?.0);
+                operations.extend(next);
+            }
         }
         Ok(operations)
     }
@@ -1200,6 +1249,23 @@ impl Shell {
         })
     }
 
+    fn proportional_button(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let icon = if self.proportional {
+            Icon::Link
+        } else {
+            Icon::Unlink
+        };
+        icon_button(
+            "proportional",
+            icon,
+            strings::keep_proportions(),
+            palette,
+            self.proportional,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_proportional(cx)))
+        .into_any_element()
+    }
+
     /// Fields two by two, skipping those the layer does not have.
     fn field_pairs(
         &self,
@@ -1216,13 +1282,30 @@ impl Shell {
         shown
             .chunks(2)
             .map(|pair| {
+                let mut cells: Vec<AnyElement> = pair
+                    .iter()
+                    .map(|field| self.field_cell(node, *field, palette, cx))
+                    .collect();
+                // What ties width and height sits between them, and the pair
+                // over it lines up with both.
+                let tie = match pair {
+                    [Field::Width, Field::Height] => Some(self.proportional_button(palette, cx)),
+                    [Field::X, Field::Y] => Some(
+                        div()
+                            .flex_none()
+                            .w(px(metrics::ROW_HEIGHT))
+                            .into_any_element(),
+                    ),
+                    _ => None,
+                };
+                let gap = if tie.is_some() { 2.0 } else { metrics::SPACE_S };
+                if let Some(tie) = tie {
+                    cells.insert(1, tie);
+                }
                 div()
                     .flex()
-                    .gap(px(metrics::SPACE_S))
-                    .children(
-                        pair.iter()
-                            .map(|field| self.field_cell(node, *field, palette, cx)),
-                    )
+                    .gap(px(gap))
+                    .children(cells)
                     .when(pair.len() == 1 && fields.len() > 1, |this| {
                         this.child(div().flex_1())
                     })

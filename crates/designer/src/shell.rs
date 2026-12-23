@@ -457,6 +457,8 @@ pub struct Shell {
     mode_slide: Option<header::ModeSlide>,
     /// Where the tool bar rests over the canvas.
     toolbar: ToolbarPlace,
+    /// Layers keep their proportions when they change size.
+    proportional: bool,
     bar_drag: Option<floating::BarDrag>,
     bar_drop: Option<floating::BarDrop>,
     /// The interaction whose details are shown.
@@ -699,6 +701,7 @@ impl Shell {
             recolor: None,
             mode_slide: None,
             toolbar: preferences.preferences.toolbar,
+            proportional: preferences.preferences.proportional,
             bar_drag: None,
             bar_drop: None,
             interaction: None,
@@ -1136,6 +1139,7 @@ impl Shell {
         let bounds = window.bounds();
         A11ySnapshot {
             dark: self.dark,
+            proportional: self.proportional,
             components: self.components_open,
             dialog: self.dialog,
             can_close: self.can_close_dialog(),
@@ -2240,6 +2244,7 @@ impl Shell {
         preferences.accent = self.accent;
         preferences.language = designer_engine::language::current();
         preferences.toolbar = self.toolbar;
+        preferences.proportional = self.proportional;
         preferences.project_bar = self.projects.bar;
         preferences.timeline_open = self.screen == Screen::Animate;
         preferences.components_open = self.components_open;

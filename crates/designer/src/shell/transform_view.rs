@@ -116,13 +116,15 @@ impl Shell {
                 if (point.0 - start.0).abs() < 0.5 && (point.1 - start.1).abs() < 0.5 {
                     return None;
                 }
+                // Shift does the opposite of what is chosen.
+                let keep = modifiers.shift != self.proportional;
                 // Lining up would fight with keeping the proportions.
-                let edges = if modifiers.shift {
+                let edges = if keep {
                     edges
                 } else {
                     self.dragged.magnets.edge(edges, reach)
                 };
-                let to = transform::resized(area, handle, edges, modifiers.shift, modifiers.alt);
+                let to = transform::resized(area, handle, edges, keep, modifiers.alt);
                 (to != area).then_some(to)
             }
             Drag::Create { .. } => None,

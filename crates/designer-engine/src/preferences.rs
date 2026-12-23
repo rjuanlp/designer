@@ -57,11 +57,27 @@ pub enum Accent {
     Clay,
     /// Pastel violet, under a light header.
     Lavender,
+    /// Pale green, coral and violet, under a light header.
+    Mint,
+    /// Yellow, crimson and blue, under a light header.
+    Lemon,
+    /// Pale blue, orange and pink, under a light header.
+    Sky,
+    /// Pink, violet and turquoise, under a light header.
+    Bubblegum,
+    /// Orange, purple and red over violet neutrals.
+    Sunset,
+    /// Burgundy, gold and olive.
+    Wine,
+    /// Bright green, violet and cyan over night blue.
+    Aurora,
+    /// Ink on paper with red and blue, under a paper header.
+    Ink,
 }
 
 impl Accent {
     /// Every family, in the order they are offered.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 18] = [
         Self::Plum,
         Self::Sea,
         Self::Raspberry,
@@ -72,6 +88,14 @@ impl Accent {
         Self::Graphite,
         Self::Clay,
         Self::Lavender,
+        Self::Mint,
+        Self::Lemon,
+        Self::Sky,
+        Self::Bubblegum,
+        Self::Sunset,
+        Self::Wine,
+        Self::Aurora,
+        Self::Ink,
     ];
 
     /// Stable name, the same one the preferences file uses.
@@ -87,6 +111,14 @@ impl Accent {
             Self::Graphite => "graphite",
             Self::Clay => "clay",
             Self::Lavender => "lavender",
+            Self::Mint => "mint",
+            Self::Lemon => "lemon",
+            Self::Sky => "sky",
+            Self::Bubblegum => "bubblegum",
+            Self::Sunset => "sunset",
+            Self::Wine => "wine",
+            Self::Aurora => "aurora",
+            Self::Ink => "ink",
         }
     }
 }
@@ -188,6 +220,9 @@ pub struct Preferences {
     /// Where the bar with the open projects is.
     #[serde(default)]
     pub project_bar: ProjectBar,
+    /// Whether layers keep their proportions when they change size.
+    #[serde(default)]
+    pub proportional: bool,
     /// Whether the timeline starts expanded.
     #[serde(default)]
     pub timeline_open: bool,
@@ -214,6 +249,7 @@ impl Default for Preferences {
             language: Language::Spanish,
             toolbar: ToolbarPlace::default(),
             project_bar: ProjectBar::default(),
+            proportional: false,
             timeline_open: false,
             components_open: false,
             window_size: None,
@@ -394,6 +430,7 @@ mod tests {
                 x: 0.25,
                 y: 0.75,
             },
+            proportional: true,
             timeline_open: true,
             components_open: true,
             window_size: Some(WindowSize {
