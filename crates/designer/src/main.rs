@@ -144,6 +144,17 @@ impl LaunchOptions {
             && self.open.is_none()
             && self.benchmark.is_none()
     }
+
+    /// Whether the application may do this in a window of the one that is
+    /// running already, instead of starting again.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn can_join(&self) -> bool {
+        let plain = Self {
+            open: self.open.clone(),
+            ..Self::default()
+        };
+        *self == plain
+    }
 }
 
 /// Parse launch options. Every problem is reported instead of ignored.
@@ -291,6 +302,7 @@ mod app {
             MoveSelectionEnd, MoveSelectionHome, MoveSelectionUp, MoveTabLeft, MoveTabRight,
             NewDocument, Open, Redo, Save, SaveAs, Shell, ToggleTheme, ToggleTimeline, Undo,
             ZoomFit, ZoomIn, ZoomOut, ZoomReset,
+            workspaces::{Start, Windows},
         },
         strings,
         theme::metrics,
@@ -340,6 +352,7 @@ mod app {
                     KeyBinding::new("ctrl-shift-s", SaveAs, context),
                     KeyBinding::new("ctrl-o", Open, context),
                     KeyBinding::new("ctrl-n", NewDocument, context),
+                    KeyBinding::new("ctrl-shift-n", shell::NewWindow, context),
                     KeyBinding::new("ctrl-tab", shell::NextProject, context),
                     KeyBinding::new("ctrl-shift-tab", shell::PreviousProject, context),
                     KeyBinding::new("ctrl-w", shell::CloseProject, context),
@@ -379,43 +392,10 @@ mod app {
                     ]
                     .map(|key| KeyBinding::new(key, gpui::NoAction, Some("TextField"))),
                 );
-                let saved_window = designer_engine::preferences::Preferences::load(
-                    &designer_engine::identity::data_dir(),
-                )
-                .preferences
-                .window_size;
-                let (width, height) = if !options.size_explicit {
-                    saved_window
-                        .map(|size| (size.width, size.height))
-                        .unwrap_or(options.size)
-                } else {
-                    options.size
-                };
-                let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-                let opened = cx.open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        window_min_size: Some(size(
-                            px(metrics::MIN_WINDOW_WIDTH),
-                            px(metrics::MIN_WINDOW_HEIGHT),
-                        )),
-                        titlebar: Some(TitlebarOptions {
-                            title: Some(strings::APP_NAME.into()),
-                            ..Default::default()
-                        }),
-                        ..Default::default()
-                    },
-                    move |window, cx| {
-                        let shell = cx.new(|cx| Shell::new(&options, window, cx));
-                        window.focus(&shell.read(cx).focus_handle());
-                        let closing = shell.clone();
-                        window.on_window_should_close(cx, move |window, cx| {
-                            closing.update(cx, |shell, cx| shell.should_close(window, cx))
-                        });
-                        shell
-                    },
-                );
-                if let Err(error) = opened {
+                let windows = Windows::new(designer_engine::identity::data_dir());
+                windows.serve(cx);
+                let start = Start::Launch(Box::new(options));
+                if let Err(error) = open_window(windows, start, cx) {
                     eprintln!("Window creation failed: {error}");
                     cx.quit();
                     return;
@@ -429,6 +409,48 @@ mod app {
                 .detach();
             });
     }
+
+    /// Open a window with what it starts with.
+    pub fn open_window(windows: Windows, start: Start, cx: &mut App) -> Result<(), String> {
+        let explicit = match &start {
+            Start::Launch(options) if options.size_explicit => Some(options.size),
+            _ => None,
+        };
+        let (width, height) = explicit
+            .or_else(|| {
+                let data_dir = designer_engine::identity::data_dir();
+                let stored = designer_engine::preferences::Preferences::load(&data_dir);
+                let size = (windows.size_of(&start)).or(stored.preferences.window_size)?;
+                Some((size.width, size.height))
+            })
+            .unwrap_or(LaunchOptions::default().size);
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(
+                px(metrics::MIN_WINDOW_WIDTH),
+                px(metrics::MIN_WINDOW_HEIGHT),
+            )),
+            titlebar: Some(TitlebarOptions {
+                title: Some(strings::APP_NAME.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let opened = cx.open_window(options, move |window, cx| {
+            let shell = cx.new(|cx| Shell::new(start, &windows, window, cx));
+            // A dialog may have taken it.
+            if !shell.read(cx).has_dialog() {
+                window.focus(&shell.read(cx).focus_handle());
+            }
+            let closing = shell.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                closing.update(cx, |shell, cx| shell.should_close(window, cx))
+            });
+            shell
+        });
+        opened.map(|_| ()).map_err(|error| error.to_string())
+    }
 }
 
 fn main() -> std::process::ExitCode {
@@ -440,7 +462,9 @@ fn main() -> std::process::ExitCode {
         }
     };
     #[cfg(windows)]
-    app::run(options);
+    if !(options.can_join() && bridge::ask_running(options.open.as_deref())) {
+        app::run(options);
+    }
     #[cfg(not(windows))]
     {
         let _ = options;
@@ -455,6 +479,22 @@ mod tests {
 
     fn parse(arguments: &[&str]) -> Result<LaunchOptions, String> {
         parse_options(arguments.iter().map(|argument| argument.to_string()))
+    }
+
+    #[test]
+    fn only_a_start_without_special_wishes_joins_the_one_running() {
+        for arguments in [&[][..], &["--open", "a.dsg"]] {
+            assert!(parse(arguments).expect("valid").can_join());
+        }
+        for arguments in [
+            &["--light"][..],
+            &["--size", "1440x900"],
+            &["--screen", "settings"],
+            &["--open", "a.dsg", "--page", "1"],
+            &["--benchmark", "1000"],
+        ] {
+            assert!(!parse(arguments).expect("valid").can_join());
+        }
     }
 
     #[test]

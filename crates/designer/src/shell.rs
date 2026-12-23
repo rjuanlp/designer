@@ -25,6 +25,7 @@ mod text_view;
 mod thumbnails;
 mod timeline_view;
 mod transform_view;
+pub mod workspaces;
 
 use std::{
     cell::RefCell,
@@ -59,6 +60,7 @@ use gpui::{
     PromptLevel, ScrollWheelEvent, SharedString, Stateful, Window, actions, canvas, div,
     prelude::*, px, rgb, svg, transparent_black,
 };
+use workspaces::{Start, Windows};
 
 use crate::{
     LaunchOptions,
@@ -111,6 +113,8 @@ actions!(
         PreviousProject,
         /// Close the project shown.
         CloseProject,
+        /// Open another window.
+        NewWindow,
         /// Delete the selected layer.
         DeleteSelection,
         /// Copy the selected layers to the clipboard.
@@ -383,6 +387,8 @@ pub struct Shell {
     import_preview: Option<ImportResult>,
     import_report: Option<ImportReport>,
     recent_documents: Vec<PathBuf>,
+    /// The place of this window among the others.
+    desktop: workspaces::Desktop,
     /// What is known of the recent documents, for their miniatures.
     thumbnails: HashMap<PathBuf, thumbnails::Recent>,
     /// Miniature of the open document, while the documents are shown.
@@ -459,12 +465,28 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// Create the shell with the document named on the command line. A plain
-    /// start opens the last document, with the documents window over it.
-    pub fn new(options: &LaunchOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Create the shell of a window with what it starts with. A plain launch
+    /// opens the workspace used last, with the documents window over it.
+    pub fn new(
+        start: Start,
+        windows: &Windows,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let desktop = workspaces::Desktop::new(windows, &start, window, cx);
+        let first = matches!(start, Start::Launch(_));
+        let options = &match &start {
+            Start::Launch(options) => LaunchOptions::clone(options),
+            _ => LaunchOptions::default(),
+        };
         let data_dir = designer_engine::identity::data_dir();
         let recovery = RecoveryStore::new(&data_dir);
-        let recovery_queue = recovery.orphans().into();
+        // Only one window asks about what was left.
+        let recovery_queue = if first {
+            recovery.orphans().into()
+        } else {
+            VecDeque::new()
+        };
         let mut preferences =
             designer_engine::preferences::Preferences::load(&designer_engine::identity::data_dir());
         let dark = if options.light {
@@ -485,7 +507,8 @@ impl Shell {
         let mut status = preferences
             .problem
             .as_ref()
-            .map(|error| strings::preferences_load_failed(error).into());
+            .map(|error| strings::preferences_load_failed(error).into())
+            .or_else(|| desktop.problem());
         let benchmark = options.benchmark.as_ref().and_then(|options| {
             benchmark_run::BenchmarkRun::new(options)
                 .inspect_err(|error| eprintln!("{error}"))
@@ -502,6 +525,11 @@ impl Shell {
                 status = Some(strings::open_failed(path, &error).into());
                 Session::new(Document::empty(strings::untitled()))
             }),
+            // Its files are opened below.
+            None if !first || (options.plain() && windows.last().is_some()) => {
+                home = true;
+                Session::new(Document::empty(strings::untitled()))
+            }
             None if options.plain() => {
                 // Skip documents that moved or that another window has open.
                 let last = preferences
@@ -516,7 +544,7 @@ impl Shell {
         };
         let dialog = options
             .dialog
-            .or(options.plain().then_some(Dialog::Documents));
+            .or((first && options.plain()).then_some(Dialog::Documents));
         crate::text_measurer::register(&mut session);
         if let Some(path) = session.path() {
             preferences.preferences.remember(path);
@@ -541,24 +569,6 @@ impl Shell {
                 .page(page)
                 .expect("a validated document has its selected page"),
         );
-        let (bridge_sender, mut bridge_receiver) =
-            tokio::sync::mpsc::unbounded_channel::<crate::bridge::PendingRequest>();
-        if crate::bridge::start_pipe_server(bridge_sender).is_err() {
-            status = Some(strings::mcp_taken().into());
-        }
-        cx.spawn_in(window, async move |this, cx| {
-            while let Some(request) = bridge_receiver.recv().await {
-                let reply = this
-                    .update_in(cx, |this, window, cx| {
-                        this.handle_mcp_request(request.command, window, cx)
-                    })
-                    .unwrap_or_else(|error| SessionReply::Error {
-                        error: format!("the editor window is unavailable: {error}"),
-                    });
-                let _ = request.reply.send(reply);
-            }
-        })
-        .detach();
         let (accessibility_sender, mut accessibility_receiver) =
             tokio::sync::mpsc::unbounded_channel();
         cx.spawn_in(window, async move |this, cx| {
@@ -575,8 +585,8 @@ impl Shell {
         Self::prepare_canvas(window, cx);
         cx.observe_keystrokes(|this, _, _, cx| this.leave_splash(cx))
             .detach();
-        let shell = Self {
-            splash: if benchmark.is_some() {
+        let mut shell = Self {
+            splash: if benchmark.is_some() || !first {
                 splash::Splash::Gone
             } else {
                 splash::Splash::Shown(Instant::now())
@@ -632,6 +642,7 @@ impl Shell {
             import_preview: None,
             import_report: None,
             recent_documents: preferences.preferences.recent.clone(),
+            desktop,
             thumbnails: HashMap::new(),
             current_thumbnail: None,
             item_focus: RefCell::new(HashMap::new()),
@@ -689,7 +700,10 @@ impl Shell {
                 // GPUI's executor has no Tokio runtime; use its own timer.
                 cx.background_executor().timer(AUTOSAVE_POLL_INTERVAL).await;
                 if this
-                    .update_in(cx, |this, window, cx| this.autosave_projects(window, cx))
+                    .update_in(cx, |this, window, cx| {
+                        this.autosave_projects(window, cx);
+                        this.keep_workspace(window);
+                    })
                     .is_err()
                 {
                     break;
@@ -697,6 +711,22 @@ impl Shell {
             }
         })
         .detach();
+        match start {
+            Start::Launch(_) if shell.home => {
+                if let Some(last) = windows.last() {
+                    shell.reopen(last.files, last.active, window, cx);
+                }
+                shell.dialog = Some(Dialog::Documents);
+            }
+            Start::Launch(_) => {}
+            Start::Workspace(workspace) => {
+                if !shell.reopen(workspace.files, workspace.active, window, cx) {
+                    shell.dialog = Some(Dialog::Documents);
+                }
+            }
+            Start::Blank => shell.dialog = Some(Dialog::Documents),
+            Start::Project { from, project } => shell.ask_for_project(from, project),
+        }
         cx.defer_in(window, |this, window, cx| {
             if let Some(dialog) = this.dialog {
                 this.show_dialog(dialog, window, cx);
@@ -712,6 +742,11 @@ impl Shell {
                 .start_benchmark(options.frames, options.zoom);
         }
         shell
+    }
+
+    /// Whether a window floats over the project.
+    pub fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
     }
 
     /// Focus handle of the shell root, focused when the window opens.
@@ -770,11 +805,14 @@ impl Shell {
 
     /// Text of the window's title bar.
     fn full_title(&self) -> String {
-        if self.home {
-            strings::APP_NAME.to_owned()
-        } else {
-            format!("{} — {}", self.title(), strings::APP_NAME)
+        let project = (!self.home).then(|| self.title());
+        let parts = [project, self.desktop.name()];
+        let mut title = String::new();
+        for part in parts.into_iter().flatten() {
+            title.push_str(&part);
+            title.push_str(" — ");
         }
+        title + strings::APP_NAME
     }
 
     /// Change the mode, moving the colors and the switcher to it.
@@ -1015,6 +1053,13 @@ impl Shell {
             self.save_preferences(window);
         } else if let Some(index) = within(A11Y_TASK_BASE, Screen::ALL.len()) {
             self.begin(Pending::Task(Screen::ALL[index]), window, cx);
+        } else if target == A11Y_WORKSPACE_NEW {
+            self.new_window(&NewWindow, window, cx);
+        } else if let Some(index) = within(A11Y_WORKSPACE_BASE, MAX_WORKSPACES) {
+            let id = self.workspace_cards().get(index).map(workspaces::Card::id);
+            if let Some(id) = id {
+                self.open_workspace(id, window, cx);
+            }
         } else if let Some(index) = within(A11Y_RECENT_BASE, self.recent_documents.len()) {
             self.begin(Pending::Recent(index), window, cx);
         } else if (A11Y_NAV_BASE..A11Y_NAV_BASE + Screen::ALL.len() as u64).contains(&target) {
@@ -1060,6 +1105,14 @@ impl Shell {
             dialog: self.dialog,
             can_close: self.can_close_dialog(),
             accent: self.accent,
+            workspaces: if self.dialog == Some(Dialog::Documents) {
+                let cards = self.workspace_cards();
+                (cards.iter().take(MAX_WORKSPACES))
+                    .map(workspaces::Card::label)
+                    .collect()
+            } else {
+                Vec::new()
+            },
             recent: self
                 .recent_documents
                 .iter()
@@ -1532,7 +1585,11 @@ impl Shell {
     /// Open a file in a tab of its own, or go to the one it already has.
     fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.project_at(path).filter(|_| !self.home) {
-            return self.activate_project(id, window, cx);
+            self.activate_project(id, window, cx);
+            return;
+        }
+        if self.show_elsewhere(path) {
+            return;
         }
         match Session::open(path) {
             Ok(session) => {
@@ -2203,6 +2260,10 @@ impl Shell {
         let data_dir = designer_engine::identity::data_dir();
         let mut preferences =
             designer_engine::preferences::Preferences::load(&data_dir).preferences;
+        let look = |of: &designer_engine::preferences::Preferences| {
+            (of.theme, of.accent, of.language, of.project_bar)
+        };
+        let before = look(&preferences);
         preferences.theme = if self.dark {
             designer_engine::preferences::Theme::Dark
         } else {
@@ -2222,6 +2283,8 @@ impl Shell {
         });
         if let Err(error) = preferences.save(&data_dir) {
             self.status = Some(strings::preferences_save_failed(&error).into());
+        } else if look(&preferences) != before {
+            self.desktop.look_changed();
         }
     }
 
@@ -3426,6 +3489,9 @@ impl Render for Shell {
                 self.prototype_preview.finish_transition(now);
             }
         }
+        if window.is_window_active() {
+            self.desktop.used();
+        }
         let title = self.full_title();
         if title != self.window_title {
             window.set_window_title(&title);
@@ -3439,6 +3505,7 @@ impl Render for Shell {
         self.sync_easing_fields(window, cx);
         self.sync_style_fields(window, cx);
         self.sync_page_field(window, cx);
+        self.sync_workspace_field(window, cx);
         self.sync_canvas_field(window, cx);
         self.sync_arrange_field(window, cx);
         self.sync_effect_fields(window, cx);
@@ -3488,6 +3555,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::next_project))
             .on_action(cx.listener(Self::previous_project))
             .on_action(cx.listener(Self::close_current))
+            .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::delete_selection))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::duplicate))

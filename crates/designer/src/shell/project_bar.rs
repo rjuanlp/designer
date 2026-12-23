@@ -233,12 +233,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.change_bar(bar);
+        self.save_preferences(window);
+        cx.notify();
+    }
+
+    pub(super) fn change_bar(&mut self, bar: ProjectBar) {
         self.projects.bar = bar;
         self.projects.drag = None;
         self.scroll_tabs(0.0);
         self.projects.drawn.reveal = true;
-        self.save_preferences(window);
-        cx.notify();
     }
 
     // Dragging a tab to another place.
@@ -871,7 +875,25 @@ impl Shell {
             "Ctrl+W",
             move |this, window, cx| this.close_project(id, window, cx),
         );
-        Some(self.popup_menu(at, vec![vec![close]], window, palette, cx))
+        let mut moves = Vec::new();
+        // Alone it already has a window for itself.
+        if self.projects.slots.len() > 1 {
+            moves.push(MenuItem::new(
+                Icon::Window,
+                strings::move_to_new_window(),
+                "",
+                move |this, _, cx| this.move_to_new_window(id, cx),
+            ));
+        }
+        for (other, name) in self.desktop.others() {
+            moves.push(MenuItem::new(
+                Icon::ToWindow,
+                strings::move_to_window(&name),
+                "",
+                move |this, window, cx| this.give_project(id, other, window, cx),
+            ));
+        }
+        Some(self.popup_menu(at, vec![vec![close], moves], window, palette, cx))
     }
 }
 

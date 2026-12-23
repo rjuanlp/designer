@@ -59,7 +59,7 @@ type Run = dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>);
 /// One entry of a menu opened with the right button.
 pub(super) struct MenuItem {
     icon: Icon,
-    label: &'static str,
+    label: SharedString,
     keys: &'static str,
     run: Box<Run>,
 }
@@ -67,13 +67,13 @@ pub(super) struct MenuItem {
 impl MenuItem {
     pub(super) fn new(
         icon: Icon,
-        label: &'static str,
+        label: impl Into<SharedString>,
         keys: &'static str,
         run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
     ) -> Self {
         Self {
             icon,
-            label,
+            label: label.into(),
             keys,
             run: Box::new(run),
         }
@@ -1180,7 +1180,7 @@ impl Shell {
             }
             menu = menu.children(group.into_iter().map(|item| {
                 let run = item.run;
-                control(item.label, palette, false)
+                control(item.label.clone(), palette, false)
                     .gap(px(metrics::SPACE_S))
                     .child(icon_image(item.icon, palette.text))
                     .child(div().flex_1().min_w_0().truncate().child(item.label))

@@ -10,12 +10,12 @@ const MARGIN: f32 = 16.0;
 /// Size of a document's miniature.
 const THUMBNAIL: (f32, f32) = (215.0, 128.0);
 /// Height of a task card and of its drawing.
-const CARD: (f32, f32) = (196.0, 140.0);
+const CARD: (f32, f32) = (150.0, 104.0);
 
 /// Wanted size of a window.
 fn wanted_size(dialog: Dialog, tab: SettingsTab) -> (f32, f32) {
     match (dialog, tab) {
-        (Dialog::Documents, _) => (980.0, 620.0),
+        (Dialog::Documents, _) => (980.0, 800.0),
         (Dialog::Import, _) => (640.0, 520.0),
         (Dialog::Settings, SettingsTab::Appearance) => (760.0, 704.0),
         (Dialog::Settings, _) => (760.0, 652.0),
@@ -53,6 +53,12 @@ impl Shell {
             self.dialog_leaving = None;
         }
         if dialog == Dialog::Documents {
+            // Another window may have opened others.
+            let data_dir = designer_engine::identity::data_dir();
+            let stored = designer_engine::preferences::Preferences::load(&data_dir);
+            if stored.problem.is_none() {
+                self.recent_documents = stored.preferences.recent;
+            }
             self.load_thumbnails(cx);
         }
         window.focus(&self.dialog_focus);
@@ -505,6 +511,7 @@ impl Shell {
                             .px(px(metrics::SPACE_XS))
                             .children(cards),
                     )
+                    .child(self.workspaces_section(palette, cx))
                     .child(
                         div()
                             .px(px(metrics::SPACE_XS))

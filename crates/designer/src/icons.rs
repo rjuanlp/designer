@@ -180,6 +180,10 @@ pub enum Icon {
     BarTop,
     /// Close a floating window.
     Close,
+    /// Another window.
+    Window,
+    /// To a window that is open.
+    ToWindow,
     /// Something opens below.
     ChevronDown,
     /// Something opens above.
@@ -222,7 +226,9 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 104] = [
+    pub const ALL: [Self; 106] = [
+        Self::Window,
+        Self::ToWindow,
         Self::DropShadow,
         Self::InnerShadow,
         Self::LayerBlur,
@@ -397,6 +403,14 @@ impl Icon {
             Self::Duplicate => (
                 "icons/duplicate.svg",
                 r#"<path d="M6 6h7.5v7.5H6ZM10 3.5V2.5H2.5V10h1"/>"#,
+            ),
+            Self::Window => (
+                "icons/window.svg",
+                r#"<path d="M13.5 8.500V3.500a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1H7M2.500 5.500h11M11.500 10v4.500M9.250 12.250h4.500"/>"#,
+            ),
+            Self::ToWindow => (
+                "icons/to-window.svg",
+                r#"<path d="M8 2.500h4.500a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H8M2 8h7.500M7 5.500 9.500 8 7 10.500"/>"#,
             ),
             Self::Copy => (
                 "icons/copy.svg",

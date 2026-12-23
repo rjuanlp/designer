@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Several windows, each a workspace: its projects, their order and its size come
+  back on their own. `Ctrl+Shift+N` opens one, the menu of a tab moves the
+  project to another with its undo history, and the documents window lists them
+  to open, name or take off the list. The files are never touched.
+- Starting the program again opens a window of the one that is running, and
+  opening a file adds a tab to the window used last. The last workspace is there
+  when it starts.
 - The undo history shares the layers that did not change: 200 edits of a page of
   10,000 layers take 23 MB instead of 853.
 - Pages with many large pictures draw all of them, without the pause when they

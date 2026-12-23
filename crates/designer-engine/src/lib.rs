@@ -22,8 +22,10 @@ pub mod images;
 pub mod import;
 pub mod language;
 pub mod preferences;
+
 pub mod recovery;
 mod session;
+pub mod workspaces;
 
 pub use dsg::DsgError;
 pub use session::{MAX_HISTORY, Session, TextMeasurer};

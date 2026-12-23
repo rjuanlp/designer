@@ -526,6 +526,12 @@ impl App {
         Ok(())
     }
 
+    /// Begin work that waits, on this thread.
+    pub fn spawn<R: 'static>(&self, f: impl AsyncFnOnce(&mut AsyncApp) -> R + 'static) -> Task<R> {
+        let mut cx = self.to_async();
+        self.tasks.spawn(async move { f(&mut cx).await })
+    }
+
     /// Bring the program to the front. New windows already open there.
     pub fn activate(&mut self, _ignoring_other_apps: bool) {}
 

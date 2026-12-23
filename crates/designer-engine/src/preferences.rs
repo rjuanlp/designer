@@ -334,7 +334,7 @@ impl Preferences {
 }
 
 /// Whether two paths name the same file, ignoring letter case on Windows.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub fn same_file(a: &Path, b: &Path) -> bool {
     let absolute = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let (a, b) = (absolute(a), absolute(b));
     if cfg!(windows) {

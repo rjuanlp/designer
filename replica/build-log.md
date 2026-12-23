@@ -1185,3 +1185,45 @@ In the app, 60 changes of three kinds undone and done again gave the same
 document at each point that was compared.
 
 `scripts\verify.ps1 -Gpu`: exit 0, 581 passed, 0 failed, 13 ignored.
+
+## 2026-12-23: several windows
+
+By Claude, on `claude/windows`. Each window is a workspace: its projects, their
+order, the active one, its size and an optional name are kept in
+`workspaces.json`, next to the preferences. All the windows are of one process,
+which also answers the assistants, for the window used last. Starting the program
+again asks the one that is running for a window.
+
+Tried in the app of the release profile, own engine, with a data folder for tests:
+
+- a second start opens a window in the first process; with a file, it is a tab of
+  the window used last;
+- a tab goes to a new window and back with its undo and its unsaved changes;
+- a file open in another window brings that window to the front;
+- a workspace is named, closed and opened again from its card, and taken off the
+  list; its files stay;
+- after killing the process the last workspace comes back;
+- a file that is gone keeps its tab, with a message; a damaged list is put aside
+  as `workspaces.damaged.json`;
+- closing the second window with unsaved changes asks first, and Escape keeps it;
+- both project bars, light and dark; a change of theme reaches the other window.
+
+One run: 657 MB with one window and 699 MB with two; 700 and 703 MB before and
+after opening and closing 20 windows, with the same number of GDI and USER
+objects. A window opened in 162 ms.
+
+`--benchmark` with 10,000 layers, the version before the culling and this one,
+one run of 200 frames, median and p99 in ms:
+
+| View | Before | Now |
+| --- | --- | --- |
+| Everything | 19.95 and 22.52 | 19.94 and 21.88 |
+| 50 % | 19.72 and 21.98 | 7.02 and 8.05 |
+| 100 % | 20.41 and 22.94 | 6.94 and 8.66 |
+| 400 % | 26.38 and 38.83 | 6.97 and 8.71 |
+
+In a second run the computer was slower: 27.27 and 26.62 with everything in view,
+26.38 and 7.43 at 50 %. Not tried: a screen reader, and screens of different
+scales.
+
+`scripts\verify.ps1 -Gpu`: exit 0, 591 passed, 0 failed, 13 ignored.

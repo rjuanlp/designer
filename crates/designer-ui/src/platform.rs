@@ -200,9 +200,12 @@ impl Host {
         let inner = native.inner_size();
         if let Some(screen) = native.current_monitor() {
             let (outer, area, corner) = (native.outer_size(), screen.size(), screen.position());
+            // A window does not hide the ones that are open.
+            let step = (32.0 * scale) as i32 * (app.windows.len() % 6) as i32;
+            let middle = |whole: u32, own: u32| (whole as i32 - own as i32) / 2;
             native.set_outer_position(winit::dpi::PhysicalPosition::new(
-                corner.x + (area.width as i32 - outer.width as i32) / 2,
-                corner.y + (area.height as i32 - outer.height as i32) / 2,
+                corner.x + middle(area.width, outer.width) + step,
+                corner.y + middle(area.height, outer.height) + step,
             ));
         }
         let viewport = size(
@@ -339,6 +342,10 @@ impl Host {
         }
         if let Some(title) = window.title.take() {
             self.native.set_title(&title);
+        }
+        if std::mem::take(&mut window.raise) {
+            self.native.set_minimized(false);
+            self.native.focus_window();
         }
         if window.dirty {
             self.native.request_redraw();

@@ -176,6 +176,8 @@ pub struct Window {
     reported_focus: Option<u64>,
     focus_listeners: Vec<(Rc<std::cell::Cell<bool>>, FocusListener)>,
     pub(crate) active: bool,
+    /// It has to come to the front.
+    pub(crate) raise: bool,
     pub(crate) viewport: Size<Pixels>,
     pub(crate) scale: f32,
     pub(crate) dirty: bool,
@@ -229,6 +231,7 @@ impl Window {
             reported_focus: None,
             focus_listeners: Vec::new(),
             active: true,
+            raise: false,
             viewport,
             scale,
             dirty: true,
@@ -374,6 +377,14 @@ impl Window {
     /// Change the text of its bar.
     pub fn set_window_title(&mut self, title: &str) {
         self.title = Some(title.to_owned());
+    }
+    /// Bring it over the others, even if it was minimized.
+    pub fn activate_window(&mut self) {
+        self.raise = true;
+    }
+    /// Whether it is the one in use.
+    pub fn is_window_active(&self) -> bool {
+        self.active
     }
     /// Close it.
     pub fn remove_window(&mut self) {

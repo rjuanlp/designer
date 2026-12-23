@@ -13,6 +13,10 @@ Preferences display the active named pipe and both live (`--connect`) and
 headless (`--open`) client command forms. Opened and saved documents are tracked
 in the desktop shell's recent-document list.
 
+The desktop shell can have several windows. Every tool works on the one used
+last, and `list_projects` lists only its projects. `open_project` brings the
+window that already has the file to the front and says so.
+
 A window can have several projects open. Revisions are never shared between
 them, so an edit meant for one is refused when another is shown. Without a
 window (`--open`) there is a single project, and the other two project tools

@@ -1,6 +1,6 @@
 //! Revision-checked requests shared by the GUI bridge and MCP server.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use designer_core::{Document, Operation, PageId};
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,15 @@ pub enum SessionRequest {
     OpenProject {
         /// The `.dsg` file, or nothing for a new document.
         path: Option<String>,
+    },
+    /// Open a window of the running application, or a file in the one used
+    /// last. Sent by the application when it is started again.
+    OpenWindow {
+        /// Where the one that asks keeps its data. Another place is another
+        /// application, which opens its own windows.
+        data_dir: PathBuf,
+        /// The file to open, if any.
+        path: Option<PathBuf>,
     },
     /// Evaluate a page at the requested time.
     RenderSnapshot {
@@ -223,6 +232,9 @@ pub fn execute_session_request(
         }]})),
         SessionRequest::ActivateProject { .. } | SessionRequest::OpenProject { .. } => {
             Err("only the running application holds several projects".into())
+        }
+        SessionRequest::OpenWindow { .. } => {
+            Err("only the running application opens windows".into())
         }
         SessionRequest::RenderSnapshot { page_id, time_ms } => {
             let page = session

@@ -1010,6 +1010,77 @@ pub fn mcp_taken() -> &'static str {
     )
 }
 
+/// Heading of the workspaces in the documents window.
+pub fn your_workspaces() -> &'static str {
+    pick("Tus workspaces", "Your workspaces")
+}
+pub fn workspaces_hint() -> &'static str {
+    pick(
+        "Cada ventana, con sus proyectos y su orden. Se guardan solos.",
+        "Each window, with its projects and their order. They are saved by themselves.",
+    )
+}
+pub fn new_workspace() -> &'static str {
+    pick("Workspace nuevo", "New workspace")
+}
+pub fn new_window_keys() -> &'static str {
+    pick("Ctrl+Mayús+N", "Ctrl+Shift+N")
+}
+pub fn unnamed_workspace() -> &'static str {
+    pick("Sin nombre", "No name")
+}
+pub fn project_count(count: usize) -> String {
+    match count {
+        1 => pick("1 proyecto", "1 project").to_owned(),
+        _ => say!("{count} proyectos", "{count} projects"),
+    }
+}
+pub fn in_this_window() -> &'static str {
+    pick("En esta ventana", "In this window")
+}
+pub fn in_another_window() -> &'static str {
+    pick("En otra ventana", "In another window")
+}
+pub fn rename_workspace() -> &'static str {
+    pick("Cambiar el nombre", "Rename")
+}
+pub fn forget_workspace() -> &'static str {
+    pick(
+        "Quitar de la lista. No borra ningún archivo",
+        "Take off the list. No file is deleted",
+    )
+}
+pub fn all_workspaces() -> &'static str {
+    pick("Ver todos", "Show all")
+}
+pub fn fewer_workspaces() -> &'static str {
+    pick("Ver menos", "Show fewer")
+}
+pub fn workspace_missing() -> &'static str {
+    pick(
+        "No se pudo abrir ningún archivo de ese workspace. Sigue en la lista.",
+        "No file of that workspace could be opened. It is still in the list.",
+    )
+}
+pub fn move_to_new_window() -> &'static str {
+    pick("Mover a ventana nueva", "Move to a new window")
+}
+pub fn move_to_window(name: &str) -> String {
+    say!("Mover a «{name}»", "Move to “{name}”")
+}
+pub fn workspaces_load_failed(error: &impl std::fmt::Display) -> String {
+    say!(
+        "No se pudo leer la lista de workspaces. Los archivos no se han tocado. Detalle: {error}",
+        "The list of workspaces could not be read. The files were not touched. Detail: {error}"
+    )
+}
+pub fn workspaces_save_failed(error: &impl std::fmt::Display) -> String {
+    say!(
+        "No se pudo guardar la lista de workspaces. Detalle: {error}",
+        "The list of workspaces could not be saved. Detail: {error}"
+    )
+}
+
 pub fn preferences_load_failed(error: &impl std::fmt::Display) -> String {
     say!(
         "No se pudieron leer las preferencias guardadas; se usan los valores predeterminados. Detalle: {error}",
@@ -1030,6 +1101,7 @@ pub fn shortcut_groups() -> [(&'static str, Vec<(&'static str, &'static str)>); 
                 ),
                 (pick("Abrir un archivo", "Open a file"), "Ctrl+O"),
                 (pick("Nuevo documento", "New document"), "Ctrl+N"),
+                (pick("Ventana nueva", "New window"), new_window_keys()),
                 (pick("Siguiente proyecto", "Next project"), "Ctrl+Tab"),
                 (
                     pick("Proyecto anterior", "Previous project"),

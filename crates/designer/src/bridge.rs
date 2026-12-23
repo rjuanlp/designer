@@ -26,6 +26,55 @@ pub fn start_pipe_server(
     start_pipe_server_at(requests, windows_session_pipe())
 }
 
+/// How long the running application has to answer when it is asked for a
+/// window.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Ask the application that is already running, if there is one that keeps its
+/// data in the same place, for a window or to open a file. Returns whether it
+/// did.
+pub fn ask_running(open: Option<&std::path::Path>) -> bool {
+    let request = SessionRequest::OpenWindow {
+        data_dir: designer_engine::identity::data_dir(),
+        path: open.map(|path| std::path::absolute(path).unwrap_or_else(|_| path.to_owned())),
+    };
+    ask_at(windows_session_pipe(), request)
+}
+
+fn ask_at(pipe_name: String, request: SessionRequest) -> bool {
+    let (sender, answer) = mpsc::channel();
+    // One that does not answer must not keep this one from starting.
+    thread::spawn(move || {
+        // The program may have stopped waiting.
+        let _ = sender.send(ask(&pipe_name, &request).unwrap_or(false));
+    });
+    answer.recv_timeout(PATIENCE).unwrap_or(false)
+}
+
+fn ask(pipe_name: &str, request: &SessionRequest) -> io::Result<bool> {
+    use std::io::{BufRead as _, Write as _};
+    let mut tries = 0;
+    let mut pipe = loop {
+        let open = (std::fs::OpenOptions::new().read(true).write(true)).open(pipe_name);
+        match open {
+            Ok(pipe) => break pipe,
+            // Between one client and the next the pipe is busy.
+            Err(error) if error.kind() != io::ErrorKind::NotFound && tries < 50 => {
+                tries += 1;
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let mut line = serde_json::to_vec(request)?;
+    line.push(b'\n');
+    pipe.write_all(&line)?;
+    let mut answer = String::new();
+    io::BufReader::new(pipe).read_line(&mut answer)?;
+    let answer = serde_json::from_str::<SessionReply>(&answer)?;
+    Ok(matches!(answer, SessionReply::Ok { .. }))
+}
+
 fn start_pipe_server_at(
     requests: async_mpsc::UnboundedSender<PendingRequest>,
     pipe_name: String,
@@ -163,6 +212,40 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[test]
+    fn a_second_start_asks_the_one_running() {
+        let pipe_name = format!(r"\\.\pipe\designer-session-ask-{}", std::process::id());
+        let request = || SessionRequest::OpenWindow {
+            data_dir: "data".into(),
+            path: Some("a.dsg".into()),
+        };
+        assert!(!ask_at(pipe_name.clone(), request()), "nobody is running");
+        let (sender, mut requests) = async_mpsc::unbounded_channel();
+        start_pipe_server_at(sender, pipe_name.clone()).expect("server starts");
+        let running = thread::spawn(move || {
+            for accepts in [true, false] {
+                let pending = requests.blocking_recv().expect("asked");
+                assert!(matches!(
+                    pending.command,
+                    SessionRequest::OpenWindow { path: Some(path), .. } if path.ends_with("a.dsg")
+                ));
+                let reply = if accepts {
+                    SessionReply::Ok {
+                        result: Value::Null,
+                    }
+                } else {
+                    SessionReply::Error {
+                        error: "another place".into(),
+                    }
+                };
+                pending.reply.send(reply).expect("it waits");
+            }
+        });
+        assert!(ask_at(pipe_name.clone(), request()));
+        assert!(!ask_at(pipe_name, request()));
+        running.join().expect("answered twice");
+    }
 
     #[test]
     fn named_pipe_requests_run_against_the_session_receiver() {

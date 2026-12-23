@@ -9,7 +9,7 @@
 use super::project_bar::{Slide, TabDrag};
 use super::*;
 use crate::{canvas::View, text_field::view::FieldView};
-use designer_engine::preferences::ProjectBar;
+use designer_engine::preferences::{ProjectBar, same_file};
 
 /// Identity of an open project, never used again after it closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -19,7 +19,7 @@ pub(super) struct ProjectId(pub u64);
 pub(super) type Then = Box<dyn FnOnce(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 /// The state of a project that is not shown.
-struct Parked {
+pub(super) struct Parked {
     session: Session,
     page: PageId,
     selection: Option<NodeId>,
@@ -67,11 +67,19 @@ impl Parked {
     }
 }
 
+/// Where the state of an open project is.
+enum State {
+    /// In the shell: it is the one shown.
+    Shown,
+    Parked(Box<Parked>),
+    /// Still in its file. It is read when it is shown.
+    Waiting(PathBuf),
+}
+
 /// A place in the bar of projects.
 pub(super) struct Slot {
     pub id: ProjectId,
-    /// Nothing for the project shown, whose state is in the shell.
-    parked: Option<Box<Parked>>,
+    state: State,
     /// Where its tab is drawn, on its way to its place.
     pub place: Slide,
     pub length: Slide,
@@ -86,6 +94,9 @@ pub(super) struct Projects {
     next: u64,
     /// Snapshots still being written for projects already closed.
     leaving: Vec<(ProjectId, RecoveryStore)>,
+    /// Files of this window that could not be opened, so that its workspace
+    /// still has them.
+    lost: Vec<PathBuf>,
     pub bar: ProjectBar,
     pub drag: Option<TabDrag>,
     pub menu: Option<(ProjectId, Point<Pixels>)>,
@@ -104,10 +115,11 @@ pub(super) struct Tab {
 impl Projects {
     pub(super) fn new(bar: ProjectBar) -> Self {
         Self {
-            slots: vec![Slot::new(ProjectId(1), None)],
+            slots: vec![Slot::new(ProjectId(1), State::Shown)],
             active: 0,
             next: 2,
             leaving: Vec::new(),
+            lost: Vec::new(),
             bar,
             drag: None,
             menu: None,
@@ -140,10 +152,10 @@ impl Projects {
 }
 
 impl Slot {
-    fn new(id: ProjectId, parked: Option<Box<Parked>>) -> Self {
+    fn new(id: ProjectId, state: State) -> Self {
         Self {
             id,
-            parked,
+            state,
             place: Slide::default(),
             length: Slide::default(),
         }
@@ -152,9 +164,17 @@ impl Slot {
 
 /// Name of a document: its file's, without the extension.
 pub(super) fn name_of(session: &Session) -> String {
-    match session.path().and_then(Path::file_stem) {
-        Some(file) => file.to_string_lossy().into_owned(),
+    match session.path() {
+        Some(path) => name_at(path),
         None => session.document().name.clone(),
+    }
+}
+
+/// Name of the document in a file.
+pub(super) fn name_at(path: &Path) -> String {
+    match path.file_stem() {
+        Some(file) => file.to_string_lossy().into_owned(),
+        None => path.display().to_string(),
     }
 }
 
@@ -169,25 +189,68 @@ fn is_untouched(session: &Session) -> bool {
 }
 
 impl Shell {
-    /// The session of an open project.
-    fn session_of<'a>(&'a self, slot: &'a Slot) -> &'a Session {
-        slot.parked
-            .as_ref()
-            .map_or(&self.session, |parked| &parked.session)
+    /// The session of an open project, unless it is still in its file.
+    fn session_of<'a>(&'a self, slot: &'a Slot) -> Option<&'a Session> {
+        match &slot.state {
+            State::Shown => Some(&self.session),
+            State::Parked(parked) => Some(&parked.session),
+            State::Waiting(_) => None,
+        }
+    }
+
+    fn is_dirty(&self, slot: &Slot) -> bool {
+        self.session_of(slot).is_some_and(Session::is_dirty)
+    }
+
+    /// The file of an open project, if it has one.
+    fn file_of<'a>(&'a self, slot: &'a Slot) -> Option<&'a Path> {
+        match &slot.state {
+            State::Waiting(path) => Some(path),
+            _ => self.session_of(slot)?.path(),
+        }
+    }
+
+    /// The files of this window in the order of the bar, and which one is
+    /// shown.
+    pub(super) fn open_files(&self) -> (Vec<PathBuf>, usize) {
+        if self.home {
+            return (self.projects.lost.clone(), 0);
+        }
+        let (mut files, mut active) = (Vec::new(), 0);
+        for (index, slot) in self.projects.slots.iter().enumerate() {
+            if index == self.projects.active {
+                active = files.len();
+            }
+            files.extend(self.file_of(slot).map(Path::to_owned));
+        }
+        (files, active)
+    }
+
+    /// The files this window has in use.
+    pub(super) fn files_in_use(&self) -> Vec<PathBuf> {
+        let slots = self.projects.slots.iter().filter(|_| !self.home);
+        slots
+            .filter_map(|slot| Some(self.session_of(slot)?.path()?.to_owned()))
+            .collect()
     }
 
     /// What the bar shows, in its order. Nothing while no project is open.
     pub(super) fn tabs(&self) -> Vec<Tab> {
         let slots = self.projects.slots.iter().filter(|_| !self.home);
         slots
-            .map(|slot| {
-                let session = self.session_of(slot);
-                Tab {
-                    id: slot.id,
-                    name: name_of(session),
-                    dirty: session.is_dirty(),
-                    screen: (slot.parked.as_ref()).map_or(self.screen, |parked| parked.screen),
-                }
+            .map(|slot| Tab {
+                id: slot.id,
+                name: match &slot.state {
+                    State::Shown => name_of(&self.session),
+                    State::Parked(parked) => name_of(&parked.session),
+                    State::Waiting(path) => name_at(path),
+                },
+                dirty: self.is_dirty(slot),
+                screen: match &slot.state {
+                    State::Shown => self.screen,
+                    State::Parked(parked) => parked.screen,
+                    State::Waiting(_) => Screen::Design,
+                },
             })
             .collect()
     }
@@ -196,7 +259,10 @@ impl Shell {
     pub(super) fn project_at(&self, path: &Path) -> Option<ProjectId> {
         let mut slots = self.projects.slots.iter();
         slots
-            .find(|slot| self.session_of(slot).is_at(path))
+            .find(|slot| match &slot.state {
+                State::Waiting(own) => same_file(own, path),
+                _ => (self.session_of(slot)).is_some_and(|session| session.is_at(path)),
+            })
             .map(|slot| slot.id)
     }
 
@@ -226,7 +292,8 @@ impl Shell {
         );
     }
 
-    /// Do something to a project, shown or not, if it is still open. Only for
+    /// Do something to a project, shown or not, if it is still open and was
+    /// read from its file. Only for
     /// what concerns its document and its file: the gestures in progress
     /// always belong to the one shown.
     pub(super) fn on_project<R>(
@@ -235,8 +302,14 @@ impl Shell {
         act: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
         let index = self.projects.index(id)?;
-        let Some(mut parked) = self.projects.slots[index].parked.take() else {
-            return Some(act(self));
+        let state = &mut self.projects.slots[index].state;
+        let mut parked = match std::mem::replace(state, State::Shown) {
+            State::Shown => return Some(act(self)),
+            State::Parked(parked) => parked,
+            waiting @ State::Waiting(_) => {
+                *state = waiting;
+                return None;
+            }
         };
         let typing = self.text_edit.take();
         let preview = self.preview.take();
@@ -245,7 +318,7 @@ impl Shell {
         self.exchange(&mut parked);
         self.text_edit = typing;
         self.preview = preview;
-        self.projects.slots[index].parked = Some(parked);
+        self.projects.slots[index].state = State::Parked(parked);
         Some(result)
     }
 
@@ -336,7 +409,8 @@ impl Shell {
         // A request read from any other project must not fit this one, even
         // if both have had as many changes.
         let others = (self.projects.slots.iter())
-            .filter_map(|slot| Some(slot.parked.as_ref()?.session.revision()))
+            .filter(|slot| !matches!(slot.state, State::Shown))
+            .filter_map(|slot| Some(self.session_of(slot)?.revision()))
             .max();
         if let Some(others) = others {
             let before = self.session.revision();
@@ -357,29 +431,53 @@ impl Shell {
         self.redraw(cx);
     }
 
-    /// Show an open project.
+    /// Read a project that is still in its file.
+    fn read_project(&mut self, index: usize) -> Result<(), (PathBuf, designer_engine::DsgError)> {
+        if let State::Waiting(path) = &self.projects.slots[index].state {
+            let session = Session::open(path).map_err(|error| (path.clone(), error))?;
+            // `succeeding` keeps the text measurer.
+            let parked = Parked::new(session.succeeding(&self.session));
+            self.projects.slots[index].state = State::Parked(Box::new(parked));
+        }
+        Ok(())
+    }
+
+    /// Show an open project. Returns whether it is shown: one that is still
+    /// in its file may not open, and then nothing changes.
     pub(super) fn activate_project(
         &mut self,
         id: ProjectId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(index) = self.projects.index(id) else {
-            return;
+            return false;
         };
         if index == self.projects.active {
             if self.dialog == Some(Dialog::Documents) {
                 self.close_dialog(window, cx);
             }
-            return;
+            return true;
+        }
+        if let Err((path, error)) = self.read_project(index) {
+            // It may be open in another window.
+            if !self.show_elsewhere(&path) {
+                self.status = Some(strings::open_failed(&path, &error).into());
+            }
+            cx.notify();
+            return false;
         }
         self.leave_project(window, cx);
-        let mut parked = (self.projects.slots[index].parked.take()).expect("it is not shown");
+        let state = std::mem::replace(&mut self.projects.slots[index].state, State::Shown);
+        let State::Parked(mut parked) = state else {
+            unreachable!("it is not shown, and it was read above");
+        };
         self.exchange(&mut parked);
         self.canvas.borrow_mut().exchange_view(&mut parked.view);
-        self.projects.slots[self.projects.active].parked = Some(parked);
+        self.projects.slots[self.projects.active].state = State::Parked(parked);
         self.projects.active = index;
         self.enter_project(window, cx);
+        true
     }
 
     /// Open a document in a tab of its own and show it.
@@ -389,22 +487,65 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.leave_project(window, cx);
         // `succeeding` keeps the text measurer.
-        let mut parked = Box::new(Parked::new(session.succeeding(&self.session)));
+        let parked = Parked::new(session.succeeding(&self.session));
+        self.add_parked(Box::new(parked), window, cx);
+    }
+
+    /// Show a project, with all its state, in a tab after the others.
+    pub(super) fn add_parked(
+        &mut self,
+        mut parked: Box<Parked>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave_project(window, cx);
         self.exchange(&mut parked);
         self.canvas.borrow_mut().exchange_view(&mut parked.view);
         let id = self.projects.new_id();
+        self.projects.lost.clear();
         if self.home {
             // There was only the empty document behind the documents window.
             self.retire(self.projects.current(), *parked);
-            self.projects.slots = vec![Slot::new(id, None)];
+            self.projects.slots = vec![Slot::new(id, State::Shown)];
         } else {
-            self.projects.slots[self.projects.active].parked = Some(parked);
-            self.projects.slots.push(Slot::new(id, None));
+            self.projects.slots[self.projects.active].state = State::Parked(parked);
+            self.projects.slots.push(Slot::new(id, State::Shown));
         }
         self.projects.active = self.projects.slots.len() - 1;
         self.enter_project(window, cx);
+    }
+
+    /// Open the files of a workspace in a window without projects. Only the
+    /// one that was shown is read now; the others are when they are shown.
+    /// Returns whether any could be.
+    pub(super) fn reopen(
+        &mut self,
+        files: Vec<PathBuf>,
+        active: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let order = (active..files.len()).chain((0..active.min(files.len())).rev());
+        let opened = order
+            .filter_map(|index| Some((index, Session::open(files.get(index)?).ok()?)))
+            .next();
+        let Some((shown, session)) = opened else {
+            if !files.is_empty() {
+                self.status = Some(strings::workspace_missing().into());
+            }
+            self.projects.lost = files;
+            return false;
+        };
+        self.add_project(session, window, cx);
+        let own = self.projects.slots.pop().expect("the one just opened");
+        let mut slots: Vec<Slot> = (files.into_iter())
+            .map(|path| Slot::new(self.projects.new_id(), State::Waiting(path)))
+            .collect();
+        slots[shown] = own;
+        self.projects.slots = slots;
+        self.projects.active = shown;
+        true
     }
 
     /// Open a document from a file. It takes the place of a new document
@@ -451,7 +592,7 @@ impl Shell {
         }
         self.settled(window, cx, move |this, window, cx| {
             let dirty = (this.projects.index(id))
-                .is_some_and(|index| this.session_of(&this.projects.slots[index]).is_dirty());
+                .is_some_and(|index| this.is_dirty(&this.projects.slots[index]));
             let close: Then = Box::new(move |this, window, cx| this.remove_project(id, window, cx));
             if dirty {
                 this.ask_to_save(id, strings::save_changes_detail(), close, window, cx);
@@ -463,34 +604,86 @@ impl Shell {
 
     /// Take a project out of the window. Its changes are not saved.
     fn remove_project(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.projects.index(id) else {
-            return;
-        };
         self.on_project(id, Self::request_recovery_clear);
-        let slots = &self.projects.slots;
-        if slots.len() == 1 {
-            let blank = Session::new(Document::empty(strings::untitled()));
-            self.leave_project(window, cx);
-            let mut parked = Parked::new(blank.succeeding(&self.session));
-            self.exchange(&mut parked);
-            self.canvas.borrow_mut().exchange_view(&mut parked.view);
-            self.retire(id, parked);
-            self.projects.slots = vec![Slot::new(self.projects.new_id(), None)];
-            self.home = true;
-            self.show_dialog(Dialog::Documents, window, cx);
-            return;
+        if let Some(parked) = self.let_go(id, window, cx) {
+            self.retire(id, *parked);
         }
+    }
+
+    /// Take a project out of the bar, with its state if it was read.
+    fn let_go(
+        &mut self,
+        id: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Box<Parked>> {
+        let index = self.projects.index(id)?;
         if index == self.projects.active {
-            let next = slots.get(index + 1).unwrap_or_else(|| &slots[index - 1]);
-            self.activate_project(next.id, window, cx);
+            let mut others = (index + 1..self.projects.slots.len()).chain((0..index).rev());
+            let next = others.find(|next| match self.read_project(*next) {
+                Ok(()) => true,
+                Err((path, error)) => {
+                    self.status = Some(strings::open_failed(&path, &error).into());
+                    false
+                }
+            });
+            let Some(next) = next else {
+                return Some(self.go_home(window, cx));
+            };
+            self.activate_project(self.projects.slots[next].id, window, cx);
         }
         let shown = self.projects.current();
         let slot = self.projects.slots.remove(index);
         self.projects.active = self.projects.index(shown).expect("it is open");
-        if let Some(parked) = slot.parked {
-            self.retire(id, *parked);
-        }
         cx.notify();
+        match slot.state {
+            State::Parked(parked) => Some(parked),
+            State::Shown | State::Waiting(_) => None,
+        }
+    }
+
+    /// Leave the window without projects, with the documents window. Returns
+    /// the one that was shown.
+    fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Box<Parked> {
+        let waiting = |slot: Slot| match slot.state {
+            State::Waiting(path) => Some(path),
+            State::Shown | State::Parked(_) => None,
+        };
+        let status = self.status.take();
+        let blank = Session::new(Document::empty(strings::untitled()));
+        self.leave_project(window, cx);
+        let mut parked = Box::new(Parked::new(blank.succeeding(&self.session)));
+        self.exchange(&mut parked);
+        self.canvas.borrow_mut().exchange_view(&mut parked.view);
+        let slot = Slot::new(self.projects.new_id(), State::Shown);
+        let slots = std::mem::replace(&mut self.projects.slots, vec![slot]);
+        self.projects.lost = slots.into_iter().filter_map(waiting).collect();
+        self.projects.active = 0;
+        self.home = true;
+        // Why the others could not take its place.
+        self.status = status.filter(|_| !self.projects.lost.is_empty());
+        self.show_dialog(Dialog::Documents, window, cx);
+        parked
+    }
+
+    /// Take a project out of the window to put it in another one. Nothing
+    /// while its snapshot is being written, or if it cannot be read.
+    pub(super) fn take_out(
+        &mut self,
+        id: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Box<Parked>> {
+        let writing = self.on_project(id, |this| this.autosave_in_flight)?;
+        if writing {
+            return None;
+        }
+        self.let_go(id, window, cx)
+    }
+
+    /// Whether the snapshot of a project is being written.
+    pub(super) fn is_writing(&mut self, id: ProjectId) -> bool {
+        self.on_project(id, |this| this.autosave_in_flight) == Some(true)
     }
 
     /// Leave an open document without its file, so that a recovered copy of
@@ -561,7 +754,7 @@ impl Shell {
         }
         // What is being written is a change too.
         self.finish_text_edit(Some(window), cx);
-        let dirty = |slot| self.session_of(slot).is_dirty();
+        let dirty = |slot: &Slot| self.is_dirty(slot);
         if self.typed_fields(cx).is_empty() && !self.projects.slots.iter().any(dirty) {
             return self.finish_window(window);
         }
@@ -582,7 +775,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let next = (self.projects.slots.iter())
-            .find(|slot| self.session_of(slot).is_dirty() && !answered.contains(&slot.id))
+            .find(|slot| self.is_dirty(slot) && !answered.contains(&slot.id))
             .map(|slot| slot.id);
         let Some(id) = next else {
             if self.finish_window(window) {
@@ -600,7 +793,7 @@ impl Shell {
 
     /// Clean up before the window closes. Returns whether it can close now;
     /// otherwise it does once the snapshots being written end.
-    fn finish_window(&mut self, window: &mut Window) -> bool {
+    pub(super) fn finish_window(&mut self, window: &mut Window) -> bool {
         let ids: Vec<_> = self.projects.slots.iter().map(|slot| slot.id).collect();
         for id in ids {
             self.on_project(id, Self::request_recovery_clear);
@@ -610,15 +803,17 @@ impl Shell {
             return false;
         }
         self.save_preferences(window);
+        self.leave_workspace(window);
         true
     }
 
     // Recovery snapshots.
 
     fn autosave_running(&self) -> bool {
-        let writing = |slot: &Slot| {
-            (slot.parked.as_ref())
-                .map_or(self.autosave_in_flight, |parked| parked.autosave_in_flight)
+        let writing = |slot: &Slot| match &slot.state {
+            State::Shown => self.autosave_in_flight,
+            State::Parked(parked) => parked.autosave_in_flight,
+            State::Waiting(_) => false,
         };
         !self.projects.leaving.is_empty() || self.projects.slots.iter().any(writing)
     }
@@ -669,6 +864,21 @@ impl Shell {
 
     // Requests of assistants.
 
+    /// Show a project, or tell why it cannot be.
+    fn show_for_assistant(
+        &mut self,
+        id: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.status = None;
+        if self.activate_project(id, window, cx) {
+            return Ok(());
+        }
+        let why = self.status.as_ref().map(|status| status.to_string());
+        Err(why.unwrap_or_else(|| ELSEWHERE.into()))
+    }
+
     /// Answer a request about the open projects, or return it.
     pub(super) fn project_request(
         &mut self,
@@ -681,13 +891,13 @@ impl Shell {
                 let current = self.projects.current();
                 let slots = self.projects.slots.iter().filter(|_| !self.home);
                 let list: Vec<_> = slots
-                    .map(|slot| {
-                        let session = self.session_of(slot);
+                    .zip(self.tabs())
+                    .map(|(slot, tab)| {
                         serde_json::json!({
                             "id": slot.id.0,
-                            "name": name_of(session),
-                            "path": session.path().map(Path::to_string_lossy),
-                            "dirty": session.is_dirty(),
+                            "name": tab.name,
+                            "path": self.file_of(slot).map(Path::to_string_lossy),
+                            "dirty": tab.dirty,
                             "active": slot.id == current,
                         })
                     })
@@ -702,7 +912,9 @@ impl Shell {
                 if !self.typed_fields(cx).is_empty() {
                     return Ok(Err(BUSY.into()));
                 }
-                self.activate_project(id, window, cx);
+                if let Err(error) = self.show_for_assistant(id, window, cx) {
+                    return Ok(Err(error));
+                }
                 None
             }
             SessionRequest::OpenProject { .. } if !self.typed_fields(cx).is_empty() => {
@@ -713,9 +925,13 @@ impl Shell {
             }
             SessionRequest::OpenProject { path: Some(path) } => {
                 let path = PathBuf::from(path);
-                if let Some(id) = self.project_at(&path) {
-                    self.activate_project(id, window, cx);
+                if let Some(id) = self.project_at(&path).filter(|_| !self.home) {
+                    if let Err(error) = self.show_for_assistant(id, window, cx) {
+                        return Ok(Err(error));
+                    }
                     None
+                } else if self.show_elsewhere(&path) {
+                    return Ok(Err(ELSEWHERE.into()));
                 } else {
                     match Session::open(&path) {
                         Ok(session) => {
@@ -753,6 +969,8 @@ impl Shell {
 
 /// Why an assistant cannot change the project shown.
 const BUSY: &str = "the user is typing a value in this project; retry in a moment";
+/// Why a project could not be shown in this window.
+const ELSEWHERE: &str = "the document is open in another window, which was brought to the front";
 
 #[cfg(test)]
 mod tests {
@@ -780,7 +998,7 @@ mod tests {
         let mut projects = Projects::new(ProjectBar::Side);
         for _ in 0..3 {
             let id = projects.new_id();
-            projects.slots.push(Slot::new(id, None));
+            projects.slots.push(Slot::new(id, State::Shown));
         }
         projects.active = 1;
         let shown = projects.current();

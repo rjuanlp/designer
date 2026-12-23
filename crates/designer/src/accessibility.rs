@@ -115,6 +115,12 @@ pub(crate) const A11Y_ACCENT_BASE: u64 = 3070;
 pub(crate) const A11Y_TASK_BASE: u64 = 3080;
 /// Recent documents, most recent first.
 pub(crate) const A11Y_RECENT_BASE: u64 = 3200;
+/// Opens another window.
+pub(crate) const A11Y_WORKSPACE_NEW: u64 = 3299;
+/// Workspaces, in the order of their cards.
+pub(crate) const A11Y_WORKSPACE_BASE: u64 = 3300;
+/// Most workspaces a screen reader is told about.
+pub(crate) const MAX_WORKSPACES: usize = 200;
 
 /// Stable panel base identity.
 pub(crate) const A11Y_PANEL_BASE: u64 = 3100;
@@ -159,6 +165,8 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) accent: Accent,
     /// Names of the recent documents.
     pub(crate) recent: Vec<String>,
+    /// The workspaces and what they have, while they are offered.
+    pub(crate) workspaces: Vec<String>,
     /// The open projects: identity, name with its state, and whether it is
     /// the one shown.
     pub(crate) projects: Vec<(u64, String, bool)>,
@@ -205,6 +213,7 @@ impl A11ySnapshot<'_> {
             can_close,
             accent,
             recent,
+            workspaces,
             projects,
             tool,
             selection,
@@ -236,6 +245,7 @@ impl A11ySnapshot<'_> {
             can_close,
             accent,
             recent,
+            workspaces,
             projects,
             tool,
             selection,
@@ -270,6 +280,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         can_close,
         accent,
         recent,
+        workspaces,
         projects,
         tool,
         selection,
@@ -443,8 +454,15 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 (A11Y_IMPORT, strings::open_import(), true, None),
                 (A11Y_SAMPLE, strings::open_sample(), true, None),
             ]);
-            for (index, name) in recent.into_iter().enumerate() {
-                let id = A11yNodeId(A11Y_RECENT_BASE + index as u64);
+            controls.push((A11Y_WORKSPACE_NEW, strings::new_workspace(), true, None));
+            let numbered = |base: u64, names: Vec<String>| {
+                let place = move |(index, name)| (base + index as u64, name);
+                names.into_iter().enumerate().map(place)
+            };
+            let buttons =
+                numbered(A11Y_WORKSPACE_BASE, workspaces).chain(numbered(A11Y_RECENT_BASE, recent));
+            for (id, name) in buttons {
+                let id = A11yNodeId(id);
                 let mut node = A11yNode::new(A11yRole::Button);
                 node.set_label(name);
                 node.add_action(A11yAction::Click);
@@ -1316,6 +1334,7 @@ mod tests {
             can_close: true,
             accent: Accent::Plum,
             recent: vec!["Tienda".into()],
+            workspaces: Vec::new(),
             projects: vec![(1, "Percha".into(), true), (4, "Tienda".into(), false)],
             tool: Tool::Move,
             selection: None,
