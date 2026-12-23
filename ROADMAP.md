@@ -26,12 +26,15 @@ take it out of the program and not lose it. Only the first has been started.
 2. ~~Shadows and rotation, also when importing from Figma.~~ Done on 2026-12-23.
 3. A promise that files saved in the alpha open in every later version, with
    real files of each version kept as tests.
-4. Three to five designers make a whole screen without help, with no unexpected
-   exits and no lost work.
+4. The owner makes a whole screen from start to finish, exports it and opens it again,
+   with no unexpected exits and no lost work, writing down each place where the work
+   gets stuck.
 
 They are done in that order, and then comes `0.1.0-alpha.1`. On 2026-12-23 the owner
 took out trying it on other computers, because it is hard to find who does it: the
-alpha says that it has only been tried on one, with one graphics card. That, blur, masks,
+alpha says that it has only been tried on one, with one graphics card. The same day the
+owner took out the test with three to five designers, also hard to arrange, and takes
+their own experience as that of an average user; the alpha says that too. Other computers, blur, masks,
 several fills, combining shapes and signing the executable can
 wait for the beta, which has everything planned and only gets fixes.
 
@@ -50,7 +53,18 @@ Wanted by the project owner; not scheduled.
 
 ### Ideas for after the alpha
 
-Agreed with the owner on 2026-12-23, without dates. None is started.
+Agreed with the owner on 2026-12-23, without dates. None is started. Panels and the
+tree go first, in this order; the rest follows in the order of the list.
+[How to build them](replica/design/panels.md): look at the drawing, play it and try the
+app before each step.
+
+1. Search and filters in the tree, which need nothing else.
+2. Color marks of layers, which change the `.dsg` format.
+3. One base for every panel: its tab, its size and its place.
+4. At hand: move, join in tabs and resize.
+5. Save arrangements, one for each mode, and go back to the original.
+6. Clear: join floating panels to each other and fold them.
+7. Focus: the button of the tree, and the piece making room for the panels.
 
 - **Panels that each person arranges**: move them by their tab, join them in tabs,
   dock, float, resize and fold them, in the three arrangements (at hand, clear and
@@ -62,12 +76,12 @@ Agreed with the owner on 2026-12-23, without dates. None is started.
   usual ones), kept when importing from Figma and exporting to SVG and PDF.
 - **Ready-made animations** to apply to a layer, and saving your own.
 - **Variables** for colors, spacing and sizes, with light and dark values.
+- **Components shared between documents**, without a cloud.
+- **Local version history** of a document.
 - **Saved actions**: a series of steps repeated with one button.
 - **Plugins**, isolated and with permissions, over the same operations as MCP;
   first without a panel, then with panels that Designer draws.
 - **Export to Lottie**, with a report of what is lost.
-- **Local version history** of a document.
-- **Components shared between documents**, without a cloud.
 
 ## History
 
