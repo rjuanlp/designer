@@ -12,7 +12,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{dsg::write_atomic, language::Language};
+use crate::{
+    arrangement::{Arrangements, Mode},
+    dsg::write_atomic,
+    language::Language,
+};
 
 /// File name inside the data directory.
 pub const FILE_NAME: &str = "preferences.json";
@@ -234,6 +238,18 @@ pub enum PanelKind {
     Resizing,
     /// Styles and component of the layer.
     Shared,
+    /// The pages of the document.
+    Pages,
+    /// The tree of layers.
+    Layers,
+    /// The properties of what is selected.
+    Properties,
+    /// The timeline of the animation.
+    Timeline,
+    /// The states of the prototype.
+    States,
+    /// The interactions of what is selected.
+    Interactions,
 }
 
 impl PanelKind {
@@ -264,13 +280,44 @@ impl PanelKind {
         Self::Shared,
     ];
 
+    /// The ones every arrangement has, open or closed.
+    pub const MAIN: [Self; 6] = [
+        Self::Pages,
+        Self::States,
+        Self::Layers,
+        Self::Properties,
+        Self::Interactions,
+        Self::Timeline,
+    ];
+
+    /// The panel of what is selected in a mode.
+    pub fn properties(mode: Mode) -> Self {
+        if mode == Mode::Prototype {
+            Self::Interactions
+        } else {
+            Self::Properties
+        }
+    }
+
+    /// Whether it is for a mode.
+    pub fn belongs(self, mode: Mode) -> bool {
+        match self {
+            Self::Map | Self::History | Self::Layers => true,
+            Self::Curves | Self::Timeline => mode == Mode::Animate,
+            Self::States | Self::Interactions => mode == Mode::Prototype,
+            Self::Live => mode != Mode::Design,
+            Self::Pages | Self::Properties => mode != Mode::Prototype,
+            _ => mode == Mode::Design,
+        }
+    }
+
     /// Whether it is a section of the properties.
     pub fn is_section(self) -> bool {
         Self::SECTIONS.contains(&self)
     }
 }
 
-/// An open panel.
+/// An open panel, as it was kept before [`Arrangements`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PanelPlace {
     /// Which one.
@@ -436,9 +483,12 @@ pub struct Preferences {
     /// How the workspace is laid out.
     #[serde(default)]
     pub interface: Interface,
-    /// The open panels, the one on top last.
+    /// Where the panels are.
     #[serde(default)]
-    pub open_panels: Vec<PanelPlace>,
+    pub arrangements: Arrangements,
+    /// The open panels of an older file. Only read.
+    #[serde(default, skip_serializing)]
+    open_panels: Vec<PanelPlace>,
     /// The quick wheel.
     #[serde(default)]
     pub wheel: Wheel,
@@ -451,9 +501,9 @@ pub struct Preferences {
     /// Last window size, if known.
     #[serde(default)]
     pub window_size: Option<WindowSize>,
-    /// Panel sizes.
-    #[serde(default)]
-    pub panels: PanelSizes,
+    /// The panel sizes of an older file. Only read.
+    #[serde(default, skip_serializing)]
+    panels: PanelSizes,
     /// Recently opened or saved documents, most recent first.
     #[serde(default)]
     pub recent: Vec<PathBuf>,
@@ -470,6 +520,7 @@ impl Default for Preferences {
             project_bar: ProjectBar::default(),
             proportional: false,
             interface: Interface::default(),
+            arrangements: Arrangements::default(),
             open_panels: Vec::new(),
             wheel: Wheel::default(),
             mine: Mine::default(),
@@ -548,8 +599,11 @@ impl Preferences {
 
     /// Parse and clean stored preferences.
     pub fn from_json(bytes: &[u8]) -> Result<Self, PreferencesError> {
-        let mut preferences: Self =
+        let value: serde_json::Value =
             serde_json::from_slice(bytes).map_err(PreferencesError::Invalid)?;
+        let arranged = value.get("arrangements").is_some();
+        let mut preferences: Self =
+            serde_json::from_value(value).map_err(PreferencesError::Invalid)?;
         if preferences.version > VERSION {
             return Err(PreferencesError::NewerVersion(preferences.version));
         }
@@ -560,10 +614,11 @@ impl Preferences {
                 && size.width > 0.0
                 && size.height > 0.0
         });
-        let mut seen = std::collections::HashSet::new();
-        preferences
-            .open_panels
-            .retain(|panel| panel.x.is_finite() && panel.y.is_finite() && seen.insert(panel.kind));
+        let open = std::mem::take(&mut preferences.open_panels);
+        let sizes = std::mem::take(&mut preferences.panels);
+        if !arranged {
+            preferences.arrangements = Arrangements::from_old(&open, sizes);
+        }
         preferences.wheel = preferences.wheel.cleaned();
         let recent = std::mem::take(&mut preferences.recent);
         for path in recent.into_iter().rev() {
@@ -610,6 +665,7 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arrangement::Stack;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -646,8 +702,10 @@ mod tests {
                 "wheel":{"parts":["pen",null,"pen",{"panel":"colors"}]}}"#,
         )
         .expect("loads");
-        let kinds: Vec<_> = read.open_panels.iter().map(|panel| panel.kind).collect();
-        assert_eq!(kinds, [PanelKind::Colors, PanelKind::Fill]);
+        let own = read.arrangements.of(Interface::ByHand, Mode::Design);
+        let kinds: Vec<_> = own.floating.iter().map(Stack::front).collect();
+        assert_eq!(kinds, [Some(PanelKind::Colors), Some(PanelKind::Fill)]);
+        assert!(own.docked.is_empty());
         let colors = Some(WheelItem::Panel(PanelKind::Colors));
         assert!(read.wheel.on);
         assert_eq!(read.wheel.parts, [Some(WheelItem::Pen), None, None, colors]);

@@ -1,6 +1,9 @@
 //! Panels the user can resize by dragging their edges.
 use super::*;
-use designer_engine::preferences::PanelSizes;
+use designer_engine::{
+    arrangement::Mode,
+    preferences::{PanelKind, PanelSizes},
+};
 
 /// Width or height of the draggable strip over a panel edge.
 const GRIP: f32 = 7.0;
@@ -103,9 +106,48 @@ fn shown_size(mut sizes: PanelSizes, panel: Panel, window: (f32, f32)) -> f32 {
 }
 
 impl Shell {
+    /// The sizes chosen in the arrangement shown.
+    fn sizes(&self) -> PanelSizes {
+        let own = self.panels();
+        // Only the panels at hand have a list of pages with its own height.
+        let by_hand = self.pieces.all.of(Interface::ByHand, self.screen.mode());
+        let list = (by_hand.groups()).find(|group| {
+            let list = |kind: &PanelKind| matches!(kind, PanelKind::Pages | PanelKind::States);
+            group.tabs.iter().any(list)
+        });
+        PanelSizes {
+            pages: list.and_then(|group| group.size),
+            layers: own.across(PanelKind::Layers),
+            inspector: own.across(PanelKind::properties(self.screen.mode())),
+            timeline: own.across(PanelKind::Timeline),
+        }
+    }
+
+    /// Choose a size, or go back to the usual one.
+    fn set_size(&mut self, panel: Panel, size: Option<f32>) {
+        let mode = self.screen.mode();
+        let stored = match panel {
+            Panel::Pages => {
+                let by_hand = self.pieces.all.of_mut(Interface::ByHand, mode);
+                let list = if mode == Mode::Prototype {
+                    PanelKind::States
+                } else {
+                    PanelKind::Pages
+                };
+                by_hand.group_mut(list).map(|group| &mut group.size)
+            }
+            Panel::Layers => self.panels_mut().across_mut(PanelKind::Layers),
+            Panel::Inspector => (self.panels_mut()).across_mut(PanelKind::properties(mode)),
+            Panel::Timeline => self.panels_mut().across_mut(PanelKind::Timeline),
+        };
+        if let Some(stored) = stored {
+            *stored = size;
+        }
+    }
+
     pub(super) fn panel_size(&self, panel: Panel, window: &Window) -> f32 {
         let (_, _, width, height) = self.free_area(window);
-        shown_size(self.panel_sizes, panel, (width, height))
+        shown_size(self.sizes(), panel, (width, height))
     }
 
     /// The draggable strip over one edge of a panel, which must be
@@ -142,7 +184,7 @@ impl Shell {
                     cx.stop_propagation();
                     if event.click_count >= 2 {
                         this.resize = None;
-                        *panel.stored(&mut this.panel_sizes) = None;
+                        this.set_size(panel, None);
                         this.save_preferences(window);
                     } else {
                         let at = event.position;
@@ -180,7 +222,7 @@ impl Shell {
             Panel::Inspector | Panel::Timeline => resize.size - moved,
         };
         let (min, max) = resize.panel.limits();
-        *resize.panel.stored(&mut self.panel_sizes) = Some(size.clamp(min, max).round());
+        self.set_size(resize.panel, Some(size.clamp(min, max).round()));
         cx.notify();
     }
 
@@ -188,9 +230,8 @@ impl Shell {
         if let Some(resize) = self.resize.take() {
             // Remember what is on screen, not a size the window cut short.
             let shown = self.panel_size(resize.panel, window).round();
-            let stored = resize.panel.stored(&mut self.panel_sizes);
-            if stored.is_some() {
-                *stored = Some(shown);
+            if resize.panel.stored(&mut self.sizes()).is_some() {
+                self.set_size(resize.panel, Some(shown));
                 self.save_preferences(window);
             }
             cx.notify();

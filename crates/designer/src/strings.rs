@@ -2651,6 +2651,12 @@ pub fn panel_name(kind: PanelKind) -> &'static str {
         PanelKind::Effects => pick("Efectos", "Effects"),
         PanelKind::Resizing => pick("Al cambiar de tamaño", "When resizing"),
         PanelKind::Shared => pick("Estilos y componente", "Styles and component"),
+        PanelKind::Pages => pages(),
+        PanelKind::Layers => layers(),
+        PanelKind::Properties => properties(),
+        PanelKind::Timeline => pick("Línea de tiempo", "Timeline"),
+        PanelKind::States => prototype_states(),
+        PanelKind::Interactions => interactions(),
     }
 }
 pub fn corners() -> &'static str {

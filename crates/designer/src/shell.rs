@@ -383,7 +383,6 @@ pub struct Shell {
     )>,
     /// The focus of the field where it is typed.
     page_name_focus: Option<FocusHandle>,
-    panel_sizes: designer_engine::preferences::PanelSizes,
     /// The panel edge being dragged.
     resize: Option<panels::Resize>,
     /// Where a press with the text tool started, in page coordinates.
@@ -694,14 +693,13 @@ impl Shell {
             beside: beside_view::Beside::default(),
             focused: focus_view::Focused::default(),
             pieces: pieces::Pieces::new(
-                preferences.preferences.open_panels.clone(),
+                preferences.preferences.arrangements.clone(),
                 preferences.preferences.mine.clone(),
             ),
             text_edit: None,
             text_focus: cx.focus_handle(),
             renaming_page: None,
             page_name_focus: None,
-            panel_sizes: preferences.preferences.panels,
             resize: None,
             text_press: None,
             text_ctx: RefCell::default(),
@@ -2355,8 +2353,7 @@ impl Shell {
         preferences.proportional = self.proportional;
         preferences.project_bar = self.projects.bar;
         preferences.timeline_open = self.screen == Screen::Animate;
-        preferences.open_panels.clone_from(&self.pieces.open);
-        preferences.panels = self.panel_sizes;
+        preferences.arrangements.clone_from(&self.pieces.all);
         let viewport = window.window_bounds().get_bounds().size;
         preferences.window_size = Some(designer_engine::preferences::WindowSize {
             width: f32::from(viewport.width),

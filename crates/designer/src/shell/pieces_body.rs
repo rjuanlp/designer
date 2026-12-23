@@ -181,6 +181,11 @@ pub(super) fn panel_icon(kind: PanelKind) -> Icon {
         P::Effects => Icon::DropShadow,
         P::Resizing => Icon::FixedSize,
         P::Shared => Icon::Instance,
+        P::Pages => Icon::Page,
+        P::Layers => Icon::Frame,
+        P::Properties | P::Interactions => Icon::Settings,
+        P::Timeline => Icon::Timeline,
+        P::States => Icon::Play,
     }
 }
 

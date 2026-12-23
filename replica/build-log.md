@@ -1574,3 +1574,25 @@ Differences with the drawing:
 Not tried: a real screen reader, which is told the name of the color.
 
 `verify.ps1 -Gpu`: exit 0, 539 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: panels and tree, step 3: one base for every panel
+
+By Claude. Nothing new to see. `designer-engine/src/arrangement.rs` says where every panel
+is, in each of the nine pairs of interface and mode: groups with tabs at the left, right and
+bottom, stacks that float, what is docked in the properties, and what was closed. Pages,
+Layers, Properties, Timeline, States and Interactions are kinds of `PanelKind`.
+
+- Preferences written before are read into the nine. A repeated panel stays where it is found
+  first, a missing one goes back to its usual place, and an arrangement that cannot be read is
+  the usual one without losing the rest of the preferences.
+- The nine combinations, with old preferences that have five floating panels, three docked,
+  one of them folded, and the four sizes changed, against the build of step 2 at 1440 x 900:
+  six are equal in every byte and three differ in one or two pixels, by 1 of 255.
+- By hand, simulated input: the layers made wider, a panel carried to the properties, another
+  one moved over the canvas; the file has it, and only for that interface and mode.
+- What changes for the person, as the guide says: what is opened, moved or resized in one
+  interface and mode stays there. Before it was the same in all of them.
+- Decided here, because the guide does not say it: what is docked among the sections of the
+  properties is kept as it was.
+
+`verify.ps1 -Gpu`: exit 0, 546 passed, 0 failed, 16 ignored.

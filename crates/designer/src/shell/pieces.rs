@@ -4,7 +4,10 @@
 
 use super::*;
 use crate::motion;
-use designer_engine::preferences::{PanelKind, PanelPlace};
+use designer_engine::{
+    arrangement::{Arrangement, Arrangements, Docked, Mode},
+    preferences::PanelKind,
+};
 
 /// Height of the heading of a panel.
 pub(super) const HEAD: f32 = 32.0;
@@ -64,18 +67,6 @@ impl Area {
 fn keep(at: f32, length: f32, room: f32) -> f32 {
     let margin = metrics::FLOAT_MARGIN;
     at.min(room - length - margin).max(margin)
-}
-
-/// The mode a panel is for. Those of another one are put away, and come back
-/// with it.
-pub(super) fn belongs(kind: PanelKind, screen: Screen) -> bool {
-    use PanelKind as P;
-    match kind {
-        P::Map | P::History => true,
-        P::Curves => screen == Screen::Animate,
-        P::Live => screen != Screen::Design,
-        _ => screen == Screen::Design,
-    }
 }
 
 pub(super) fn width(kind: PanelKind) -> f32 {
@@ -158,54 +149,38 @@ fn stored(at: (f32, f32), size: (f32, f32), canvas: (f32, f32)) -> (f32, f32) {
     (x, at.1)
 }
 
-fn shown(place: PanelPlace, size: (f32, f32), canvas: (f32, f32)) -> (f32, f32) {
+fn shown(place: (f32, f32), size: (f32, f32), canvas: (f32, f32)) -> (f32, f32) {
     let margin = metrics::FLOAT_MARGIN;
     let room = (canvas.0 - size.0 - 2.0 * margin).max(0.0);
     (
-        margin + place.x.clamp(0.0, 1.0) * room,
-        keep(place.y, size.1, canvas.1),
+        margin + place.0.clamp(0.0, 1.0) * room,
+        keep(place.1, size.1, canvas.1),
     )
 }
 
 /// The order of the sections of the properties and what is docked among them.
 /// What was under a section that is not there goes under the one before.
-fn order(sections: &[PanelKind], docked: &[PanelPlace]) -> Vec<PanelKind> {
+fn order(sections: &[PanelKind], docked: &[Docked]) -> Vec<PanelKind> {
     let mut all = Vec::new();
     for under in 0..=PanelKind::SECTIONS.len() {
         let section = under.checked_sub(1).map(|at| PanelKind::SECTIONS[at]);
         all.extend(section.filter(|section| sections.contains(section)));
         let here = docked
             .iter()
-            .filter(|place| usize::from(place.docked.unwrap_or(0)) == under);
+            .filter(|place| usize::from(place.under) == under);
         all.extend(here.map(|place| place.kind));
     }
     all
 }
 
-/// Dock a panel right after something in the properties, or first.
-fn dock(open: &mut Vec<PanelPlace>, kind: PanelKind, after: Option<PanelKind>) {
-    let mut place = match open.iter().position(|place| place.kind == kind) {
-        Some(at) => open.remove(at),
-        None => new_place(kind),
-    };
-    let at = after.and_then(|after| open.iter().position(|place| place.kind == after));
-    let section = after.and_then(|after| PanelKind::SECTIONS.iter().position(|s| *s == after));
-    place.docked = Some(match (at, section) {
-        (Some(at), _) => open[at].docked.unwrap_or(0),
-        (None, Some(section)) => section as u8 + 1,
-        (None, None) => 0,
-    });
-    // After a section it goes before the others that are there.
-    open.insert(at.map_or(0, |at| at + 1), place);
-}
-
-fn new_place(kind: PanelKind) -> PanelPlace {
-    PanelPlace {
-        kind,
-        x: 0.0,
-        y: 0.0,
-        docked: None,
-        folded: false,
+impl Screen {
+    /// What its arrangements are for.
+    pub(super) fn mode(self) -> Mode {
+        match self {
+            Self::Design => Mode::Design,
+            Self::Animate => Mode::Animate,
+            Self::Preview => Mode::Prototype,
+        }
     }
 }
 
@@ -237,8 +212,8 @@ type Places = Rc<RefCell<HashMap<PanelKind, Bounds<Pixels>>>>;
 /// Everything about the panels of a window.
 #[derive(Default)]
 pub(super) struct Pieces {
-    /// The open ones, the one on top last.
-    pub open: Vec<PanelPlace>,
+    /// Where the panels are in each interface and mode.
+    pub all: Arrangements,
     /// Where the floating ones are painted, in the window.
     pub areas: Places,
     /// Where the sections and what is docked are, in the properties.
@@ -258,11 +233,11 @@ pub(super) struct Pieces {
 }
 
 impl Pieces {
-    pub fn new(open: Vec<PanelPlace>, mine: designer_engine::preferences::Mine) -> Self {
+    pub fn new(all: Arrangements, mine: designer_engine::preferences::Mine) -> Self {
         let mut inside = pieces_body::Inside::default();
         inside.mine = mine;
         Self {
-            open,
+            all,
             inside,
             ..Default::default()
         }
@@ -323,29 +298,41 @@ pub(super) struct Section {
 }
 
 impl Shell {
-    fn piece(&self, kind: PanelKind) -> Option<&PanelPlace> {
-        self.pieces.open.iter().find(|place| place.kind == kind)
+    /// Where the panels are now.
+    pub(super) fn panels(&self) -> &Arrangement {
+        self.pieces.all.of(self.interface, self.screen.mode())
+    }
+
+    pub(super) fn panels_mut(&mut self) -> &mut Arrangement {
+        (self.pieces.all).of_mut(self.interface, self.screen.mode())
+    }
+
+    /// The panels over the canvas and their places, the one on top last.
+    fn loose(&self) -> impl Iterator<Item = (PanelKind, (f32, f32))> {
+        (self.panels().floating.iter()).filter_map(|stack| {
+            let kind = stack.front()?;
+            // Those of every arrangement are drawn by its interface.
+            (!PanelKind::MAIN.contains(&kind)).then_some((kind, (stack.x, stack.y)))
+        })
     }
 
     /// Whether a panel is open in this mode, wherever it is.
     pub(super) fn piece_shown(&self, kind: PanelKind) -> bool {
-        belongs(kind, self.screen) && self.piece(kind).is_some()
+        self.panels().holds(kind)
     }
 
     /// The panels of this mode, and whether each one is open.
     pub(super) fn pieces_told(&self) -> Vec<(PanelKind, bool)> {
         (PanelKind::TOOLS.into_iter())
-            .filter(|kind| belongs(*kind, self.screen))
-            .map(|kind| (kind, self.piece(kind).is_some()))
+            .filter(|kind| kind.belongs(self.screen.mode()))
+            .map(|kind| (kind, self.piece_shown(kind)))
             .collect()
     }
 
     /// Whether some panel is docked in the properties of this mode, or may be
     /// about to.
     pub(super) fn wants_properties(&self) -> bool {
-        self.pieces.drag.is_some_and(|drag| drag.moved)
-            || (self.pieces.open.iter())
-                .any(|place| place.docked.is_some() && belongs(place.kind, self.screen))
+        self.pieces.drag.is_some_and(|drag| drag.moved) || !self.panels().docked.is_empty()
     }
 
     fn piece_carried(&self, kind: PanelKind) -> bool {
@@ -363,11 +350,10 @@ impl Shell {
 
     /// Where the panels over a canvas of this size are.
     pub(super) fn pieces_over(&self, canvas: (f32, f32)) -> Vec<Area> {
-        (self.pieces.open.iter())
-            .filter(|place| place.docked.is_none() && belongs(place.kind, self.screen))
-            .map(|place| {
-                let size = self.piece_size(place.kind);
-                Area::new(shown(*place, size, canvas), size)
+        (self.loose())
+            .map(|(kind, place)| {
+                let size = self.piece_size(kind);
+                Area::new(shown(place, size, canvas), size)
             })
             .collect()
     }
@@ -375,13 +361,10 @@ impl Shell {
     /// What is over the canvas, other than a panel.
     fn canvas_taken(&self, except: Option<PanelKind>, canvas: (f32, f32)) -> Vec<Area> {
         let mut taken = self.fixed_over_canvas(canvas);
-        for place in &self.pieces.open {
-            if place.docked.is_none()
-                && Some(place.kind) != except
-                && belongs(place.kind, self.screen)
-            {
-                let size = self.piece_size(place.kind);
-                taken.push(Area::new(shown(*place, size, canvas), size));
+        for (kind, place) in self.loose() {
+            if Some(kind) != except {
+                let size = self.piece_size(kind);
+                taken.push(Area::new(shown(place, size, canvas), size));
             }
         }
         taken
@@ -392,13 +375,7 @@ impl Shell {
         let Some((_, canvas)) = self.pieces.canvas.get() else {
             return Vec::new();
         };
-        (self.pieces.open.iter())
-            .filter(|place| place.docked.is_none() && belongs(place.kind, self.screen))
-            .map(|place| {
-                let size = self.piece_size(place.kind);
-                Area::new(shown(*place, size, canvas), size)
-            })
-            .collect()
+        self.pieces_over(canvas)
     }
 
     /// Open a panel, or show where it already is.
@@ -410,7 +387,7 @@ impl Shell {
     ) {
         cx.notify();
         let now = Instant::now();
-        if self.piece(kind).is_some() {
+        if self.piece_shown(kind) {
             self.pieces.flash = Some((kind, now));
             return;
         }
@@ -421,20 +398,19 @@ impl Shell {
             None => free_spot(size, &self.canvas_taken(Some(kind), canvas), canvas),
         };
         let (x, y) = stored(spot, size, canvas);
-        let place = new_place(kind);
-        self.pieces.open.push(PanelPlace { x, y, ..place });
+        self.panels_mut().float(kind, x, y);
         self.pieces.since.insert(kind, now);
         self.pieces.unsaved = true;
     }
 
     pub(super) fn close_piece(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        self.pieces.open.retain(|place| place.kind != kind);
+        self.panels_mut().take(kind);
         self.pieces.unsaved = true;
         cx.notify();
     }
 
     pub(super) fn toggle_piece(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        if self.piece(kind).is_some() {
+        if self.piece_shown(kind) {
             self.close_piece(kind, cx);
         } else {
             self.open_piece(kind, None, cx);
@@ -447,16 +423,13 @@ impl Shell {
             return;
         };
         let mut taken = self.fixed_over_canvas(canvas);
-        for index in 0..self.pieces.open.len() {
-            let place = self.pieces.open[index];
-            if place.docked.is_some() || !belongs(place.kind, self.screen) {
-                continue;
-            }
-            let size = self.piece_size(place.kind);
+        let loose: Vec<_> = self.loose().map(|(kind, _)| kind).collect();
+        for kind in loose {
+            let size = self.piece_size(kind);
             let spot = free_spot(size, &taken, canvas);
             taken.push(Area::new(spot, size));
             let (x, y) = stored(spot, size, canvas);
-            self.pieces.open[index] = PanelPlace { x, y, ..place };
+            self.panels_mut().float(kind, x, y);
         }
         self.pieces.unsaved = true;
         cx.notify();
@@ -487,7 +460,7 @@ impl Shell {
     ) {
         window.prevent_default();
         cx.stop_propagation();
-        let docked = self.piece(kind).is_none_or(|place| place.docked.is_some());
+        let docked = self.panels().stack(kind).is_none();
         let places = if docked {
             &self.pieces.column
         } else {
@@ -513,18 +486,8 @@ impl Shell {
             at: event.position,
             moved: false,
         });
-        self.raise_piece(kind);
+        self.panels_mut().raise(kind);
         cx.notify();
-    }
-
-    fn raise_piece(&mut self, kind: PanelKind) {
-        let open = &mut self.pieces.open;
-        if let Some(at) = open.iter().position(|place| place.kind == kind)
-            && open[at].docked.is_none()
-        {
-            let place = open.remove(at);
-            open.push(place);
-        }
     }
 
     pub(super) fn piece_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -552,18 +515,15 @@ impl Shell {
         let Some(landing) = landing else {
             return;
         };
-        let open = &mut self.pieces.open;
         match landing {
-            Landing::Home => open.retain(|place| place.kind != drag.kind),
-            Landing::Dock(after) => dock(open, drag.kind, after),
+            Landing::Home => self.panels_mut().take(drag.kind),
+            Landing::Dock(after) => self.panels_mut().dock(drag.kind, after),
             Landing::Float(x, y) => {
                 let Some((_, canvas)) = self.pieces.canvas.get() else {
                     return;
                 };
                 let (x, y) = stored((x, y), drag.size, canvas);
-                open.retain(|place| place.kind != drag.kind);
-                let place = new_place(drag.kind);
-                open.push(PanelPlace { x, y, ..place });
+                self.panels_mut().float(drag.kind, x, y);
             }
         }
         self.pieces.unsaved = true;
@@ -644,15 +604,12 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        for place in &self.pieces.open {
-            if place.docked.is_some()
-                || !belongs(place.kind, self.screen)
-                || self.piece_carried(place.kind)
-            {
+        for (kind, place) in self.loose() {
+            if self.piece_carried(kind) {
                 continue;
             }
-            let at = shown(*place, self.piece_size(place.kind), canvas);
-            views.push(self.piece_view(place.kind, at, canvas.1, false, palette, cx));
+            let at = shown(place, self.piece_size(kind), canvas);
+            views.push(self.piece_view(kind, at, canvas.1, false, palette, cx));
         }
         views
     }
@@ -749,7 +706,7 @@ impl Shell {
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     this.settle_text(window, cx);
-                    this.raise_piece(kind);
+                    this.panels_mut().raise(kind);
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -825,12 +782,8 @@ impl Shell {
                 ));
             }
         }
-        let docked: Vec<PanelPlace> = (self.pieces.open.iter())
-            .filter(|place| {
-                place.docked.is_some()
-                    && belongs(place.kind, self.screen)
-                    && !self.piece_carried(place.kind)
-            })
+        let docked: Vec<Docked> = (self.panels().docked.iter())
+            .filter(|docked| !self.piece_carried(docked.kind))
             .copied()
             .collect();
         let kinds: Vec<PanelKind> = sections.iter().map(|part| part.kind).collect();
@@ -853,7 +806,7 @@ impl Shell {
             let view = match sections.iter().position(|part| part.kind == kind) {
                 Some(at) => self.section_view(sections.swap_remove(at), floats, palette, cx),
                 None => {
-                    let folded = self.piece(kind).is_some_and(|place| place.folded);
+                    let folded = docked.iter().any(|own| own.kind == kind && own.folded);
                     self.docked_view(kind, folded, palette, cx)
                 }
             };
@@ -974,8 +927,8 @@ impl Shell {
                         true,
                         palette,
                         cx.listener(move |this, _, _, cx| {
-                            let open = &mut this.pieces.open;
-                            if let Some(place) = open.iter_mut().find(|place| place.kind == kind) {
+                            let docked = &mut this.panels_mut().docked;
+                            if let Some(place) = docked.iter_mut().find(|own| own.kind == kind) {
                                 place.folded = !place.folded;
                             }
                             this.pieces.unsaved = true;
@@ -1002,7 +955,7 @@ impl Shell {
             return None;
         }
         let (own, always): (Vec<_>, Vec<_>) = (PanelKind::TOOLS.into_iter())
-            .filter(|kind| belongs(*kind, self.screen))
+            .filter(|kind| kind.belongs(self.screen.mode()))
             .partition(|kind| !matches!(kind, PanelKind::Map | PanelKind::History));
         let line = 9.0;
         let height = 8.0 + 24.0 + (own.len() + 3) as f32 * MENU_ROW + 2.0 * line + 2.0;
@@ -1025,7 +978,7 @@ impl Shell {
             (bar.right() - MENU_WIDTH, y)
         };
         let row = |kind: PanelKind, cx: &mut Context<Self>| {
-            let on = self.piece(kind).is_some();
+            let on = self.piece_shown(kind);
             control(("panel-switch", kind as usize), palette, false)
                 .gap(px(10.0))
                 .h(px(MENU_ROW))
@@ -1148,12 +1101,7 @@ mod tests {
 
     #[test]
     fn a_panel_at_a_side_stays_there_when_the_window_changes() {
-        let (x, y) = stored((704.0, 40.0), SIZE, CANVAS);
-        let place = PanelPlace {
-            x,
-            y,
-            ..new_place(P::Colors)
-        };
+        let place = stored((704.0, 40.0), SIZE, CANVAS);
         assert_eq!(shown(place, SIZE, CANVAS), (704.0, 40.0));
         assert_eq!(shown(place, SIZE, (1400.0, 90.0)), (1204.0, 16.0));
         assert_eq!(shown(place, SIZE, (100.0, 90.0)).0, 16.0);
@@ -1161,18 +1109,14 @@ mod tests {
 
     #[test]
     fn docked_panels_keep_their_place_among_the_sections() {
-        let mut open = vec![new_place(P::Map)];
-        dock(&mut open, P::Colors, Some(P::Fill));
-        dock(&mut open, P::Align, Some(P::Colors));
-        dock(&mut open, P::Styles, Some(P::Fill));
-        dock(&mut open, P::History, None);
-        let docked = |open: &[PanelPlace]| -> Vec<PanelPlace> {
-            let docked = open.iter().filter(|place| place.docked.is_some());
-            docked.copied().collect()
-        };
+        let mut own = Arrangement::default();
+        own.dock(P::Colors, Some(P::Fill));
+        own.dock(P::Align, Some(P::Colors));
+        own.dock(P::Styles, Some(P::Fill));
+        own.dock(P::History, None);
         let all = [P::Place, P::Fill, P::Stroke];
         assert_eq!(
-            order(&all, &docked(&open)),
+            order(&all, &own.docked),
             [
                 P::History,
                 P::Place,
@@ -1185,20 +1129,20 @@ mod tests {
         );
         // Without that section they stay in the same order.
         assert_eq!(
-            order(&[P::Place], &docked(&open)),
+            order(&[P::Place], &own.docked),
             [P::History, P::Place, P::Styles, P::Colors, P::Align]
         );
         // Moving one takes it from where it was.
-        dock(&mut open, P::Colors, None);
-        assert_eq!(open.iter().filter(|p| p.kind == P::Colors).count(), 1);
-        assert_eq!(order(&[], &docked(&open))[0], P::Colors);
+        own.dock(P::Colors, None);
+        assert_eq!(order(&[], &own.docked)[0], P::Colors);
+        assert_eq!(own.docked.len(), 4);
     }
 
     #[test]
     fn each_mode_has_its_panels_and_every_panel_a_mode() {
-        let of = |screen| -> Vec<P> {
+        let of = |screen: Screen| -> Vec<P> {
             let all = P::TOOLS.into_iter();
-            all.filter(|kind| belongs(*kind, screen)).collect()
+            all.filter(|kind| kind.belongs(screen.mode())).collect()
         };
         assert_eq!(of(Screen::Design).len(), 8);
         assert_eq!(

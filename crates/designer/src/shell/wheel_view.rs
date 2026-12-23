@@ -1,7 +1,7 @@
 //! The quick wheel: tools and panels around the pointer while the right button
 //! is held, and the window where its parts are chosen.
 
-use super::pieces::{belongs, switch};
+use super::pieces::switch;
 use super::pieces_body::panel_icon;
 use super::*;
 use crate::motion;
@@ -112,7 +112,7 @@ pub(super) fn item_icon(item: WheelItem) -> Icon {
 /// Whether something can be used in a mode.
 fn usable(item: WheelItem, screen: Screen) -> bool {
     match item {
-        WheelItem::Panel(kind) => belongs(kind, screen),
+        WheelItem::Panel(kind) => kind.belongs(screen.mode()),
         _ => screen.edits(),
     }
 }

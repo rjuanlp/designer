@@ -10,6 +10,7 @@
 //! unsaved documents including image assets. Text/image rendering is pending. `bridge` contains the
 //! revision-checked session protocol used by the Windows GUI/MCP IPC.
 
+pub mod arrangement;
 pub mod bridge;
 pub mod crash;
 pub mod dsg;
