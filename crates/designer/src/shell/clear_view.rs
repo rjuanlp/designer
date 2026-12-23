@@ -14,6 +14,8 @@ pub(super) const UNDER: f32 = EDGE + CARD + EDGE;
 /// Size of a miniature, and of its tile.
 pub(super) const MINI: (f32, f32) = (52.0, 34.0);
 const TILE: (f32, f32) = (60.0, 58.0);
+/// Height of the strip of miniatures, with its border.
+pub(super) const STRIP: f32 = TILE.1 + 2.0 * metrics::SPACE_S + 2.0;
 /// How far the miniatures go for each line of the wheel.
 const WHEEL: f32 = 24.0;
 /// How far the pieces travel when the interface changes.
@@ -84,8 +86,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let (left, top, width, height) = self.free_area(window);
-        let layers = self.panel_size(panels::Panel::Layers, window);
-        let inspector = self.panel_size(panels::Panel::Inspector, window);
         let timeline = if self.screen == Screen::Animate {
             self.panel_size(panels::Panel::Timeline, window)
         } else {
@@ -93,15 +93,25 @@ impl Shell {
         };
         // What is over the timeline, with its margin.
         let bottom = if timeline > 0.0 { timeline + EDGE } else { 0.0 };
-        let stage = (
-            (EDGE + layers, EDGE + CARD),
-            (
-                width - layers - inspector - 2.0 * EDGE,
-                height - EDGE - CARD - bottom,
-            ),
+        // The panels float under the cards of the top.
+        let yard = (
+            (left, top + UNDER - EDGE),
+            (width, height - (UNDER - EDGE) - bottom),
         );
+        self.pieces.canvas.set(Some(yard));
+        self.pieces.tree.set(self.tree_height());
+        let [at_left, at_right] = self.side_insets();
+        let stage = (
+            (at_left, EDGE + CARD),
+            (width - at_left - at_right, height - EDGE - CARD - bottom),
+        );
+        // As wide as what is under it.
+        let layers = if at_left > 0.0 {
+            at_left - EDGE
+        } else {
+            metrics::LAYERS_WIDTH
+        };
         let (away, seen) = self.arrival();
-        let room = height - UNDER - bottom - EDGE;
         let band = palette.on_band();
         let project = card(palette)
             .left(px(EDGE - away))
@@ -168,26 +178,19 @@ impl Shell {
             .relative()
             .flex_1()
             .min_h_0()
-            .child(self.staged_canvas((left, top), stage, (width, height), window, palette, cx))
+            .child(self.staged_canvas(
+                (left, top),
+                stage,
+                (width, height),
+                Some(yard),
+                window,
+                palette,
+                cx,
+            ))
             .children(status)
             .child(project)
             .child(commands)
             .child(modes)
-            .child(
-                self.floating_layers(window, layers, room, palette, cx)
-                    .left(px(EDGE - away))
-                    .top(px(UNDER))
-                    .opacity(seen),
-            )
-            .children(
-                self.floating_properties(inspector, room, palette, cx)
-                    .map(|properties| {
-                        properties
-                            .right(px(EDGE - away))
-                            .top(px(UNDER))
-                            .opacity(seen)
-                    }),
-            )
             .when(timeline > 0.0, |this| {
                 this.child(
                     card(palette)
@@ -204,62 +207,16 @@ impl Shell {
             })
     }
 
-    /// The properties, only while there is something to show in them.
-    pub(super) fn floating_properties(
-        &self,
-        width: f32,
-        room: f32,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        if self.selection.is_none() && !self.page_card && !self.wants_properties() {
-            self.no_properties_area();
-            return None;
-        }
-        Some(
-            card(palette)
-                .w(px(width))
-                .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                    this.settle_text(window, cx);
-                }))
-                .child(self.inspector(Some(room), palette, cx))
-                .child(self.properties_area())
-                .child(self.grip(panels::Panel::Inspector, width, palette, cx)),
-        )
-    }
-
-    fn floating_layers(
-        &self,
-        window: &Window,
-        width: f32,
-        room: f32,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    /// The height of the whole tree of layers with what is over it.
+    pub(super) fn tree_height(&self) -> f32 {
         let nodes = self.current_page().map_or(&[][..], |page| &page.nodes);
         // As tall as the tree, also while there is less to show in it.
         let rows = crate::layers::rows(nodes, &self.folded).len();
-        // The strip and its line, and the search.
-        let above = TILE.1 + 2.0 * metrics::SPACE_S + 1.0 + layer_search::HEAD;
-        let list = list_height(rows, room - above - metrics::SPACE_M - 2.0);
-        card(palette)
-            .w(px(width))
-            .flex()
-            .flex_col()
-            .child(self.miniatures(palette, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .h(px(layer_search::HEAD + list + metrics::SPACE_M / 2.0))
-                    .pb(px(metrics::SPACE_M / 2.0))
-                    .child(self.layer_tree(window, palette, cx)),
-            )
-            .child(self.grip(panels::Panel::Layers, width, palette, cx))
+        layer_search::HEAD + list_height(rows, f32::MAX) + metrics::SPACE_M / 2.0 + 2.0
     }
 
     /// The pages, or the states of the prototype, as they look.
-    fn miniatures(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn miniatures(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let document = self.session.document();
         let aspect = f64::from(MINI.0 / MINI.1);
         let prototype = self.screen == Screen::Preview;

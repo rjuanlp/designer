@@ -832,7 +832,16 @@ impl Arrangements {
                             under,
                             folded: place.folded,
                         }),
-                        None => (own.floating).push(Stack::new(place.kind, place.x, place.y)),
+                        None => {
+                            // It was a part of what the layers and the
+                            // properties of the clear canvas left between them.
+                            let x = if interface == Interface::Clear {
+                                0.22 + 0.55 * place.x
+                            } else {
+                                place.x
+                            };
+                            (own.floating).push(Stack::new(place.kind, x, place.y));
+                        }
                     }
                 }
                 own.clean(interface, mode);
@@ -1017,7 +1026,10 @@ mod tests {
         assert_eq!(design.left.groups[0].size, Some(90.0));
         let design = own.of(Interface::Clear, Mode::Design);
         let colors = design.stack(P::Colors).expect("floats");
-        assert_eq!((colors.x, colors.y), (0.25, 40.0));
+        // Between the layers and the properties, that now float in the same room.
+        assert!((colors.x - 0.3575).abs() < 1e-5 && colors.y == 40.0);
+        let focus = own.of(Interface::Focus, Mode::Design);
+        assert_eq!(focus.stack(P::Colors).map(|own| own.x), Some(0.25));
     }
 
     #[test]

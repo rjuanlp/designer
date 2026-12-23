@@ -566,10 +566,13 @@ impl Shell {
         let Some((origin, canvas)) = self.pieces.canvas.get() else {
             return false;
         };
-        let at = (f32::from(at.x) - origin.0, f32::from(at.y) - origin.1);
+        let at = (f32::from(at.x), f32::from(at.y));
         let areas = self.floating_areas();
-        let fixed = self.fixed_over_canvas(canvas);
-        Area::new((0.0, 0.0), canvas).holds(at)
+        let fixed = (self.pieces.stage.get()).map_or_else(Vec::new, |(stage, size)| {
+            let fixed = self.fixed_over_canvas(size).into_iter();
+            fixed.map(|area| area.moved(stage)).collect()
+        });
+        Area::new(origin, canvas).holds(at)
             && !(areas.iter().chain(&fixed)).any(|area| area.holds(at))
     }
 

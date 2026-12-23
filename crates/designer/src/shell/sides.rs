@@ -11,7 +11,7 @@ use designer_engine::{
 use std::borrow::Cow;
 
 /// Narrowest canvas left between the side panels: the tool bar must fit.
-const MIN_CANVAS: f32 = 362.0;
+pub(super) const MIN_CANVAS: f32 = 362.0;
 /// Height kept above the lower side for the bars and some canvas.
 const ABOVE_TIMELINE: f32 = 320.0;
 /// Widest a side can be, and shortest and tallest the lower one.
@@ -30,7 +30,7 @@ const TAB_LEFT: f32 = 6.0;
 const MEASURE: (f32, f32) = (58.0, 28.0);
 
 /// The narrowest a panel is still useful.
-fn least_width(kind: PanelKind) -> f32 {
+pub(super) fn least_width(kind: PanelKind) -> f32 {
     use PanelKind as P;
     match kind {
         P::Properties | P::Interactions => 232.0,
@@ -239,6 +239,8 @@ pub(super) enum Grip {
     After(Side, usize),
     /// The corner of what floats.
     Corner(PanelKind),
+    /// The side of what floats that looks at the canvas.
+    Flank(PanelKind, bool),
 }
 
 impl Grip {
@@ -247,7 +249,7 @@ impl Grip {
         match self {
             Self::Corner(_) => C::ResizeUpLeftDownRight,
             Self::Side(Side::Bottom) => C::ResizeUpDown,
-            Self::Side(_) | Self::After(Side::Bottom, _) => C::ResizeLeftRight,
+            Self::Side(_) | Self::Flank(..) | Self::After(Side::Bottom, _) => C::ResizeLeftRight,
             Self::After(..) => C::ResizeUpDown,
         }
     }
@@ -295,10 +297,13 @@ impl Shell {
     /// The tabs of the panels, for who hears the window, and whether each is
     /// the one shown.
     pub(super) fn tabs_told(&self) -> Vec<(PanelKind, bool)> {
-        if !self.at_hand() {
+        if !self.pieces.whole.get() {
             return Vec::new();
         }
+        let hand = self.at_hand();
         (self.panels().groups())
+            // The timeline only has a tab at hand.
+            .filter(|group| hand || group.front() != Some(PanelKind::Timeline))
             .flat_map(|group| (group.tabs.iter()).map(|kind| (*kind, group.front() == Some(*kind))))
             .collect()
     }
@@ -563,6 +568,31 @@ impl Shell {
             .flex_col()
             .flex_none()
             .h(px(h.max(0.0)));
+        if self.pieces.whole.get() && !self.at_hand() {
+            match kind {
+                P::Pages | P::States => {
+                    return (None, self.miniatures(palette, cx).into_any_element());
+                }
+                P::Layers => {
+                    return (
+                        None,
+                        body.child(self.layer_tree(window, palette, cx))
+                            .into_any_element(),
+                    );
+                }
+                P::Properties | P::Interactions => {
+                    let own = div()
+                        .relative()
+                        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                            this.settle_text(window, cx);
+                        }))
+                        .child(self.inspector(Some(h), palette, cx))
+                        .child(self.properties_area());
+                    return (None, own.into_any_element());
+                }
+                _ => {}
+            }
+        }
         let (action, body) = match kind {
             P::Pages => (
                 Some(self.page_add(palette, cx)),
@@ -601,7 +631,13 @@ impl Shell {
                     .px(px(10.0))
                     .pt(px(metrics::SPACE_S))
                     .pb(px(10.0))
-                    .child(inside);
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(inside)
+                            .child(self.natural_height(kind, metrics::SPACE_S + 10.0 + 2.0)),
+                    );
                 return (action, inside.into_any_element());
             }
         };
@@ -652,6 +688,9 @@ impl Shell {
 
     /// The place lit for what is carried, in the window, and its name.
     fn lit_place(&self, landing: Landing, stack: &Stack) -> Option<(Area, &'static str)> {
+        if !self.at_hand() {
+            return self.join_place(landing, stack);
+        }
         let (origin, size) = self.pieces.room.get()?;
         let own = self.panels_left();
         let layout = lay(&own, size);
@@ -795,7 +834,7 @@ impl Shell {
         let id = match grip {
             Grip::Side(side) => ("side-grip", side as usize),
             Grip::After(side, at) => ("group-grip", side as usize * 16 + at),
-            Grip::Corner(kind) => ("corner-grip", kind as usize),
+            Grip::Corner(kind) | Grip::Flank(kind, _) => ("corner-grip", kind as usize),
         };
         let area = if upright {
             Area::new((line.x - REACH, line.y), (2.0 * REACH, line.h))
@@ -826,6 +865,60 @@ impl Shell {
                 }
             })
             .child(bar.group_hover("edge-grip", move |style| style.bg(rgb(accent))))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.stretch_start(grip, event, window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// The strip over the side of what floats that looks at the canvas.
+    pub(super) fn flank_grip(
+        &self,
+        kind: PanelKind,
+        at_left: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const REACH: f32 = 6.0;
+        let grip = Grip::Flank(kind, at_left);
+        let accent = palette.accent;
+        let active = (self.pieces.stretch).is_some_and(|stretch| stretch.grip == grip);
+        div()
+            .id(("flank-grip", kind as usize))
+            .group("flank-grip")
+            .absolute()
+            .top(px(metrics::RADIUS_L))
+            // The corner is another grip.
+            .bottom(px(24.0))
+            .w(px(REACH))
+            .map(|this| {
+                if at_left {
+                    this.left_0()
+                } else {
+                    this.right_0()
+                }
+            })
+            .occlude()
+            .cursor_col_resize()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .h_full()
+                    .w(px(2.0))
+                    .map(|this| {
+                        if at_left {
+                            this.left_0()
+                        } else {
+                            this.right_0()
+                        }
+                    })
+                    .when(active, |this| this.bg(rgb(accent)))
+                    .group_hover("flank-grip", move |style| style.bg(rgb(accent))),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -896,7 +989,7 @@ impl Shell {
             return;
         }
         let had = match grip {
-            Grip::Corner(kind) => {
+            Grip::Corner(kind) | Grip::Flank(kind, _) => {
                 let Some(area) = self.pieces.area(kind) else {
                     return;
                 };
@@ -959,6 +1052,11 @@ impl Shell {
                     group.size = None;
                 }
             }
+            Grip::Flank(kind, _) => {
+                if let Some(width) = own.across_mut(kind) {
+                    *width = None;
+                }
+            }
             Grip::Corner(kind) => {
                 if let Some(width) = own.across_mut(kind) {
                     *width = None;
@@ -1018,7 +1116,13 @@ impl Shell {
                     groups[at + 1].size = Some(both - size);
                 }
             }
-            Grip::Corner(kind) => self.stretch_floating(kind, (had.0 + dx, had.1 + dy)),
+            Grip::Corner(kind) => {
+                self.stretch_floating(kind, (had.0 + dx, Some(had.1 + dy)));
+            }
+            Grip::Flank(kind, at_left) => {
+                let by = if at_left { -dx } else { dx };
+                self.stretch_floating(kind, (had.0 + by, None));
+            }
         }
     }
 
@@ -1211,19 +1315,58 @@ impl Shell {
                 ));
             }
         }
+        if let Some(stack) = own.stack(kind) {
+            let folded = (own.groups()).any(|group| group.folded && group.tabs.contains(&kind));
+            let (icon, name) = if folded {
+                (Icon::ChevronDown, strings::panel_unfold())
+            } else {
+                (Icon::ChevronUp, strings::panel_fold())
+            };
+            places.push((icon, name.into(), TabMove::Fold));
+            if !folded {
+                sizes.push((
+                    Icon::Plus,
+                    strings::panel_larger().into(),
+                    TabMove::Grow(1.0),
+                ));
+                sizes.push((
+                    Icon::Minus,
+                    strings::panel_smaller().into(),
+                    TabMove::Grow(-1.0),
+                ));
+            }
+            sizes.push((
+                Icon::Reset,
+                strings::panel_usual_size().into(),
+                TabMove::Usual,
+            ));
+            debug_assert!(!stack.groups.is_empty());
+        }
         if !alone {
             places.push((Icon::Window, strings::panel_float().into(), TabMove::Float));
         }
-        let main = |kind: &PanelKind| PanelKind::MAIN.contains(kind);
-        let joins = (own.groups())
+        let hand = self.at_hand();
+        let others: Vec<PanelKind> = (own.groups())
             .filter(|group| !group.tabs.contains(&kind))
             .filter_map(Group::front)
-            .filter(|front| self.at_hand() || !main(front))
+            .filter(|front| hand || *front != PanelKind::Timeline)
+            .collect();
+        let mut joins: Vec<(Icon, SharedString, TabMove)> = (others.iter())
             .map(|front| {
-                let name = strings::panel_join_with(strings::panel_name(front));
-                (Icon::Group, name.into(), TabMove::Join(front))
+                let name = strings::panel_join_with(strings::panel_name(*front));
+                (Icon::Group, name.into(), TabMove::Join(*front))
             })
             .collect();
+        // Under those that float.
+        joins.extend(
+            others
+                .iter()
+                .filter(|front| own.stack(**front).is_some())
+                .map(|front| {
+                    let name = strings::panel_stick_to(strings::panel_name(*front));
+                    (Icon::ArrowDown, name.into(), TabMove::Stick(*front))
+                }),
+        );
         let close = if kind.is_section() {
             strings::panel_return()
         } else {
@@ -1243,6 +1386,15 @@ impl Shell {
         let place = own.at(kind);
         match to {
             TabMove::Close => return self.close_piece(kind, cx),
+            TabMove::Fold => return self.fold_group(kind, cx),
+            TabMove::Stick(to) => self.panels_mut().attach(&lifted, to, true),
+            TabMove::Grow(by) if own.stack(kind).is_some() => {
+                const STEP: f32 = 24.0;
+                if let Some(area) = self.pieces.area(kind) {
+                    let size = (area.w + by * STEP, Some(area.h - HEAD + by * STEP));
+                    self.stretch_floating(kind, size);
+                }
+            }
             TabMove::Float => {
                 let size = self.stack_size(&lifted);
                 let spot = self.free_place(kind, size);
@@ -1281,7 +1433,9 @@ impl Shell {
                 edge.size = Some((size + by * STEP).clamp(least, most).round());
             }
             TabMove::Usual => {
-                if let Some((side, _)) = place {
+                if own.stack(kind).is_some() {
+                    self.usual_size(Grip::Corner(kind));
+                } else if let Some((side, _)) = place {
                     self.usual_size(Grip::Side(side));
                     self.usual_size(Grip::After(side, 0));
                 }
@@ -1300,6 +1454,9 @@ enum TabMove {
     Step(i8),
     Float,
     Join(PanelKind),
+    /// Under another one that floats.
+    Stick(PanelKind),
+    Fold,
     Grow(f32),
     Usual,
     Close,

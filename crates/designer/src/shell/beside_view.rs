@@ -283,7 +283,9 @@ impl Shell {
             return None;
         }
         let mut taken = self.fixed_over_canvas(canvas);
-        taken.extend(self.pieces_over(canvas));
+        taken.extend(
+            (self.floating_areas().into_iter()).map(|area| area.moved((-origin.0, -origin.1))),
+        );
         let at = place(piece, (width, HEIGHT), canvas, &taken);
         let seen = if motion::enabled() {
             motion::brake(since.elapsed().as_secs_f32() / motion::OPEN.as_secs_f32())

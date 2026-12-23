@@ -3257,15 +3257,18 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        self.staged_canvas(origin, ((0.0, 0.0), size), size, window, palette, cx)
+        self.staged_canvas(origin, ((0.0, 0.0), size), size, None, window, palette, cx)
     }
 
     /// The canvas, with what floats over it inside a part of it, the stage.
+    #[allow(clippy::too_many_arguments)]
     fn staged_canvas(
         &self,
         origin: (f32, f32),
         (corner, stage): ((f32, f32), (f32, f32)),
         size: (f32, f32),
+        // Where the panels float, in the window, if it is not the same.
+        yard: Option<((f32, f32), (f32, f32))>,
         window: &Window,
         palette: &Palette,
         cx: &mut Context<Self>,
@@ -3277,6 +3280,9 @@ impl Shell {
             (size.1 - corner.1 - stage.1).max(0.0),
         ]);
         let inside = (origin.0 + corner.0, origin.1 + corner.1);
+        self.pieces.stage.set(Some((inside, stage)));
+        let (yard, room) = yard.unwrap_or((inside, stage));
+        self.pieces.canvas.set(Some((yard, room)));
         let [bar, list] = self.beside_views(inside, stage, palette, cx);
         self.canvas_view(palette, cx)
             .children(self.measures(origin, palette))
@@ -3287,7 +3293,6 @@ impl Shell {
                     .top(px(corner.1))
                     .w(px(stage.0))
                     .h(px(stage.1))
-                    .children(self.piece_views(inside, stage, window, palette, cx))
                     .children(bar)
                     .children(self.floating(inside, stage, palette, cx))
                     // Its lists open over the tools.
@@ -3297,6 +3302,13 @@ impl Shell {
                             .or_else(|| self.font_notice(stage.0, palette, cx))
                             .or_else(|| self.crash_notice(stage.0, palette, cx)),
                     ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(yard.0 - origin.0))
+                    .top(px(yard.1 - origin.1))
+                    .children(self.piece_views(window, palette, cx)),
             )
     }
 
@@ -3462,10 +3474,17 @@ impl Shell {
         if mode == LayoutMode::Narrow && self.narrow_panel != NarrowPanel::Inspector {
             self.no_properties_area();
         }
+        // The panels at hand and those of the clear canvas are moved in the
+        // same way.
+        self.pieces
+            .whole
+            .set(mode == LayoutMode::Wide && !self.home && !self.is_focus(mode));
         if self.is_clear(mode) {
+            self.pieces.room.set(None);
             return self.clear_space(window, palette, cx);
         }
         if self.is_focus(mode) {
+            self.pieces.room.set(None);
             return self.focus_space(window, palette, cx);
         }
         if mode == LayoutMode::Wide {

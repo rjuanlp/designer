@@ -20,6 +20,10 @@
 - Choose an arrangement from its button of the header: at hand, at the right, clear or
   focus, each with a drawing of what it does. Save your own ones, give them a name, and
   use them in any mode. Another button goes back to the original. A notice lets you undo it.
+- In clear, the layers and the properties are moved like any other panel. Bring one near
+  another to join it over or under, or drop it on a heading to share the tabs; joined ones
+  move together. Drag a corner to resize, and double click a tab to fold the panel to its
+  heading. The design goes to the middle of the room that is left.
 - The curve editor is a panel too, in a tab beside the timeline.
 - Turn layers. Drag from just outside a corner: a dial shows how far, it stops at
   whole degrees and easily at eighths of a turn. Shift goes by 15° and Ctrl by

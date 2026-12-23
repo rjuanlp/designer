@@ -984,7 +984,18 @@ impl Shell {
                 .min_h_0()
                 .overflow_y_scroll()
                 .relative()
-                .children(sections),
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .flex_col()
+                        .children(sections)
+                        .when(most.is_some(), |this| {
+                            let kind = PanelKind::properties(self.screen.mode());
+                            this.child(self.natural_height(kind, INSPECTOR_HEADER + 2.0))
+                        }),
+                ),
         )
     }
 

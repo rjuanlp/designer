@@ -2551,6 +2551,15 @@ pub fn panel_step_left() -> &'static str {
 pub fn panel_step_right() -> &'static str {
     pick("Un lugar a la derecha", "One place to the right")
 }
+pub fn panel_stick_under() -> &'static str {
+    pick("Pegar debajo", "Join under")
+}
+pub fn panel_stick_over() -> &'static str {
+    pick("Pegar encima", "Join over")
+}
+pub fn panel_stick_to(name: &str) -> String {
+    say!("Pegar debajo de {name}", "Join under {name}")
+}
 pub fn panel_float() -> &'static str {
     pick("Dejar flotando", "Leave floating")
 }

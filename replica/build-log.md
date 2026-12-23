@@ -1678,3 +1678,36 @@ Not tried: a real screen reader. The card has no nodes of its own in the accessi
 nor had the one before; the same choice of interface has them in the settings.
 
 `verify.ps1 -Gpu`: exit 0, 561 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: panels and tree, step 6: clear
+
+By Claude, from page 4. In clear the layers, the pages and the properties are now the same
+floating panels as the others (`shell/pieces.rs`), not cards of their own.
+
+- Tests: how joined panels share the room, with one folded, and without room; a new panel
+  opens beside those at the edges; and where a panel saved by an older version goes.
+- By hand, simulated input: page 4 whole, in its order (the layers shortened by the corner,
+  the properties under them with the place lit and its name, the design going to the middle,
+  each one folded and unfolded). Also: both carried by the first heading, one separated by
+  its tab, joined in tabs, the menu of the tab, closed and opened from the menu of panels, a
+  tool docked in the properties, the width by the side, 1000 and 860 px wide and back, the
+  three modes, dark and light, Spanish and English.
+
+Differences with the drawing:
+
+- An unfolded panel is as tall as what it has inside, if there is room, and not more: the
+  last one does not leave an empty part under it.
+- The corner is in every unfolded panel, not only in the one that is about to be resized.
+
+Decided here:
+
+- The bar of tools, the zoom and the design are centered in what the panels at the edges
+  leave. One left in the middle of the canvas covers what is under it, as the tools did.
+- The properties alone, with nothing selected, stay hidden, as before.
+- The timeline stays at the bottom, as before, without a tab: page 4 only draws the design
+  mode.
+
+Benchmark of 10,000 layers, step 4 and now, twice each: 20.7 and 21.4 ms before, 20.8 and
+20.9 ms now, on average.
+
+`verify.ps1 -Gpu`: exit 0, 563 passed, 0 failed, 16 ignored.
