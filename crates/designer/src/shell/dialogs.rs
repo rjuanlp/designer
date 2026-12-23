@@ -587,6 +587,10 @@ impl Shell {
             || strings::import_no_result().to_owned(),
             |report| strings::import_summary(report.imported_nodes, import_warning_count(report)),
         );
+        let missing = (self.import_preview.as_ref())
+            .zip(self.font_families.get())
+            .map(|(import, installed)| font_view::missing_families(&import.document, installed))
+            .filter(|missing| !missing.is_empty());
         let warnings: Vec<Div> = report
             .into_iter()
             .flat_map(|report| report.warnings.iter())
@@ -657,6 +661,7 @@ impl Shell {
                     )
                     .child(heading(strings::import_report()))
                     .child(div().child(summary))
+                    .children(missing.map(|names| div().child(strings::fonts_missing(&names))))
                     .child(heading(strings::import_warnings()))
                     .children(warnings)
                     .children(

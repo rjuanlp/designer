@@ -133,6 +133,9 @@ impl TextStyle {
         if let Some(color) = with.color {
             self.color = color;
         }
+        if let Some(family) = &with.family {
+            self.font_family = family.clone();
+        }
         if let Some(size) = with.size {
             self.font_size = size;
         }
@@ -154,6 +157,7 @@ impl TextStyle {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TextRefinement {
     pub color: Option<Hsla>,
+    pub family: Option<SharedString>,
     pub size: Option<Pixels>,
     pub weight: Option<FontWeight>,
     pub align: Option<TextAlign>,
@@ -564,6 +568,11 @@ pub trait Styled: Sized {
     /// Size of the text in it.
     fn text_size(mut self, size: impl Into<Pixels>) -> Self {
         self.style().text.size = Some(size.into());
+        self
+    }
+    /// Family of the text in it. A family that is not there gives the usual one.
+    fn font_family(mut self, family: impl Into<SharedString>) -> Self {
+        self.style().text.family = Some(family.into());
         self
     }
     /// Thickness of the text in it.

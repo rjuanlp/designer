@@ -35,7 +35,7 @@ are refused.
 | `list_projects` | The projects open in the window: identity, name, file, unsaved changes and which one is shown. |
 | `activate_project` | Show one of them. Every other tool works on the project shown, and its answer names it. |
 | `open_project` | Open a `.dsg` file in a tab, or go to the tab it already has. Without a path, a new project. |
-| `import_figma_json` | Import a Figma `.fig` file, or structured JSON with the pictures of a folder beside it ([details](figma-migration.md)), replace the current document as one undoable change and return the loss report. |
+| `import_figma_json` | Import a Figma `.fig` file, or structured JSON with the pictures of a folder beside it ([details](figma-migration.md)), replace the current document as one undoable change and return the loss report. The window then looks for missing fonts, and adding them changes the revision once more. |
 | `render_snapshot` | Evaluate a page at an explicit time and return its still document tree without requiring a GPU. |
 | `render_image` | A PNG picture of a page, or of one layer alone (`node_id`), at `time_ms`. Without `scale` it is at most 2,000 pixels wide or high. |
 | `export_file` | Write a page or a layer to an absolute path ending in `.png` or `.svg`. `scale` is for PNG and `editable_text` for SVG. An existing file is kept unless `overwrite` is set. |

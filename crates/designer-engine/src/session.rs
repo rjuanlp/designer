@@ -321,6 +321,51 @@ impl Session {
         Ok(())
     }
 
+    /// Embed the files of some font families without an undo step: every state
+    /// of the history gets them, so undoing does not take them away. A family
+    /// that is not valid or does not fit is left out, and its name returned.
+    pub fn add_fonts(&mut self, families: &[(String, Vec<Vec<u8>>)]) -> Vec<String> {
+        let mut left_out = Vec::new();
+        let mut added = false;
+        for (family, files) in families {
+            let fonts: Result<Vec<_>, _> = (files.iter())
+                .map(|data| designer_core::fonts::inspect_font(family, data))
+                .collect();
+            let states = || self.undo.iter().chain([&self.current]).chain(&self.redo);
+            let fits = |fonts: &Vec<_>| {
+                states().all(|state| {
+                    state.document.fonts.len() + fonts.len() <= designer_core::MAX_FONTS
+                })
+            };
+            let Some(fonts) = fonts.ok().filter(fits) else {
+                left_out.push(family.clone());
+                continue;
+            };
+            let states = (self.undo.iter_mut())
+                .chain([&mut self.current])
+                .chain(&mut self.redo);
+            for state in states {
+                for (id, font) in &fonts {
+                    let known = &mut state.document.fonts;
+                    known.entry(id.clone()).or_insert_with(|| font.clone());
+                }
+            }
+            added = true;
+        }
+        if added {
+            // None of them is what the file has any more.
+            let states = (self.undo.iter_mut())
+                .chain([&mut self.current])
+                .chain(&mut self.redo);
+            for state in states {
+                state.id = self.next_state_id;
+                self.next_state_id += 1;
+            }
+            self.revision += 1;
+        }
+        left_out
+    }
+
     /// Make a checked document the current one, as one undo step.
     fn commit(&mut self, document: Document) {
         let next = State {
@@ -412,6 +457,34 @@ mod tests {
 
     fn count(session: &Session) -> usize {
         session.document().pages[0].nodes.len()
+    }
+
+    #[test]
+    fn fonts_are_added_to_the_whole_history_and_have_to_be_saved() {
+        let mut session = Session::new(Document::empty("x"));
+        session.apply(&[add(0.0)]).expect("edit");
+        session.apply(&[add(9.0)]).expect("edit");
+        session.undo();
+        session.saved_state = Some(session.current.id);
+        let revision = session.revision();
+        let font = |tag: u8| vec![0, 1, 0, 0, tag];
+        let many = (0..=255).map(font).collect();
+        let left = session.add_fonts(&[
+            ("Inter".into(), vec![font(1), font(2)]),
+            ("Bad".into(), vec![b"<html>".to_vec()]),
+            ("Many".into(), many),
+        ]);
+        assert_eq!(left, ["Bad", "Many"]);
+        assert!(session.is_dirty() && session.revision() > revision);
+        for step in [Session::undo, Session::redo, Session::redo] {
+            assert!(step(&mut session));
+            assert_eq!(session.document().fonts.len(), 2);
+            assert!(session.is_dirty());
+        }
+        assert_eq!(count(&session), 2);
+        let revision = session.revision();
+        assert_eq!(session.add_fonts(&[("Bad".into(), vec![vec![]])]), ["Bad"]);
+        assert_eq!(session.revision(), revision);
     }
 
     #[test]

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The font picker writes each name with its own font, installed or from a catalog.
+- Importing looks for the fonts that are not installed in Google Fonts and
+  Fontsource and keeps those it finds in the document. It says which ones it did
+  not find; those texts are drawn with another font.
 - Export a page or a layer to PNG at one, two or three times its size, and to SVG
   with its texts as outlines or editable: `Ctrl+Shift+E`, the menu of the file or
   the menu of a layer. The window shows what will come out and says what an SVG

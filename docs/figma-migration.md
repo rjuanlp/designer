@@ -55,7 +55,7 @@ inside Designer and do not imply round-trip compatibility with Figma.
 
 A successful migration includes the resulting .dsg, mapping/loss report, reopened
 document validation and before/after screenshots. This importer is a migration starting point, not a round-trip Figma bridge.
-Font files, rotation and animation are not imported. Turned rectangles,
+Rotation and animation are not imported. Turned rectangles,
 ellipses and vectors keep their look because their outline is imported.
 
 ## What changes on the way
@@ -66,5 +66,8 @@ ellipses and vectors keep their look because their outline is imported.
   left out; both are in the report.
 - **Rotated layers** stay straight, with their own size and the same center.
 - **A picture in a frame** becomes its first layer.
-- **Fonts that are not installed** are not in the report. The text keeps its
-  font name and box but is drawn with another font until you add it.
+- **Fonts that are not installed** are looked for by name in Google Fonts and
+  Fontsource when the document opens, and those found, up to 64 MiB, are kept in
+  it. Only the names are sent. The others are named at the top of the window: the text
+  keeps its font name and box but is drawn with another font until you add it. The
+  MCP server without a window does not look for them.

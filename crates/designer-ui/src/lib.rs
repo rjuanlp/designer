@@ -71,7 +71,7 @@ pub use style::{
 pub use task::{AsyncApp, AsyncWindowContext, BackgroundExecutor, Flatten, Task};
 pub use text::{
     ShapedLine, SharedString, StrikethroughStyle, TextElement, TextRun, TextSystem, UnderlineStyle,
-    WrappedLine,
+    WrappedLine, register_font,
 };
 pub use window::{
     BorderStyle, Edges, ElementInputHandler, EntityInputHandler, FocusHandle, Graphics, Hitbox,

@@ -1286,3 +1286,21 @@ took 19.79 to 20.00 ms and the two of this one 20.01 and 20.13; the slow ones 26
 27.07 and 26.92 to 27.65. It costs 0.2 to 0.4 ms there, and nothing seen closer.
 
 `scripts\verify.ps1 -Gpu`: exit 0, 604 passed, 0 failed, 14 ignored.
+
+## 2026-12-23: fonts seen in the picker and added on import
+
+By Claude, on `claude/font-preview`. Tried in the app of the release profile, own
+engine, with a data folder for tests:
+
+- the picker shows installed names with their fonts at once, and Wingdings and its
+  kind with the usual one; the 20 catalog names in view came within 6 s of the first
+  opening, in fonts with only those letters for Google. 652 MB before, 680 after;
+- a JSON with six families, five not installed: Inter, Lobster, Roboto Variable (as
+  Roboto) and Metropolis were embedded 7.5 s after opening it, with their weights; SF
+  Pro Display is in no catalog, is named at the top and drawn with another font. The
+  `.dsg` takes 5 MB;
+- the same file imported through the pipe.
+
+With the GPUI engine catalog names keep the usual font.
+
+`verify.ps1 -Gpu` with both engines: 607 passed, 0 failed, 14 ignored.

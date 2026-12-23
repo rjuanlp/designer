@@ -1,6 +1,12 @@
 //! Text: shaping, measuring and the element for plain strings.
 
-use std::{cell::RefCell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ops::Deref,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 use parley::{FontContext, FontFamilyName, GenericFamily, Layout, LayoutContext, StyleProperty};
 use vello::{
@@ -178,9 +184,23 @@ impl Shaped {
     }
 }
 
+/// Font files added at run time, for all the windows, in the order they came.
+static ADDED: Mutex<Vec<(String, Arc<[u8]>)>> = Mutex::new(Vec::new());
+
+/// Make a font file available to the texts of every window, under a family
+/// name. The first file of a name stays.
+pub fn register_font(family: &str, data: Arc<[u8]>) {
+    let mut added = ADDED.lock().unwrap_or_else(|p| p.into_inner());
+    if !added.iter().any(|(known, _)| known == family) {
+        added.push((family.to_owned(), data));
+    }
+}
+
 #[derive(Default)]
 struct Shaper {
     fonts: FontContext,
+    /// How many of [`ADDED`] are in `fonts`.
+    added: usize,
     layouts: LayoutContext<RunIndex>,
     /// Texts of this frame and of the one before.
     current: HashMap<Key, Rc<Shaped>>,
@@ -292,7 +312,22 @@ impl TextSystem {
 }
 
 impl Shaper {
+    /// Take the fonts added since the last text was shaped.
+    fn take_fonts(&mut self) {
+        let added = ADDED.lock().unwrap_or_else(|p| p.into_inner());
+        for (family, data) in &added[self.added..] {
+            let named = parley::fontique::FontInfoOverride {
+                family_name: Some(family),
+                ..Default::default()
+            };
+            let blob = parley::fontique::Blob::new(Arc::new(data.clone()));
+            self.fonts.collection.register_fonts(blob, Some(named));
+        }
+        self.added = added.len();
+    }
+
     fn build(&mut self, key: &Key) -> Shaped {
+        self.take_fonts();
         let text = &*key.text;
         let mut builder = self
             .layouts

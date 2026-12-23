@@ -2016,6 +2016,54 @@ pub fn font_embedded(family: &str) -> String {
     )
 }
 
+/// The first names of a list, and how many more there are.
+fn some_names(names: &[String]) -> String {
+    let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    match names.len().saturating_sub(3) {
+        0 => shown,
+        more => say!("{shown} y {more} más", "{shown} and {more} more"),
+    }
+}
+
+/// An import that needs fonts this computer does not have.
+pub fn fonts_missing(names: &[String]) -> String {
+    let names = names.join(", ");
+    say!(
+        "Fuentes que no tienes: {names}. Al abrirlo se buscarán en Google Fonts y Fontsource y se guardarán en el documento.",
+        "Fonts you do not have: {names}. When it opens they will be looked for in Google Fonts and Fontsource and kept in the document."
+    )
+}
+
+/// Looking for the fonts of an imported document.
+pub fn fonts_searching(names: &[String]) -> String {
+    let names = some_names(names);
+    say!("Buscando fuentes: {names}…", "Looking for fonts: {names}…")
+}
+
+/// What came of it.
+pub fn fonts_searched(added: &[String], unknown: &[String], failed: &[String]) -> String {
+    let mut parts = Vec::new();
+    if !added.is_empty() {
+        let names = some_names(added);
+        parts.push(say!("Fuentes añadidas: {names}", "Fonts added: {names}"));
+    }
+    if !unknown.is_empty() {
+        let names = some_names(unknown);
+        parts.push(say!(
+            "Se ven con otra letra, no están en los catálogos: {names}",
+            "Shown with another font, not in the catalogs: {names}"
+        ));
+    }
+    if !failed.is_empty() {
+        let names = some_names(failed);
+        parts.push(say!(
+            "No se pudieron descargar: {names}",
+            "Could not be downloaded: {names}"
+        ));
+    }
+    parts.join(" · ")
+}
+
 /// A catalog family could not be added.
 pub fn font_failed(family: &str, error: &str) -> String {
     say!(

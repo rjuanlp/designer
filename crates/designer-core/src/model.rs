@@ -1041,24 +1041,33 @@ impl Document {
         Ok(nodes)
     }
 
+    /// The font families the text layers use, as they are written there, by
+    /// their name in lowercase.
+    pub fn font_families(&self) -> BTreeMap<String, String> {
+        fn collect(nodes: &[SharedNode], out: &mut BTreeMap<String, String>) {
+            for node in nodes {
+                if let NodeKind::Text { style, .. } = &node.kind {
+                    let family = style.family.trim();
+                    out.entry(family.to_lowercase())
+                        .or_insert_with(|| family.to_owned());
+                }
+                collect(&node.children, out);
+            }
+        }
+        let mut used = BTreeMap::new();
+        for page in &self.pages {
+            collect(&page.nodes, &mut used);
+        }
+        used
+    }
+
     /// Embedded fonts whose family some text layer uses (names compared
     /// without case).
     pub fn used_fonts(&self) -> std::collections::BTreeSet<AssetId> {
-        fn families(nodes: &[SharedNode], out: &mut std::collections::BTreeSet<String>) {
-            for node in nodes {
-                if let NodeKind::Text { style, .. } = &node.kind {
-                    out.insert(style.family.trim().to_lowercase());
-                }
-                families(&node.children, out);
-            }
-        }
-        let mut used = std::collections::BTreeSet::new();
-        for page in &self.pages {
-            families(&page.nodes, &mut used);
-        }
+        let used = self.font_families();
         self.fonts
             .iter()
-            .filter(|(_, f)| used.contains(&f.family.trim().to_lowercase()))
+            .filter(|(_, f)| used.contains_key(&f.family.trim().to_lowercase()))
             .map(|(id, _)| id.clone())
             .collect()
     }

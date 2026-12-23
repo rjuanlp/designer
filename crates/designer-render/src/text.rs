@@ -233,6 +233,22 @@ pub fn system_font_families() -> Vec<String> {
     names
 }
 
+/// The families whose letters are pictures, such as Wingdings: a name written
+/// with them cannot be read. It opens every font, so not on the interface thread.
+pub fn symbol_families(families: &[String]) -> std::collections::HashSet<String> {
+    use skrifa::MetadataProvider;
+    let mut fonts = FontContext::new();
+    let mut symbols = |name: &str| -> Option<bool> {
+        let family = fonts.collection.family_by_name(name)?;
+        let font = family.default_font()?;
+        let data = font.load(None)?;
+        let font = skrifa::FontRef::from_index(data.as_ref(), font.index()).ok()?;
+        Some(font.charmap().is_symbol())
+    };
+    let found = families.iter().filter(|name| symbols(name) == Some(true));
+    found.cloned().collect()
+}
+
 pub(crate) fn draw(
     scene: &mut vello::Scene,
     ctx: &mut crate::RenderContext,
@@ -479,5 +495,13 @@ mod tests {
         assert!(measure(&mut ctx, "Hello", &style, None).0 > first.0);
         let names = system_font_families();
         assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+        let symbols = symbol_families(&names);
+        assert!(symbols.len() < names.len());
+        #[cfg(windows)]
+        for (name, picture) in [("Wingdings", true), ("Segoe UI", false), ("Arial", false)] {
+            if names.iter().any(|known| known == name) {
+                assert_eq!(symbols.contains(name), picture, "{name}");
+            }
+        }
     }
 }

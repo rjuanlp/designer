@@ -346,6 +346,8 @@ pub struct Shell {
     text_ctx: RefCell<designer_render::RenderContext>,
     /// The open font picker.
     font_picker: Option<font_view::FontPicker>,
+    /// The fonts that show the names in the picker.
+    font_previews: font_view::Previews,
     /// The open color palette.
     picker: Option<color_view::Picker>,
     /// Room left between arranged layers, and its field.
@@ -622,6 +624,7 @@ impl Shell {
             text_press: None,
             text_ctx: RefCell::default(),
             font_picker: None,
+            font_previews: Default::default(),
             picker: None,
             arrange_gap: arrange_view::DEFAULT_GAP,
             arrange_field: None,
@@ -900,6 +903,9 @@ impl Shell {
                         self.import_report = None;
                     }
                     self.status = Some(strings::mcp_updated().into());
+                    if replace_document {
+                        self.add_missing_fonts(cx);
+                    }
                     self.leave_home();
                     self.settle(cx);
                     if self.dialog == Some(Dialog::Documents) {
@@ -2518,6 +2524,7 @@ impl Shell {
             this.import_report = Some(imported.report);
             this.show_document(Session::new(imported.document), window, cx);
             this.status = Some(strings::import_applied(count, warnings).into());
+            this.add_missing_fonts(cx);
         });
     }
     fn select_prototype_state(&mut self, id: PrototypeStateId, cx: &mut Context<Self>) {
@@ -3479,6 +3486,7 @@ impl Render for Shell {
             self.bar_moving(),
             self.dialog_moving(),
             self.export_moving(cx),
+            self.font_names_moving(),
         ];
         if moving.contains(&true) {
             window.request_animation_frame();

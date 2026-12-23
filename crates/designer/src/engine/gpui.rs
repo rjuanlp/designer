@@ -20,6 +20,11 @@ use crate::canvas::Gpu;
 /// The renderer of the canvas, only its own.
 pub type SharedRenderer = RefCell<Renderer>;
 
+/// Whether the interface can use fonts that are not installed.
+pub const FONTS_AT_RUN_TIME: bool = false;
+/// Does nothing: this engine cannot name the fonts it is given.
+pub fn register_font(_family: &str, _data: std::sync::Arc<[u8]>) {}
+
 /// Paint a frame in the window.
 pub fn paint(window: &mut Window, bounds: Bounds<Pixels>, frame: Frame) {
     window.paint_external_texture(bounds, to_external(frame));

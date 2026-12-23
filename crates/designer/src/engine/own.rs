@@ -83,6 +83,10 @@ impl Target {
     }
 }
 
+/// Whether the interface can use fonts that are not installed.
+pub const FONTS_AT_RUN_TIME: bool = true;
+pub use gpui::register_font;
+
 /// Paint a frame in the window.
 pub fn paint(window: &mut Window, bounds: Bounds<Pixels>, frame: Frame) {
     window.paint_texture(bounds, frame);

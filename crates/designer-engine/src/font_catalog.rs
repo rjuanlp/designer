@@ -11,8 +11,9 @@
 //! Fontsource (`api.fontsource.org`, documented, no key) adds open fonts that
 //! Google does not have. Its files come from the jsDelivr network.
 //!
-//! The network is touched only when the user opens the catalogs or picks a
-//! catalog family. Everything is cached under `<data dir>/fonts`.
+//! The network is touched only when the user opens the catalogs, for the list
+//! and to show the families in view with their letters, picks a catalog
+//! family, or imports a document with fonts that are not installed. Everything is cached under `<data dir>/fonts`.
 
 use std::{
     collections::BTreeMap,
@@ -44,8 +45,14 @@ pub const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_CSS_BYTES: usize = 256 * 1024;
 /// Largest accepted description of a Fontsource family.
 pub const MAX_DETAILS_BYTES: usize = 4 * 1024 * 1024;
+/// Largest font downloaded only to show the name of its family.
+pub const MAX_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
 /// Fontsource variants stop being added to a family past this size.
 pub const MAX_FAMILY_BYTES: usize = 24 * 1024 * 1024;
+/// Most font data added on its own to an imported document.
+pub const MAX_IMPORT_FONT_BYTES: usize = 64 * 1024 * 1024;
+/// Families downloaded at the same time for an imported document.
+const FAMILIES_AT_ONCE: usize = 3;
 /// Files downloaded at the same time.
 const AT_ONCE: usize = 6;
 /// Most files downloaded for one family.
@@ -235,6 +242,21 @@ pub fn css_request(family: &str, variants: &[Variant]) -> String {
     tuples.sort();
     tuples.dedup();
     format!("{CSS_URL}?family={name}:ital,wght@{}", tuples.join(";"))
+}
+
+/// The CSS API request for a font with only the letters of its family name.
+pub fn preview_request(family: &CatalogFamily) -> Option<String> {
+    let variant = family.variants.iter().min_by_key(|v| priority(v))?;
+    let mut url = css_request(&family.family, &[*variant]);
+    url.push_str("&text=");
+    for byte in family.family.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            url.push(char::from(byte));
+        } else {
+            url.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Some(url)
 }
 
 /// The font file URLs a CSS API response lists, with their weight and style.
@@ -462,6 +484,30 @@ pub fn unpack_woff(data: Vec<u8>) -> Result<Vec<u8>, String> {
 /// Reads the list of a catalog.
 type Parser = fn(&[u8]) -> Result<Vec<CatalogFamily>, String>;
 
+/// What came of looking for some families in the catalogs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Search {
+    /// The files of those that were there, by the name they were asked with.
+    pub found: Vec<(String, Vec<Vec<u8>>)>,
+    /// Those that no catalog has.
+    pub unknown: Vec<String>,
+    /// Those that could not be looked for or downloaded, or were too large.
+    pub failed: Vec<String>,
+}
+
+/// The family of a catalog that a document means with a name. Variable fonts
+/// say so in theirs, and the catalogs do not.
+fn named<'a>(families: &'a [CatalogFamily], name: &str) -> Option<&'a CatalogFamily> {
+    let name = name.trim().to_lowercase();
+    let short = [" variable", " vf"]
+        .iter()
+        .find_map(|end| name.strip_suffix(end));
+    [Some(name.as_str()), short]
+        .into_iter()
+        .flatten()
+        .find_map(|name| families.iter().find(|f| f.family.to_lowercase() == name))
+}
+
 /// The per-user cache of the catalogs and downloaded families.
 #[derive(Clone, Debug)]
 pub struct FontCache {
@@ -528,6 +574,88 @@ impl FontCache {
         }
     }
 
+    /// Look for families by name and download those the catalogs have.
+    pub fn find(&self, http: &dyn Http, names: &[String]) -> Search {
+        let mut result = Search::default();
+        let mut wanted: Vec<(String, CatalogFamily)> = Vec::new();
+        let mut left = names.to_vec();
+        let mut offline = false;
+        for catalog in [Catalog::Google, Catalog::Fontsource] {
+            if left.is_empty() {
+                break;
+            }
+            match self.catalog(http, catalog) {
+                Ok(families) => left.retain(|name| match named(&families, name) {
+                    Some(family) => {
+                        wanted.push((name.clone(), family.clone()));
+                        false
+                    }
+                    None => true,
+                }),
+                Err(_) => offline = true,
+            }
+        }
+        // Without a whole answer nobody knows whether they are there.
+        *(if offline {
+            &mut result.failed
+        } else {
+            &mut result.unknown
+        }) = left;
+        let mut room = MAX_IMPORT_FONT_BYTES;
+        for some in wanted.chunks(FAMILIES_AT_ONCE) {
+            let files = at_once(some, |(_, family)| self.family_files(http, family));
+            for ((name, _), files) in some.iter().zip(files) {
+                let size = |files: &Vec<Vec<u8>>| files.iter().map(Vec::len).sum::<usize>();
+                match files {
+                    Ok(files) if size(&files) <= room => {
+                        room -= size(&files);
+                        result.found.push((name.clone(), files));
+                    }
+                    _ => result.failed.push(name.clone()),
+                }
+            }
+        }
+        result
+    }
+
+    /// A font to write the name of a family with, downloaded once. From Google
+    /// it has only those letters, a few kilobytes.
+    pub fn preview(&self, http: &dyn Http, family: &CatalogFamily) -> Result<Vec<u8>, String> {
+        let name = match &family.source {
+            Source::Fontsource { id } => format!("fontsource-{id}"),
+            // By its content: two names may differ only in signs.
+            Source::Google => family.family.bytes().map(|b| format!("{b:02x}")).collect(),
+        };
+        let dir = self.dir.join("previews");
+        let path = dir.join(name);
+        if let Ok(data) = fs::read(&path)
+            && inspect_font(&family.family, &data).is_ok()
+        {
+            return Ok(data);
+        }
+        let missing = || "the catalog did not offer files for this family".to_owned();
+        let data = match &family.source {
+            Source::Google => {
+                let url = preview_request(family).ok_or_else(missing)?;
+                let css = http.get(&url, MAX_CSS_BYTES)?;
+                let css = String::from_utf8(css).map_err(|e| e.to_string())?;
+                let (_, url) = parse_css(&css).into_iter().next().ok_or_else(missing)?;
+                http.get(&url, MAX_PREVIEW_BYTES)?
+            }
+            Source::Fontsource { id } => {
+                let details = http.get(&format!("{FONTSOURCE_URL}/{id}"), MAX_DETAILS_BYTES)?;
+                let variants = parse_fontsource_family(&details)?;
+                let first = variants.iter().min_by_key(|(v, _)| priority(v));
+                let (_, urls) = first.ok_or_else(missing)?;
+                let url = urls.first().ok_or_else(missing)?;
+                http.get(url, MAX_PREVIEW_BYTES).and_then(unpack_woff)?
+            }
+        };
+        inspect_font(&family.family, &data)?;
+        let _ = fs::create_dir_all(&dir).and_then(|()| crate::dsg::write_atomic(&path, &data));
+        Ok(data)
+    }
+
     /// The font files of a family, downloaded once and then read from the
     /// cache. Every file is checked to be a TrueType or OpenType font.
     pub fn family_files(
@@ -591,10 +719,10 @@ fn download_google(http: &dyn Http, family: &CatalogFamily) -> Result<Vec<Vec<u8
 }
 
 /// Run a download for each item at the same time, keeping the order.
-fn at_once<T: Sync>(
+fn at_once<T: Sync, R: Send>(
     items: &[T],
-    get: impl Fn(&T) -> Result<Vec<u8>, String> + Sync,
-) -> Vec<Result<Vec<u8>, String>> {
+    get: impl Fn(&T) -> Result<R, String> + Sync,
+) -> Vec<Result<R, String>> {
     std::thread::scope(|scope| {
         let get = &get;
         let running: Vec<_> = items
@@ -700,6 +828,8 @@ mod tests {
             .find(|f| f.family == "Lobster")
             .unwrap()
             .clone();
+        let small = cache.preview(&UreqHttp, &lobster).unwrap();
+        assert!(small.len() < 32 * 1024);
         let files = cache.family_files(&UreqHttp, &lobster).unwrap();
         assert!(!files.is_empty());
         let families = cache.catalog(&UreqHttp, Catalog::Fontsource).unwrap();
@@ -833,6 +963,75 @@ mod tests {
         assert_eq!(search(&families, "", 2).len(), 2);
         assert!(parse_catalog(b"{}").is_err());
         assert!(parse_catalog(b"garbage").is_err());
+    }
+
+    #[test]
+    fn a_name_is_shown_with_a_small_font_downloaded_once() {
+        let mut families = parse_catalog(CATALOG.as_bytes()).unwrap();
+        families[1].family = "Año & 2".into();
+        let google = &families[1];
+        let request = preview_request(google).unwrap();
+        assert!(request.ends_with(":ital,wght@0,400&text=A%C3%B1o%20%26%202"));
+        let zed = parse_fontsource(FONTSOURCE.as_bytes()).unwrap().remove(1);
+        let details = r#"{"defSubset":"latin","variants":{
+ "700":{"normal":{"latin":{"url":{"woff":"https://cdn.jsdelivr.net/fontsource/7.woff"}}}},
+ "400":{"normal":{"latin":{"url":{"woff":"https://cdn.jsdelivr.net/fontsource/4.woff"}}}}}}"#;
+        let (file, unpacked) = woff();
+        let http = Fake {
+            responses: HashMap::from([
+                (request, Ok(CSS.into())),
+                (format!("{FILE_ORIGIN}s/roboto/a.ttf"), Ok(font("small"))),
+                (format!("{FONTSOURCE_URL}/zed"), Ok(details.into())),
+                (format!("{FONTSOURCE_FILES}4.woff"), Ok(file)),
+            ]),
+            calls: Mutex::default(),
+        };
+        let dir = std::env::temp_dir().join(format!("designer-previews-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = FontCache::new(&dir);
+        for _ in 0..2 {
+            assert_eq!(cache.preview(&http, google).unwrap(), font("small"));
+            assert_eq!(cache.preview(&http, &zed).unwrap(), unpacked);
+        }
+        assert_eq!(http.calls.lock().unwrap().len(), 4);
+        assert!(cache.preview(&http, &families[0]).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_families_are_looked_for_in_both_catalogs() {
+        let dir = std::env::temp_dir().join(format!("designer-find-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = FontCache::new(&dir);
+        let families = parse_catalog(CATALOG.as_bytes()).unwrap();
+        let mut responses = HashMap::from([
+            (CATALOG_URL.to_owned(), Ok(CATALOG.into())),
+            (css_request("Roboto", &families[1].variants), Ok(CSS.into())),
+            (format!("{FILE_ORIGIN}s/roboto/a.ttf"), Ok(font("a"))),
+            (format!("{FILE_ORIGIN}s/roboto/b.ttf"), Ok(font("b"))),
+        ]);
+        let names = ["roboto Variable", "Lobster", "SF Pro"].map(str::to_owned);
+        let http = Fake {
+            responses: responses.clone(),
+            calls: Mutex::default(),
+        };
+        let search = cache.find(&http, &names);
+        // One catalog did not answer, so nobody knows about the last one.
+        assert_eq!(
+            search.found,
+            [(names[0].clone(), vec![font("a"), font("b")])]
+        );
+        assert_eq!(search.failed, ["SF Pro", "Lobster"]);
+        assert!(search.unknown.is_empty());
+        responses.insert(FONTSOURCE_URL.to_owned(), Ok(FONTSOURCE.into()));
+        let http = Fake {
+            responses,
+            calls: Mutex::default(),
+        };
+        let search = cache.find(&http, &names);
+        assert_eq!(search.unknown, ["SF Pro"]);
+        assert_eq!(search.failed, ["Lobster"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

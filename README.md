@@ -75,7 +75,8 @@ Development and testing have only been done on Windows 11.
 
 There is no developer mode, code generation, cloud collaboration, animation
 export or writing of `.fig` files in scope. The application works offline;
-it uses the network only when you browse or pick a font of the online catalog.
+it uses the network only when you browse or pick a font of the online catalog, or
+import a file with fonts you do not have.
 
 Designer is independent of Figma and is not endorsed by it. Original project
 code and documentation are [MIT licensed](LICENSE). Dependencies retain their

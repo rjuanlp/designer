@@ -10,4 +10,6 @@ mod chosen;
 #[path = "engine/own.rs"]
 mod chosen;
 
-pub use chosen::{Frame, SharedRenderer, Target, paint, prepare_gpu};
+pub use chosen::{
+    FONTS_AT_RUN_TIME, Frame, SharedRenderer, Target, paint, prepare_gpu, register_font,
+};
