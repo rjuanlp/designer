@@ -8,6 +8,7 @@ pub mod document;
 pub mod effects;
 pub mod images;
 pub mod text;
+pub mod visible;
 
 /// Reusable CPU resources for scene construction.
 #[derive(Default)]

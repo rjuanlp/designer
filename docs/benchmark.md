@@ -22,6 +22,9 @@ each: a stroked, clipping frame, a rounded rectangle, an ellipse, a stroked
 rectangle and a line of text. One card in ten is an instance of a main
 component. `--benchmark` accepts 5 to 50,000 layers.
 
+Without `--zoom` the whole scene is in view. `--zoom PERCENT` (5 to 6400) pans
+around its middle at that zoom instead, which is how a large page is worked on.
+
 Report fields, all distributions in milliseconds (mean, p50, p95, p99, max):
 
 | Field | Meaning |

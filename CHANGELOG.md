@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- What is out of view is no longer drawn: with a part of a page of 10,000 layers
+  on screen, a frame takes a quarter of what it took.
 - Several projects in one window, each in a tab with its own undo history, view
   and selection. The bar is at the side, with three letters of the name, or at
   the top, with whole names that shorten as it fills: Settings, Appearance.

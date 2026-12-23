@@ -706,7 +706,10 @@ impl Shell {
         if let Some(options) = &options.benchmark
             && shell.benchmark.is_some()
         {
-            shell.canvas.borrow_mut().start_benchmark(options.frames);
+            shell
+                .canvas
+                .borrow_mut()
+                .start_benchmark(options.frames, options.zoom);
         }
         shell
     }

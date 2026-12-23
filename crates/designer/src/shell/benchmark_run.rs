@@ -7,6 +7,7 @@ use crate::benchmark;
 pub(super) struct BenchmarkRun {
     scene: designer_core::benchmark::Scene,
     sync: benchmark::SyncCost,
+    zoom: Option<f64>,
     report: std::path::PathBuf,
     done: bool,
 }
@@ -20,6 +21,7 @@ impl BenchmarkRun {
         Ok(Self {
             scene,
             sync,
+            zoom: options.zoom,
             report: options.report.clone(),
             done: false,
         })
@@ -52,6 +54,7 @@ impl Shell {
             &benchmark::Context {
                 scene: &run.scene,
                 sync: run.sync,
+                zoom: run.zoom,
                 adapter: canvas.adapter().unwrap_or("unknown"),
                 driver: canvas.driver().unwrap_or("unknown"),
                 scale: window.scale_factor(),

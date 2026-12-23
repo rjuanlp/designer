@@ -21,7 +21,7 @@
 //! Without `--screen`, `--timeline`, `--open` or `--benchmark` the last document
 //! opens with the documents window over it.
 //!
-//! Hardware benchmark: `--benchmark LAYERS [--frames N] [--report FILE.json]`
+//! Hardware benchmark: `--benchmark LAYERS [--frames N] [--zoom PERCENT] [--report FILE.json]`
 //! opens a generated scene, pans it for N measured frames, writes the report
 //! and quits. See `benchmark.rs`.
 
@@ -87,6 +87,8 @@ pub struct BenchmarkOptions {
     pub layers: usize,
     /// Frames measured after the warm-up.
     pub frames: u32,
+    /// Zoom of the canvas in percent, instead of showing the whole scene.
+    pub zoom: Option<f64>,
     /// Where the JSON report is written.
     pub report: std::path::PathBuf,
 }
@@ -147,7 +149,7 @@ impl LaunchOptions {
 /// Parse launch options. Every problem is reported instead of ignored.
 pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<LaunchOptions, String> {
     let mut options = LaunchOptions::default();
-    let (mut layers, mut frames, mut report) = (None, None, None);
+    let (mut layers, mut frames, mut zoom, mut report) = (None, None, None, None);
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         let mut value = |name: &str| {
@@ -181,6 +183,15 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
                         .ok_or_else(|| {
                             format!("--frames needs 1 to {MAX_BENCHMARK_FRAMES}, got {text}")
                         })?,
+                );
+            }
+            "--zoom" => {
+                let text = value("--zoom")?;
+                zoom = Some(
+                    text.parse::<f64>()
+                        .ok()
+                        .filter(|percent| (5.0..=6400.0).contains(percent))
+                        .ok_or_else(|| format!("--zoom needs 5 to 6400 percent, got {text}"))?,
                 );
             }
             "--report" => report = Some(value("--report")?.into()),
@@ -253,12 +264,13 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
             options.benchmark = Some(BenchmarkOptions {
                 layers,
                 frames: frames.unwrap_or(DEFAULT_BENCHMARK_FRAMES),
+                zoom,
                 report: report
                     .unwrap_or_else(|| format!("designer-benchmark-{layers}.json").into()),
             });
         }
-        None if frames.is_some() || report.is_some() => {
-            return Err("--frames and --report need --benchmark".into());
+        None if frames.is_some() || zoom.is_some() || report.is_some() => {
+            return Err("--frames, --zoom and --report need --benchmark".into());
         }
         None => {}
     }
@@ -492,6 +504,7 @@ mod tests {
             Some(BenchmarkOptions {
                 layers: 1000,
                 frames: DEFAULT_BENCHMARK_FRAMES,
+                zoom: None,
                 report: "designer-benchmark-1000.json".into(),
             })
         );
@@ -499,6 +512,8 @@ mod tests {
             .expect("valid options");
         let benchmark = options.benchmark.expect("a benchmark");
         assert_eq!((benchmark.frames, benchmark.report), (30, "r.json".into()));
+        let options = parse(&["--benchmark", "100", "--zoom", "150"]).expect("valid options");
+        assert_eq!(options.benchmark.and_then(|b| b.zoom), Some(150.0));
     }
 
     #[test]
@@ -518,6 +533,8 @@ mod tests {
             &["--benchmark", "50001"],
             &["--benchmark", "many"],
             &["--benchmark", "100", "--frames", "0"],
+            &["--benchmark", "100", "--zoom", "NaN"],
+            &["--zoom", "100"],
             &["--frames", "10"],
             &["--report", "r.json"],
             &["--benchmark", "100", "--open", "a.dsg"],

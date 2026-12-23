@@ -274,12 +274,15 @@ pub(crate) fn paint_with_opacity(node: &Node, opacity: f64) -> Option<(Color, Op
 }
 
 /// Add what a node and its descendants paint. `base` is the color behind
-/// everything, if there is any.
+/// everything, if there is any. With `seen`, what paints nothing in that part
+/// of the page may be left out.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect(
     node: &Node,
     origin: (f64, f64),
     inherited_opacity: f64,
     base: Option<Color>,
+    seen: Option<Rect>,
     clips: &mut Vec<Clip>,
     items: &mut Vec<DrawItem>,
 ) {
@@ -300,12 +303,17 @@ pub(crate) fn collect(
         }
         effects.behind(base, clips, items);
     }
-    let paint = if matches!(node.kind, NodeKind::Image { .. }) {
+    let shown = seen.is_none_or(|seen| crate::visible::may_show(node, bounds, seen));
+    let paint = if !shown {
+        None
+    } else if matches!(node.kind, NodeKind::Image { .. }) {
         fill_with_opacity(Color::rgb(255, 255, 255), opacity).map(|fill| (fill, None))
     } else {
         paint_with_opacity(node, opacity)
     };
-    if let (Some(shape), Some((fill, gradient))) = (shape_of(node), paint) {
+    if let Some((fill, gradient)) = paint
+        && let Some(shape) = shape_of(node)
+    {
         items.push(DrawItem {
             clips: clips.clone(),
             node: node.id,
@@ -333,8 +341,16 @@ pub(crate) fn collect(
             corner_radius: node.kind.corner_radius().unwrap_or(0.0),
         });
     }
-    for child in &node.children {
-        collect(child, (bounds.x, bounds.y), opacity, base, clips, items);
+    // A frame that clips shows nothing out of its box.
+    let within = match seen {
+        Some(seen) if clipping => crate::effects::common(seen, bounds).map(Some),
+        seen => Some(seen),
+    };
+    if let Some(seen) = within {
+        let origin = (bounds.x, bounds.y);
+        for child in &node.children {
+            collect(child, origin, opacity, base, seen, clips, items);
+        }
     }
     if clipping {
         clips.pop();
@@ -343,7 +359,8 @@ pub(crate) fn collect(
         effects.over(false, clips, items);
     }
     // Borders follow children and use only ancestor clips.
-    if let (Some(shape), Some(stroke)) = (shape_of(node), node.stroke)
+    if shown
+        && let (Some(shape), Some(stroke)) = (shape_of(node), node.stroke)
         && !matches!(shape, Shape::Text { .. })
         && let Some(fill) = fill_with_opacity(stroke.color, opacity)
     {
@@ -434,7 +451,8 @@ pub fn display_list(page: &Page) -> Vec<DrawItem> {
     let mut items = Vec::new();
     let base = Some(page.background);
     for node in &page.nodes {
-        collect(node, (0.0, 0.0), 1.0, base, &mut Vec::new(), &mut items);
+        let clips = &mut Vec::new();
+        collect(node, (0.0, 0.0), 1.0, base, None, clips, &mut items);
     }
     items
 }

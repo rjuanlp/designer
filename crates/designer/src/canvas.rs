@@ -16,9 +16,10 @@ use anyhow::{Context as _, Result};
 use designer_core::{Page, PageId};
 use designer_render::document::CanvasOverlay;
 use designer_render::document::{
-    DrawItem, ViewTransform, content_bounds, display_list, draw_overlay, fit_view, items_scene,
+    DrawItem, ViewTransform, content_bounds, draw_overlay, fit_view, items_scene,
 };
 use designer_render::effects::{EffectPainter, Tools};
+use designer_render::visible::visible_items;
 use vello::{AaConfig, RenderParams, peniko::Color, wgpu};
 
 use crate::{
@@ -90,6 +91,8 @@ pub struct CanvasHost {
     benchmark: Option<Recorder>,
     /// The view the benchmark pans around.
     benchmark_base: Option<ViewTransform>,
+    /// Pixels per unit the benchmark is run with, if not those that fit.
+    benchmark_zoom: Option<f64>,
 }
 
 /// The zoom and position of a document that is not on the canvas.
@@ -129,6 +132,7 @@ impl CanvasHost {
             view_revision: 0,
             benchmark: None,
             benchmark_base: None,
+            benchmark_zoom: None,
         }
     }
 
@@ -314,7 +318,8 @@ impl CanvasHost {
 
     /// Start measuring frames for the hardware benchmark: from now on every
     /// frame pans the view slightly, so every frame is rendered again.
-    pub fn start_benchmark(&mut self, frames: u32) {
+    pub fn start_benchmark(&mut self, frames: u32, zoom: Option<f64>) {
+        self.benchmark_zoom = zoom.map(|percent| percent / 100.0);
         self.benchmark = Some(Recorder::new(frames));
         self.benchmark_base = None;
     }
@@ -341,7 +346,14 @@ impl CanvasHost {
         let Some((epoch, page, view)) = self.view else {
             return;
         };
-        let base = *self.benchmark_base.get_or_insert(view);
+        let base = *self.benchmark_base.get_or_insert_with(|| {
+            let mut view = view;
+            if let (Some(zoom), Some(canvas)) = (self.benchmark_zoom, &self.canvas) {
+                let middle = |side: u32| f64::from(side) / 2.0;
+                view.zoom_about(zoom, middle(canvas.width()), middle(canvas.height()));
+            }
+            view
+        });
         let mut view = base;
         view.offset_x += recorder.next_offset();
         self.view = Some((epoch, page, view));
@@ -478,7 +490,7 @@ impl CanvasHost {
         }
         let context = &mut self.render_context;
         context.keep_images(assets);
-        let items = display_list(page);
+        let items = visible_items(page, view, (width, height));
         let large = items.len() >= MIN_ITEMS;
         gpu.effects.prepare(
             &mut Tools {

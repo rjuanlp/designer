@@ -98,7 +98,7 @@ impl Picture {
 }
 
 /// The part of the page an item paints.
-fn painted(item: &DrawItem) -> Option<Rect> {
+pub(crate) fn painted(item: &DrawItem) -> Option<Rect> {
     let extra = match &item.shape {
         // Letters may stick out of their box.
         Shape::Text { style, .. } => style.size / 2.0,
@@ -113,20 +113,20 @@ fn painted(item: &DrawItem) -> Option<Rect> {
     clipped(grown(item.bounds, extra), &item.clips)
 }
 
-fn clipped(area: Rect, clips: &[Clip]) -> Option<Rect> {
+pub(crate) fn clipped(area: Rect, clips: &[Clip]) -> Option<Rect> {
     clips
         .iter()
         .try_fold(area, |area, clip| common(area, clip.bounds))
 }
 
-fn common(a: Rect, b: Rect) -> Option<Rect> {
+pub(crate) fn common(a: Rect, b: Rect) -> Option<Rect> {
     let (x, y) = (a.x.max(b.x), a.y.max(b.y));
     let right = (a.x + a.width).min(b.x + b.width);
     let bottom = (a.y + a.height).min(b.y + b.height);
     (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
 }
 
-fn union(a: Rect, b: Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
     Rect::new(
         x,
@@ -232,7 +232,8 @@ impl<'a> Effects<'a> {
         node.visible = true;
         node.bounds = Rect::new(0.0, 0.0, node.bounds.width, node.bounds.height);
         let mut items = Vec::new();
-        collect(&node, (0.0, 0.0), 1.0, None, &mut Vec::new(), &mut items);
+        let clips = &mut Vec::new();
+        collect(&node, (0.0, 0.0), 1.0, None, None, clips, &mut items);
         let area = items.iter().filter_map(painted).reduce(union)?;
         Some((items, area))
     }

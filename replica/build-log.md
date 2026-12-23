@@ -1095,3 +1095,30 @@ there took 17 ms instead of 14 (means of three runs), and one of a main
 component 14 instead of 15; that code did not change, so the cause is not known.
 The build of before gave 20 ms per frame in the earlier entries and gives 28 now:
 the computer was slower this time, and figures of different days do not compare.
+
+## 2026-12-23: only what is in view is drawn
+
+By Claude, on `claude/culling`. A frame no longer copies or encodes the layers out
+of view (`designer-render/src/visible.rs`). What a layer paints out of its box
+counts: outlines, shadows, blurs, letters and curves; in doubt it is drawn. With
+a layer that blurs what is behind it the whole page is listed as before, and
+then what is not seen is left out.
+
+`--benchmark` has `--zoom PERCENT`. RTX 4050 Laptop, 1440 x 900, 10,000 layers,
+plugged in, builds alternated, two runs of 200 frames, own engine:
+
+| View | Before, median and p99 | After, median and p99 |
+| --- | --- | --- |
+| Zoom 50 % | 32.4, 28.1 and 42.2, 42.7 ms | 7.8, 7.6 and 9.9, 9.7 ms |
+| Zoom 100 % | 27.8, 27.7 and 41.9, 41.1 ms | 6.9, 6.8 and 8.5, 9.5 ms |
+| Zoom 400 % | 27.9, 28.4 and 41.3, 46.8 ms | 6.9, 6.9 and 8.7, 8.6 ms |
+
+About 6.9 ms is the 144 Hz screen; the work on the canvas goes from 23 to about
+1 ms. With everything in view there is nothing to leave out: listing the page
+goes from 2.1 to 2.3 ms, measured apart, out of frames of 28 ms.
+
+A test draws 84 views of a page with layers that paint out of their boxes, with
+and without this, and every pixel is the same. Leaving out by the box alone, to
+try the test, makes it fail.
+
+`scripts\verify.ps1 -Gpu`: exit 0.

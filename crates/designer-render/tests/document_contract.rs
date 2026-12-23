@@ -214,6 +214,17 @@ fn with_gpu(
         &mut vello::Renderer,
     ) -> Vec<vello::Scene>,
 ) -> Vec<u8> {
+    all_with_gpu(scenes).pop().unwrap()
+}
+
+/// Paint the scenes made with a renderer and read every one back.
+fn all_with_gpu(
+    scenes: impl FnOnce(
+        &vello::wgpu::Device,
+        &vello::wgpu::Queue,
+        &mut vello::Renderer,
+    ) -> Vec<vello::Scene>,
+) -> Vec<Vec<u8>> {
     use vello::{AaConfig, RenderParams, Renderer, RendererOptions, wgpu};
     let (device, queue) = pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -241,6 +252,7 @@ fn with_gpu(
         view_formats: &[],
     });
     let mut renderer = Renderer::new(&device, RendererOptions::default()).unwrap();
+    let mut pictures = Vec::new();
     for scene in &scenes(&device, &queue, &mut renderer) {
         renderer
             .render_to_texture(
@@ -256,41 +268,42 @@ fn with_gpu(
                 },
             )
             .unwrap();
-    }
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: 256 * 128 * 4,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(1024),
-                rows_per_image: Some(128),
-            },
-        },
-        texture.size(),
-    );
-    queue.submit([encoder.finish()]);
-    let (send, receive) = std::sync::mpsc::channel();
-    buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            send.send(result).unwrap()
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 256 * 128 * 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
         });
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })
-        .unwrap();
-    receive.recv().unwrap().unwrap();
-    buffer.slice(..).get_mapped_range().unwrap().to_vec()
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(1024),
+                    rows_per_image: Some(128),
+                },
+            },
+            texture.size(),
+        );
+        queue.submit([encoder.finish()]);
+        let (send, receive) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                send.send(result).unwrap()
+            });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            })
+            .unwrap();
+        receive.recv().unwrap().unwrap();
+        pictures.push(buffer.slice(..).get_mapped_range().unwrap().to_vec());
+    }
+    pictures
 }
 
 #[test]
@@ -1220,4 +1233,248 @@ fn a_strong_blur_leaves_the_ones_near_it_as_they_are() {
         .map(|(x, y)| (f64::from(gray(&alone, x, y)) - f64::from(gray(&both, x, y))).abs())
         .fold(0.0, f64::max);
     assert!(worst <= 1.0, "{worst}");
+}
+
+/// A page whose layers paint out of their boxes in every way there is.
+fn page_that_overflows() -> Page {
+    use designer_core::{
+        Effect, EffectKind, Stroke, StrokeAlign, TextAlign, TextSizing, TextStyle,
+    };
+    let ink = |mut node: Node, color| {
+        node.fill = Some(color);
+        node
+    };
+    let (red, green, blue) = (
+        Color::rgb(220, 40, 40),
+        Color::rgb(30, 160, 80),
+        Color::rgb(40, 80, 220),
+    );
+    let square = NodeKind::Rectangle { corner_radius: 0.0 };
+    let mut outlined = ink(
+        node(1, square.clone(), Rect::new(20.0, 20.0, 60.0, 40.0), vec![]),
+        red,
+    );
+    outlined.stroke = Some(Stroke {
+        color: blue,
+        width: 24.0,
+        align: StrokeAlign::Outside,
+        sides: Default::default(),
+    });
+    let words = |id, align, sizing, bounds| {
+        let style = TextStyle {
+            size: 24.0,
+            align,
+            sizing,
+            ..Default::default()
+        };
+        let content = "Some words wider than their box".into();
+        ink(
+            node(id, NodeKind::Text { content, style }, bounds, vec![]),
+            green,
+        )
+    };
+    let start = PathPoint { x: 0.0, y: 0.0 };
+    let curve = PathData {
+        start,
+        segments: vec![PathSegment::CubicTo {
+            control1: PathPoint { x: -2.0, y: 3.0 },
+            control2: PathPoint { x: 3.0, y: 3.0 },
+            end: PathPoint { x: 1.0, y: 0.0 },
+        }],
+        closed: true,
+        more: Vec::new(),
+        even_odd: false,
+    };
+    let effect = |id, kind, bounds, effects| {
+        let mut node = ink(node(id, kind, bounds, vec![]), blue);
+        node.effects = effects;
+        node
+    };
+    let shadow = Effect {
+        blur: 30.0,
+        x: 40.0,
+        y: 30.0,
+        spread: 6.0,
+        color: red,
+        ..Effect::new(EffectKind::DropShadow)
+    };
+    let soft = Effect {
+        blur: 24.0,
+        ..Effect::new(EffectKind::LayerBlur)
+    };
+    let frame = |id, clips_content, bounds, children| {
+        let kind = NodeKind::Frame {
+            clips_content,
+            corner_radius: 12.0,
+        };
+        ink(node(id, kind, bounds, children), Color::rgb(230, 230, 210))
+    };
+    let child = |id, bounds| ink(node(id, square.clone(), bounds, vec![]), red);
+    page(vec![
+        outlined,
+        words(
+            2,
+            TextAlign::Left,
+            TextSizing::AutoWidth,
+            Rect::new(130.0, 20.0, 20.0, 10.0),
+        ),
+        words(
+            3,
+            TextAlign::Center,
+            TextSizing::Fixed,
+            Rect::new(560.0, 20.0, 30.0, 10.0),
+        ),
+        node(
+            4,
+            NodeKind::Path { path: curve },
+            Rect::new(60.0, 180.0, 60.0, 40.0),
+            vec![],
+        ),
+        effect(
+            5,
+            square.clone(),
+            Rect::new(260.0, 180.0, 50.0, 40.0),
+            vec![shadow],
+        ),
+        effect(
+            6,
+            NodeKind::Ellipse,
+            Rect::new(400.0, 180.0, 70.0, 40.0),
+            vec![shadow],
+        ),
+        effect(
+            7,
+            square.clone(),
+            Rect::new(560.0, 200.0, 50.0, 40.0),
+            vec![soft],
+        ),
+        frame(
+            8,
+            false,
+            Rect::new(60.0, 360.0, 60.0, 40.0),
+            vec![child(9, Rect::new(120.0, 20.0, 80.0, 60.0))],
+        ),
+        frame(
+            10,
+            true,
+            Rect::new(360.0, 360.0, 80.0, 60.0),
+            vec![child(11, Rect::new(40.0, 20.0, 200.0, 30.0))],
+        ),
+    ])
+}
+
+#[test]
+fn only_what_is_in_view_is_drawn() {
+    use designer_render::visible::visible_items;
+    let page = page_that_overflows();
+    let at = |x: f64, y: f64| ViewTransform {
+        scale: 1.0,
+        offset_x: -x,
+        offset_y: -y,
+    };
+    let ids = |x, y, size| -> Vec<u64> {
+        let mut ids: Vec<_> = visible_items(&page, at(x, y), size)
+            .iter()
+            .map(|item| item.node.0)
+            .collect();
+        ids.dedup();
+        ids
+    };
+    // Everything, in the same order.
+    assert_eq!(
+        visible_items(&page, at(-500.0, -500.0), (2000, 2000)),
+        display_list(&page)
+    );
+    assert!(ids(3000.0, 3000.0, (100, 100)).is_empty());
+    // The outline, out of the box.
+    assert!(ids(85.0, 30.0, (4, 4)).contains(&1));
+    assert!(!ids(130.0, 30.0, (4, 4)).contains(&1));
+    // Letters far from a box that is too narrow for them.
+    assert!(ids(300.0, 20.0, (40, 20)).contains(&2));
+    // What a frame holds out of it, unless it clips.
+    assert!(ids(200.0, 390.0, (30, 30)).contains(&9));
+    assert!(!ids(500.0, 385.0, (30, 20)).contains(&11));
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn leaving_out_what_is_not_seen_does_not_change_a_pixel() {
+    use designer_core::{Effect, EffectKind};
+    use designer_render::{
+        document::items_scene,
+        effects::{EffectPainter, Tools},
+        visible::visible_items,
+    };
+    let plain = page_that_overflows();
+    let mut glass = plain.clone();
+    let mut pane = node(
+        20,
+        NodeKind::Rectangle { corner_radius: 8.0 },
+        Rect::new(100.0, 100.0, 420.0, 200.0),
+        vec![],
+    );
+    pane.fill = Some(Color {
+        a: 40,
+        ..Color::rgb(255, 255, 255)
+    });
+    pane.effects = vec![Effect {
+        blur: 40.0,
+        ..Effect::new(EffectKind::BackgroundBlur)
+    }];
+    glass.nodes.push(pane);
+    let size = (256, 128);
+    let mut cases = Vec::new();
+    for page in [&plain, &glass] {
+        for (scale, step) in [(0.5, 170.0), (1.0, 97.0), (4.0, 61.0)] {
+            for index in 0..14 {
+                let (x, y) = (
+                    f64::from(index % 7) * step,
+                    f64::from(index / 7) * step * 1.7,
+                );
+                let view = ViewTransform {
+                    scale,
+                    offset_x: -(x - 20.0) * scale,
+                    offset_y: -(y - 10.0) * scale,
+                };
+                cases.push((page, view));
+            }
+        }
+    }
+    let pictures = all_with_gpu(|device, queue, renderer| {
+        let painter = EffectPainter::new(device);
+        let assets = Default::default();
+        let mut tools = Tools {
+            device,
+            queue,
+            renderer,
+            assets: &assets,
+        };
+        let mut scenes = Vec::new();
+        for (page, view) in &cases {
+            // The scenes are painted later, so none may lose its pictures to
+            // make room for those of another view.
+            let mut context = designer_render::RenderContext::default();
+            for items in [display_list(page), visible_items(page, *view, size)] {
+                painter
+                    .prepare(&mut tools, &items, *view, size, &mut context)
+                    .unwrap();
+                scenes.push(items_scene(&items, *view, &assets, &mut context));
+            }
+        }
+        scenes
+    });
+    let mut painted = 0;
+    for (pair, (_, view)) in pictures.chunks(2).zip(&cases) {
+        let differ = pair[0]
+            .chunks(4)
+            .zip(pair[1].chunks(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differ, 0, "{view:?}");
+        painted += usize::from(pair[0].chunks(4).any(|pixel| pixel[..3] != [255; 3]));
+    }
+    assert!(
+        painted > cases.len() / 2,
+        "only {painted} views had something"
+    );
 }

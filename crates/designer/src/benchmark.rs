@@ -206,6 +206,8 @@ pub struct Context<'a> {
     pub scene: &'a Scene,
     /// Transaction cost measured before the window opened.
     pub sync: SyncCost,
+    /// Zoom in percent; without one the whole scene is seen.
+    pub zoom: Option<f64>,
     /// GPU adapter name.
     pub adapter: &'a str,
     /// Driver name and version as wgpu reports them.
@@ -233,6 +235,7 @@ pub fn report(recorder: &Recorder, context: &Context<'_>) -> serde_json::Value {
         "build": if cfg!(debug_assertions) { "debug" } else { "release" },
         "layers": context.scene.layers,
         "instances": context.scene.instances,
+        "zoom_percent": context.zoom,
         "adapter": context.adapter,
         "driver": context.driver,
         "canvas_px": [recorder.size.0, recorder.size.1],
@@ -324,6 +327,7 @@ mod tests {
         let context = Context {
             scene: &scene,
             sync: sync_cost(&scene),
+            zoom: None,
             adapter: "Test GPU",
             driver: "1.0",
             scale: 1.0,
