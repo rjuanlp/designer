@@ -799,8 +799,8 @@ pub fn page_scene(
     assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
     context: &mut crate::RenderContext,
 ) -> Scene {
-    context.keep_images(assets);
-    let mut scene = items_scene(&display_list(page), view, assets, context);
+    let everywhere = (u32::MAX, u32::MAX);
+    let mut scene = items_scene(&display_list(page), view, everywhere, assets, context);
     draw_overlay(&mut scene, page, view, overlay);
     scene
 }
@@ -894,15 +894,18 @@ fn box_shadow(scene: &mut Scene, item: &DrawItem, transform: Affine) {
     }
 }
 
-/// The Vello scene of some consecutive items of a display list.
+/// The Vello scene of some consecutive items of a display list, for a target
+/// of a size in pixels.
 pub fn items_scene(
     items: &[DrawItem],
     view: ViewTransform,
+    size: (u32, u32),
     assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
     context: &mut crate::RenderContext,
 ) -> Scene {
     let mut scene = new_scene();
-    add_items(&mut scene, items, view, assets, context);
+    context.images.start_scene(items, view, size, assets);
+    add_items(&mut scene, items, view, size, assets, context);
     scene
 }
 
@@ -910,6 +913,7 @@ fn add_items(
     scene: &mut Scene,
     items: &[DrawItem],
     view: ViewTransform,
+    size: (u32, u32),
     assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
     context: &mut crate::RenderContext,
 ) {
@@ -966,7 +970,7 @@ fn add_items(
                     // Without a GPU the layer is shown in focus.
                     None => {
                         let plain = crate::effects::plain(std::slice::from_ref(item));
-                        add_items(scene, &plain, view, assets, context);
+                        add_items(scene, &plain, view, size, assets, context);
                     }
                 }
                 continue;
@@ -992,10 +996,7 @@ fn add_items(
                 _ => {}
             }
             scene.stroke(&stroke, transform, color(item.fill), None, &outline);
-        } else if let Shape::Image {
-            asset, scale_mode, ..
-        } = &item.shape
-        {
+        } else if let Shape::Image { .. } = &item.shape {
             scene.push_layer(
                 Fill::NonZero,
                 peniko::BlendMode::default(),
@@ -1003,19 +1004,7 @@ fn add_items(
                 transform,
                 &outline,
             );
-            if let Some(image) = assets
-                .get(asset)
-                .and_then(|data| context.images.get(asset, data))
-            {
-                let rect =
-                    crate::images::placement(item.bounds, image.width, image.height, *scale_mode);
-                let placement = Affine::translate((rect.x, rect.y))
-                    * Affine::scale_non_uniform(
-                        rect.width / f64::from(image.width),
-                        rect.height / f64::from(image.height),
-                    );
-                scene.draw_image(&image, transform * placement);
-            } else {
+            if !context.images.draw(scene, item, view, size, assets) {
                 scene.fill(
                     Fill::NonZero,
                     transform,

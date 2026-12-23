@@ -70,6 +70,13 @@ pub struct CanvasFrame {
     pub retry: bool,
 }
 
+/// The canvas goes on while pictures are read.
+fn new_context() -> designer_render::RenderContext {
+    let mut context = designer_render::RenderContext::default();
+    context.read_pictures_in_background();
+    context
+}
+
 /// Owns the GPU device, the Vello renderer and the shared targets.
 pub struct CanvasHost {
     render_context: designer_render::RenderContext,
@@ -119,7 +126,7 @@ impl CanvasHost {
     /// [`Self::error`] instead of stopping the application.
     pub fn new() -> Self {
         Self {
-            render_context: designer_render::RenderContext::default(),
+            render_context: new_context(),
             gpu: None,
             canvas: None,
             retired: Vec::new(),
@@ -157,7 +164,7 @@ impl CanvasHost {
             self.layers = None;
             self.rendered = None;
             // It keeps textures too.
-            self.render_context = designer_render::RenderContext::default();
+            self.render_context = new_context();
         }
         lost
     }
@@ -457,6 +464,14 @@ impl CanvasHost {
         }
         let canvas = self.canvas.as_mut().context("Shared canvas missing")?;
 
+        // Pictures that were missing have been read.
+        if self.render_context.has_news() {
+            self.rendered = None;
+            self.shown = None;
+            if let Some(layers) = &mut self.layers {
+                layers.clear();
+            }
+        }
         let key = FrameKey {
             page: page.id,
             generation,
@@ -470,7 +485,7 @@ impl CanvasHost {
         {
             return Ok(CanvasFrame {
                 frame: Some(frame),
-                retry: false,
+                retry: self.render_context.is_waiting(),
             });
         }
 
@@ -489,7 +504,7 @@ impl CanvasHost {
             });
         }
         let context = &mut self.render_context;
-        context.keep_images(assets);
+        context.start_frame();
         let items = visible_items(page, view, (width, height));
         let large = items.len() >= MIN_ITEMS;
         gpu.effects.prepare(
@@ -523,7 +538,7 @@ impl CanvasHost {
             layers.clear();
         }
         let scene = (!layered).then(|| {
-            let mut scene = items_scene(&items, view, assets, context);
+            let mut scene = items_scene(&items, view, (width, height), assets, context);
             draw_overlay(&mut scene, page, view, overlay);
             scene
         });
@@ -555,7 +570,7 @@ impl CanvasHost {
                 self.rendered = Some(key);
                 CanvasFrame {
                     frame: Some(frame),
-                    retry: false,
+                    retry: self.render_context.is_waiting(),
                 }
             }
             None => CanvasFrame {

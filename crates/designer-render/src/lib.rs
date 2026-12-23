@@ -7,6 +7,7 @@
 pub mod document;
 pub mod effects;
 pub mod images;
+mod pictures;
 pub mod text;
 pub mod visible;
 
@@ -19,12 +20,27 @@ pub struct RenderContext {
 }
 
 impl RenderContext {
-    /// Forget the pictures a document no longer has.
-    pub fn keep_images(
-        &mut self,
-        assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
-    ) {
-        self.images.prune(assets);
+    /// Go on without the pictures that are not read yet, which takes long, and
+    /// read them in other threads. Until they arrive a scene has something
+    /// close to them. Without this, a scene waits for all its pictures.
+    pub fn read_pictures_in_background(&mut self) {
+        self.images.read_in_background();
+    }
+
+    /// Another frame is going to be drawn.
+    pub fn start_frame(&mut self) {
+        self.images.start_frame();
+    }
+
+    /// Whether what was drawn is waiting for pictures.
+    pub fn is_waiting(&self) -> bool {
+        self.images.is_incomplete()
+    }
+
+    /// Whether some of the pictures it waits for may have arrived, so it is
+    /// time to draw again.
+    pub fn has_news(&self) -> bool {
+        self.images.has_news()
     }
 }
 

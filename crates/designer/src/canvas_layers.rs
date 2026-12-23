@@ -164,12 +164,12 @@ impl Layers {
                 let color = page.background;
                 render(
                     0,
-                    &items_scene(&kept.below, view, assets, context),
+                    &items_scene(&kept.below, view, (width, height), assets, context),
                     Color::from_rgba8(color.r, color.g, color.b, 255),
                 )?;
                 render(
                     2,
-                    &items_scene(&kept.above, view, assets, context),
+                    &items_scene(&kept.above, view, (width, height), assets, context),
                     Color::TRANSPARENT,
                 )?;
                 kept
@@ -177,7 +177,7 @@ impl Layers {
         };
         render(
             1,
-            &items_scene(changed, view, assets, context),
+            &items_scene(changed, view, (width, height), assets, context),
             Color::TRANSPARENT,
         )?;
         render(3, &overlay_scene(page, view, overlay), Color::TRANSPARENT)?;

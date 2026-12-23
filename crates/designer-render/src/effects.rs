@@ -15,6 +15,7 @@ use crate::document::{
     Clip, DrawItem, ShadowPlace, Shape, ViewTransform, collect, items_scene, paint_with_opacity,
     shape_of,
 };
+use crate::images::ImageCache;
 
 /// Deviation, in pixels, that blurred pictures are drawn for.
 const DEVIATION: f64 = 6.0;
@@ -472,6 +473,8 @@ struct Finished {
     image: peniko::ImageData,
     /// The last frame that needed it.
     used: u64,
+    /// It was made without all the pixels of the pictures in it.
+    waits: Option<u64>,
 }
 
 /// The pictures of the effects seen lately.
@@ -725,7 +728,9 @@ impl EffectPainter {
             let frame = context.effects.frame;
             if let Some(at) = context.effects.position(picture) {
                 let known = &mut context.effects.finished[at];
-                if known.scale == scale || (inner && known.scale > scale) {
+                if (known.scale == scale || (inner && known.scale > scale))
+                    && context.images.still_best(known.waits)
+                {
                     known.used = frame;
                     // Next time it is found without comparing the items.
                     known.picture = picture.clone();
@@ -734,12 +739,16 @@ impl EffectPainter {
                 let old = context.effects.finished.swap_remove(at);
                 tools.renderer.unregister_texture(old.image);
             }
-            let texture = self.paint(tools, picture, view.scale, context)?;
+            let (texture, waits) = ImageCache::watch(context, |context| {
+                self.paint(tools, picture, view.scale, context)
+            });
+            let texture = texture?;
             context.effects.finished.push(Finished {
                 picture: picture.clone(),
                 scale,
                 image: tools.renderer.register_texture(texture),
                 used: frame,
+                waits,
             });
         }
         Ok(())
@@ -761,7 +770,7 @@ impl EffectPainter {
             offset_y: -area.y * scale,
         };
         self.make(tools, &picture.items, view, (width, height), true, context)?;
-        let scene = items_scene(&picture.items, view, tools.assets, context);
+        let scene = items_scene(&picture.items, view, (width, height), tools.assets, context);
         let texture = texture(
             tools.device,
             (width, height),

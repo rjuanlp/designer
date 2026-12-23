@@ -1122,3 +1122,39 @@ and without this, and every pixel is the same. Leaving out by the box alone, to
 try the test, makes it fail.
 
 `scripts\verify.ps1 -Gpu`: exit 0.
+
+## 2026-12-23: pictures in blocks
+
+By Claude, on `claude/image-tiles`. `designer-render/src/pictures.rs` is the only
+place that holds decoded pictures, and all the windows share it. Two threads read
+them; each has levels of half the size of the one before, and a scene uses the
+one that fits its zoom, in blocks of 512 pixels, only those in view. While one is
+read a grey box is in its place. The levels not used lately go when they pass
+256 MB. Tests and exports read in place, so they never draw the box.
+
+Pictures of 24 megapixels, app of the release profile, own engine:
+
+| | Before | After |
+| --- | --- | --- |
+| 2 pictures: drawn, pause on opening, memory | 2, 220 ms, 1,359 MB | 2, 10 ms, 686 MB |
+| 8 pictures: drawn, pause on opening, memory | 2, 765 ms, 1,557 MB | 8, 11 ms, 679 MB |
+| 8 pictures: zooming to about 2,100 %, highest memory | not measured | 912 MB, then 702 |
+| 20 pictures: drawn, pause on opening, memory | not measured | 20, 12 ms, 718 MB |
+| 20 pictures: zooming to about 2,100 %, highest memory | not measured | 1,156 MB, then 970 |
+
+One run of each. With nothing open the app is 679 MB. The longest pause while
+zooming with 20 was 18 ms among those noted, one every ten steps. The first
+figures of the zoom, 1,217 MB with 8, showed that a level just read counted as
+used although a smaller one was wanted; that is fixed.
+
+Seen in the window at 2,104 %: sharp, with no seams. A test compares the blocks
+with the whole picture at seven zooms.
+
+`--benchmark` with 10,000 layers, one run of 200 frames, before and after: 19.85
+and 19.79 ms with everything in view; 7.05 and 7.04 at 50 %; 6.98 and 7.01 at
+100 %; 6.98 and 6.99 at 400 %. The p99 at 400 % was 8.60 and 9.88.
+
+A scene has at most 128 blocks: with more, as on a 4K screen full of pictures,
+some are drawn with the next smaller level.
+
+`scripts\verify.ps1 -Gpu`: exit 0, 579 passed, 0 failed, 13 ignored.

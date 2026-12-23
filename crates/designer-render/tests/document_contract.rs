@@ -200,6 +200,7 @@ fn render_effects(page: &Page, scale: f64) -> Vec<u8> {
         vec![designer_render::document::items_scene(
             &items,
             view,
+            (256, 128),
             &assets,
             &mut context,
         )]
@@ -1458,7 +1459,7 @@ fn leaving_out_what_is_not_seen_does_not_change_a_pixel() {
                 painter
                     .prepare(&mut tools, &items, *view, size, &mut context)
                     .unwrap();
-                scenes.push(items_scene(&items, *view, &assets, &mut context));
+                scenes.push(items_scene(&items, *view, size, &assets, &mut context));
             }
         }
         scenes
@@ -1477,4 +1478,119 @@ fn leaving_out_what_is_not_seen_does_not_change_a_pixel() {
         painted > cases.len() / 2,
         "only {painted} views had something"
     );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn a_picture_in_blocks_looks_like_the_whole_one() {
+    use designer_render::document::items_scene;
+    // Smooth, so that where blocks join wrongly there is a step.
+    let color = |x: f64, y: f64| {
+        [
+            (60.0 + x / 1400.0 * 180.0).round() as u8,
+            (60.0 + y / 1100.0 * 180.0).round() as u8,
+            120,
+        ]
+    };
+    let picture = image::RgbImage::from_fn(1400, 1100, |x, y| {
+        image::Rgb(color(f64::from(x) + 0.5, f64::from(y) + 0.5))
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(picture)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let (id, asset) = designer_core::images::inspect(bytes.get_ref()).unwrap();
+    let assets = std::collections::BTreeMap::from([(id.clone(), asset)]);
+    let kind = NodeKind::Image {
+        asset: id,
+        scale_mode: designer_core::ImageScaleMode::Stretch,
+        corner_radius: 0.0,
+    };
+    let bounds = Rect::new(0.0, 0.0, 1400.0, 1100.0);
+    let page = page(vec![node(1, kind, bounds, vec![])]);
+    let items = display_list(&page);
+    // Over the joins, between pixels, and with several sizes.
+    let views: Vec<_> = [
+        (1.0, 420.0, 450.0),
+        (1.0, 400.37, 440.71),
+        (0.73, 380.2, 430.9),
+        (0.41, 200.6, 300.3),
+        (0.13, 0.0, 0.0),
+        (3.3, 480.4, 490.6),
+        (40.0, 501.0, 502.5),
+    ]
+    .map(|(scale, x, y): (f64, f64, f64)| ViewTransform {
+        scale,
+        offset_x: -x * scale,
+        offset_y: -y * scale,
+    })
+    .into();
+    let mut context = designer_render::RenderContext::default();
+    let pictures = all_with_gpu(|_, _, _| {
+        views
+            .iter()
+            .map(|view| items_scene(&items, *view, (256, 128), &assets, &mut context))
+            .collect()
+    });
+    for (pixels, view) in pictures.iter().zip(&views) {
+        for (index, pixel) in pixels.chunks(4).enumerate() {
+            let (x, y) = (index % 256, index / 256);
+            let (page_x, page_y) = view.to_page(x as f64 + 0.5, y as f64 + 0.5);
+            let edge = 2.0 / view.scale;
+            if page_x > 1400.0 - edge || page_y > 1100.0 - edge {
+                continue;
+            }
+            let wanted = color(page_x, page_y);
+            let off = (0..3)
+                .map(|channel| pixel[channel].abs_diff(wanted[channel]))
+                .max();
+            assert!(off <= Some(2), "{view:?} {x},{y}: {pixel:?} {wanted:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn many_large_pictures_are_all_drawn() {
+    use designer_render::document::items_scene;
+    let mut assets = std::collections::BTreeMap::new();
+    let nodes = (0..8u8)
+        .map(|index| {
+            let ink = image::Rgb([200 - index * 20, 40 + index * 20, 90]);
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4200, 3100, ink))
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            let (id, asset) = designer_core::images::inspect(bytes.get_ref()).unwrap();
+            assets.insert(id.clone(), asset);
+            let kind = NodeKind::Image {
+                asset: id,
+                scale_mode: designer_core::ImageScaleMode::Fill,
+                corner_radius: 0.0,
+            };
+            let place = (f64::from(index % 4) * 64.0, f64::from(index / 4) * 64.0);
+            node(
+                u64::from(index) + 1,
+                kind,
+                Rect::new(place.0, place.1, 60.0, 60.0),
+                vec![],
+            )
+        })
+        .collect();
+    let page = page(nodes);
+    let mut context = designer_render::RenderContext::default();
+    let pixels = with_gpu(|_, _, _| {
+        vec![items_scene(
+            &display_list(&page),
+            ViewTransform::IDENTITY,
+            (256, 128),
+            &assets,
+            &mut context,
+        )]
+    });
+    for index in 0..8usize {
+        let at = ((index / 4 * 64 + 30) * 256 + index % 4 * 64 + 30) * 4;
+        let ink = [200 - index as u8 * 20, 40 + index as u8 * 20, 90];
+        assert_eq!(pixels[at..at + 3], ink, "picture {index}");
+    }
 }

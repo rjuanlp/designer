@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Pages with many large pictures draw all of them, without the pause when they
+  open and with half the memory. Each is read apart, at the size it is seen, and
+  only the blocks in view go to the graphics card. Close up it is as sharp as
+  the file.
 - What is out of view is no longer drawn: with a part of a page of 10,000 layers
   on screen, a frame takes a quarter of what it took.
 - Several projects in one window, each in a tab with its own undo history, view
