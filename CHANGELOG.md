@@ -28,6 +28,8 @@
   panel as well. Go from one piece to another in the tree. The piece, its notes and the
   strip of the pieces beside are centered in the room the panels leave, and none covers
   another.
+- Files saved by any earlier version open with all they had. One written by each of the
+  twelve versions of the format is kept and tried in every check.
 - The curve editor is a panel too, in a tab beside the timeline.
 - Turn layers. Drag from just outside a corner: a dial shows how far, it stops at
   whole degrees and easily at eighths of a turn. Shift goes by 15° and Ctrl by

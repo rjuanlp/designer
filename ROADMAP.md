@@ -24,8 +24,9 @@ take it out of the program and not lose it. Only the first has been started.
 1. Export to PNG, and to SVG if possible: made, also to PDF, and checked by its authors in one
    computer; nobody else has used it yet.
 2. ~~Shadows and rotation, also when importing from Figma.~~ Done on 2026-12-23.
-3. A promise that files saved in the alpha open in every later version, with
-   real files of each version kept as tests.
+3. ~~A promise that files saved in the alpha open in every later version, with
+   real files of each version kept as tests.~~ Done on 2026-12-23: one of each of the
+   twelve versions, in `crates/designer-engine/tests/files`.
 4. The owner makes a whole screen from start to finish, exports it and opens it again,
    with no unexpected exits and no lost work, writing down each place where the work
    gets stuck.

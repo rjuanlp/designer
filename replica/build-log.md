@@ -1748,3 +1748,23 @@ before (20.9 to 22.4) and 22.1 now (20.8 to 23.2). The difference is smaller tha
 between runs of the same program, and what is measured, the panels at hand, did not change.
 
 `verify.ps1 -Gpu`: exit 0, 562 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: files of every version
+
+By Claude. `crates/designer-engine/tests/old_files.rs` and `tests/files/v01.dsg` to `v12.dsg`.
+
+- Versions 1 to 11 were written by the code of their time: the last commit with each version
+  of the format (b0cf3f6, 3b76b5c, f9ab639, 5d1b53b, 45421d7, 4d329c6, 003f0b6, d901da9,
+  c49f3c7, 5a11e92, 6dacda0), its `designer-core` and `designer-engine` built apart. Each one
+  read the same document, without what it did not know yet, and saved it with its own writer.
+- They are made for this, not documents someone worked on: they have every kind of layer and
+  every property that each version could save, which a real one would not.
+- The tests: every one opens, no value that was in the file is lost or changed, and it is
+  saved again as one of today. The document of version 12 is written field by field, so a new
+  field does not compile until it is there, and the names in the file must not change.
+- Tried by renaming a field by hand: both tests fail and say which one is lost. Put back.
+
+What it does not prove: that every old document looks the same, only that its data are all
+there. There is no picture of how each version drew them.
+
+`verify.ps1`: exit 0, 549 passed, 0 failed, 17 ignored.
