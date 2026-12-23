@@ -184,6 +184,12 @@ pub enum Icon {
     Detach,
     /// Settings.
     Settings,
+    /// A panel at the left.
+    PanelLeft,
+    /// A panel at the right.
+    PanelRight,
+    /// A panel under the canvas.
+    PanelBottom,
     /// The bar of projects at the left of the window.
     BarSide,
     /// The bar of projects over the header.
@@ -260,8 +266,11 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 123] = [
+    pub const ALL: [Self; 126] = [
         Self::Tiles,
+        Self::PanelLeft,
+        Self::PanelRight,
+        Self::PanelBottom,
         Self::Interface,
         Self::Palette,
         Self::Roller,
@@ -534,6 +543,18 @@ impl Icon {
             Self::Settings => (
                 "icons/settings.svg",
                 r#"<path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="2"/><circle cx="6" cy="11" r="2"/>"#,
+            ),
+            Self::PanelLeft => (
+                "icons/panel-left.svg",
+                r#"<rect x="2" y="3" width="12" height="10" rx="1.500"/><path d="M6.500 3v10"/>"#,
+            ),
+            Self::PanelRight => (
+                "icons/panel-right.svg",
+                r#"<rect x="2" y="3" width="12" height="10" rx="1.500"/><path d="M9.500 3v10"/>"#,
+            ),
+            Self::PanelBottom => (
+                "icons/panel-bottom.svg",
+                r#"<rect x="2" y="3" width="12" height="10" rx="1.500"/><path d="M2 9h12"/>"#,
             ),
             Self::BarSide => (
                 "icons/bar-side.svg",

@@ -440,7 +440,7 @@ impl Shell {
             0.0
         };
         let bottom = EDGE + bar;
-        let canvas = self.staged_canvas(origin, ((0.0, 0.0), size), size, palette, cx);
+        let canvas = self.staged_canvas(origin, ((0.0, 0.0), size), size, window, palette, cx);
         // What is looked at goes between the path and what is below.
         let over = [0.0, EDGE + PATH, 0.0, bottom + below];
         self.canvas.borrow_mut().set_stage(over);

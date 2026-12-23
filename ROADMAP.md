@@ -62,7 +62,7 @@ app before each step.
 1. Search and filters in the tree, which need nothing else. **Done.**
 2. Color marks of layers, which change the `.dsg` format. **Done.**
 3. One base for every panel: its tab, its size and its place. **Done.**
-4. At hand: move, join in tabs and resize.
+4. At hand: move, join in tabs and resize. **Done.**
 5. Save arrangements, one for each mode, and go back to the original.
 6. Clear: join floating panels to each other and fold them.
 7. Focus: the button of the tree, and the piece making room for the panels.

@@ -34,6 +34,7 @@ mod project_names;
 mod projects;
 mod prototype_view;
 mod selection_view;
+mod sides;
 mod space_view;
 mod splash;
 mod text_view;
@@ -172,6 +173,8 @@ actions!(
         UnfoldLayer,
         /// Open the menu of the selected layer beside its row.
         OpenLayerMenu,
+        /// Open the menu of the panel of a tab.
+        OpenTabMenu,
         /// Cancel the current drag, or clear the selection.
         Cancel
     ]
@@ -264,6 +267,8 @@ enum FocusItem {
     Keyframe(u32),
     Section(usize),
     Panel(usize),
+    /// The tab of a panel.
+    Tab(designer_engine::preferences::PanelKind),
 }
 
 /// The rectangle between two points, snapped to whole document units.
@@ -921,6 +926,10 @@ impl Shell {
             since: Instant::now(),
         });
         self.screen = screen;
+        if self.interface == Interface::ByHand {
+            // The panels of each mode leave another room.
+            self.canvas.borrow_mut().glide();
+        }
         if screen != Screen::Animate {
             // The other modes show the base values, not a moment.
             self.animation.pause();
@@ -1167,8 +1176,11 @@ impl Shell {
                 .map(|index| index as usize)
                 .filter(|index| *index < len)
         };
-        if let Some(index) = within(A11Y_PIECE_BASE, PanelKind::TOOLS.len()) {
-            self.toggle_piece(PanelKind::TOOLS[index], cx);
+        if let Some(index) = within(A11Y_PIECE_BASE, PanelKind::LISTED.len()) {
+            self.toggle_piece(PanelKind::LISTED[index], cx);
+        } else if let Some(index) = within(A11Y_TAB_BASE, PanelKind::LISTED.len()) {
+            self.show_tab(PanelKind::LISTED[index], cx);
+            self.focus_tab(PanelKind::LISTED[index], window, cx);
         } else if let Some(index) = within(A11Y_ACCENT_BASE, Accent::ALL.len()) {
             self.set_accent(Accent::ALL[index], cx);
             self.save_preferences(window);
@@ -1227,6 +1239,7 @@ impl Shell {
             dark: self.dark,
             proportional: self.proportional,
             pieces: self.pieces_told(),
+            tabs: self.tabs_told(),
             dialog: self.dialog,
             can_close: self.can_close_dialog(),
             export: (self.dialog == Some(Dialog::Export)).then(|| self.export_told()),
@@ -1400,10 +1413,14 @@ impl Shell {
         if self.layer_menu.is_some() && self.menu_focus.contains_focused(window, cx) {
             self.focus_selected_row(window, cx);
         }
+        if let Some((kind, _)) = self.pieces.tab_menu {
+            self.focus_tab(kind, window, cx);
+        }
         if std::mem::take(&mut self.file_menu)
             || self.layer_menu.take().is_some()
             || self.page_menu.take().is_some()
             || self.projects.menu.take().is_some()
+            || self.pieces.tab_menu.take().is_some()
             || self.cancel_tab_drag()
             || self.cancel_list_drag()
             || self.bar_drag.take().is_some()
@@ -2645,6 +2662,7 @@ impl Shell {
             FocusItem::Keyframe(time) => self.seek_animation(time, cx),
             FocusItem::Section(index) => self.select_screen(Screen::ALL[index], cx),
             FocusItem::Panel(index) => self.select_panel(NarrowPanel::ALL[index], cx),
+            FocusItem::Tab(kind) => self.show_tab(kind, cx),
         }
         window.focus(&self.item_handle(item, cx));
         cx.notify();
@@ -3226,10 +3244,11 @@ impl Shell {
         &self,
         origin: (f32, f32),
         size: (f32, f32),
+        window: &Window,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        self.staged_canvas(origin, ((0.0, 0.0), size), size, palette, cx)
+        self.staged_canvas(origin, ((0.0, 0.0), size), size, window, palette, cx)
     }
 
     /// The canvas, with what floats over it inside a part of it, the stage.
@@ -3238,6 +3257,7 @@ impl Shell {
         origin: (f32, f32),
         (corner, stage): ((f32, f32), (f32, f32)),
         size: (f32, f32),
+        window: &Window,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -3258,7 +3278,7 @@ impl Shell {
                     .top(px(corner.1))
                     .w(px(stage.0))
                     .h(px(stage.1))
-                    .children(self.piece_views(inside, stage, palette, cx))
+                    .children(self.piece_views(inside, stage, window, palette, cx))
                     .children(bar)
                     .children(self.floating(inside, stage, palette, cx))
                     // Its lists open over the tools.
@@ -3407,6 +3427,9 @@ impl Shell {
                         window.request_animation_frame();
                     }
                 }
+                if host.is_flying() {
+                    window.request_animation_frame();
+                }
                 // The tool bar shows the zoom, which a first or refitted
                 // frame has just decided.
                 if host.zoom() != zoom_before {
@@ -3435,6 +3458,10 @@ impl Shell {
         if self.is_focus(mode) {
             return self.focus_space(window, palette, cx);
         }
+        if mode == LayoutMode::Wide {
+            return self.hand_space(window, palette, cx);
+        }
+        self.pieces.room.set(None);
         let (left, top, window_width, window_height) = self.free_area(window);
         let top = top + metrics::HEADER_HEIGHT;
         let animating = self.screen == Screen::Animate;
@@ -3444,51 +3471,15 @@ impl Shell {
             0.0
         };
         let height = window_height - metrics::HEADER_HEIGHT - timeline;
-        let body = match mode {
-            LayoutMode::Wide => {
-                let layers = self.panel_size(panels::Panel::Layers, window);
-                let inspector = self.panel_size(panels::Panel::Inspector, window);
-                let width = window_width - layers - inspector;
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .flex_none()
-                            .relative()
-                            .w(px(layers))
-                            .h_full()
-                            .border_r_1()
-                            .border_color(rgb(palette.border))
-                            .child(self.layers_panel(window, palette, cx))
-                            .child(self.grip(panels::Panel::Layers, layers, palette, cx)),
-                    )
-                    .child(div().flex_1().min_w_0().h_full().child(self.canvas_panel(
-                        (left + layers, top),
-                        (width, height),
-                        palette,
-                        cx,
-                    )))
-                    .child(
-                        div()
-                            .flex_none()
-                            .relative()
-                            .w(px(inspector))
-                            .h_full()
-                            .border_l_1()
-                            .border_color(rgb(palette.border))
-                            .child(self.inspector_column(palette, cx))
-                            .child(self.grip(panels::Panel::Inspector, inspector, palette, cx)),
-                    )
-            }
-            LayoutMode::Narrow => {
+        let body = {
+            {
                 let above = 2.0 * metrics::BAR_HEIGHT + metrics::STATUS_HEIGHT;
                 let panel = match self.narrow_panel {
                     NarrowPanel::Layers => self.layers_panel(window, palette, cx),
                     NarrowPanel::Canvas => self.canvas_panel(
                         (left, top + above),
                         (window_width, height - above),
+                        window,
                         palette,
                         cx,
                     ),
@@ -3680,7 +3671,8 @@ impl Render for Shell {
         let layer_menu = self
             .layer_menu_view(window, &palette, cx)
             .or_else(|| self.page_menu_view(window, &palette, cx))
-            .or_else(|| self.project_menu_view(window, &palette, cx));
+            .or_else(|| self.project_menu_view(window, &palette, cx))
+            .or_else(|| self.tab_menu_view(window, &palette, cx));
         let dragged = self.dragged_label(&palette);
         let interfaces = {
             let (right, top) = self.chooser_corner(mode);
@@ -3691,7 +3683,7 @@ impl Render for Shell {
             .turn_view(window, &palette)
             .or_else(|| self.wheel_carried(&palette, cx));
         let carried = self
-            .carried_piece(&palette, cx)
+            .carried_piece(window, &palette, cx)
             .or_else(|| self.carried_label(&palette));
         let picker = self.picker_view(&palette, cx).filter(|_| shown);
         let dialog = if shown {
@@ -3762,6 +3754,7 @@ impl Render for Shell {
                 this.scrub_move(event, cx);
                 this.bar_move(event, window, cx);
                 this.piece_move(event, cx);
+                this.stretch_move(event, cx);
                 this.carry_move(event, cx);
                 this.map_move(event, cx);
                 this.turn_move(event, cx);
@@ -3777,6 +3770,7 @@ impl Render for Shell {
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
                     this.piece_release(cx);
+                    this.stretch_end(cx);
                     this.carry_release(cx);
                     this.map_release();
                     this.playhead_drag = None;
@@ -3800,6 +3794,7 @@ impl Render for Shell {
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
                     this.piece_release(cx);
+                    this.stretch_end(cx);
                     this.carry_release(cx);
                     this.map_release();
                     this.playhead_drag = None;

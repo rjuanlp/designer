@@ -133,7 +133,38 @@ impl Shell {
         }
     }
 
-    /// The states of the page, in the place of the pages.
+    /// Add a state and remove the one shown.
+    pub(super) fn state_buttons(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let current = self.prototype_preview.state();
+        let states =
+            (self.session.document().page(self.page)).map_or(0, |page| page.prototype.states.len());
+        let can_add = self.selection.is_some() && states < MAX_PROTOTYPE_STATES;
+        div()
+            .flex()
+            .child(command(
+                "state-add",
+                Icon::Plus,
+                strings::create_click_state(),
+                can_add,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.create_prototype_state(PrototypeTrigger::Click, cx);
+                }),
+            ))
+            .child(command(
+                "state-remove",
+                Icon::Trash,
+                strings::remove_prototype_state(),
+                current != INITIAL_STATE,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    let state = this.prototype_preview.state();
+                    this.remove_prototype_state(state, cx);
+                }),
+            ))
+    }
+
+    /// The states of the page over the layers, in a narrow window.
     pub(super) fn states_section(
         &self,
         window: &Window,
@@ -141,6 +172,26 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let height = self.panel_size(panels::Panel::Pages, window);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .pr(px(metrics::SPACE_XS))
+                    .child(section_title(strings::prototype_states(), palette))
+                    .child(self.state_buttons(palette, cx)),
+            )
+            .child(self.state_rows(palette, cx).h(px(height)))
+    }
+
+    /// The list of states, to be given a height.
+    pub(super) fn state_rows(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let empty = Prototype::default();
         let prototype = self
             .session
@@ -148,7 +199,6 @@ impl Shell {
             .page(self.page)
             .map_or(&empty, |page| &page.prototype);
         let current = self.prototype_preview.state();
-        let can_add = self.selection.is_some() && prototype.states.len() < MAX_PROTOTYPE_STATES;
         let rows = prototype
             .states
             .iter()
@@ -192,57 +242,16 @@ impl Shell {
             .iter()
             .map(|state| FocusItem::State(state.id))
             .collect();
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .pr(px(metrics::SPACE_XS))
-                    .child(section_title(strings::prototype_states(), palette))
-                    .child(
-                        div()
-                            .flex()
-                            .child(command(
-                                "state-add",
-                                Icon::Plus,
-                                strings::create_click_state(),
-                                can_add,
-                                palette,
-                                cx.listener(|this, _, _, cx| {
-                                    this.create_prototype_state(PrototypeTrigger::Click, cx);
-                                }),
-                            ))
-                            .child(command(
-                                "state-remove",
-                                Icon::Trash,
-                                strings::remove_prototype_state(),
-                                current != INITIAL_STATE,
-                                palette,
-                                cx.listener(|this, _, _, cx| {
-                                    let state = this.prototype_preview.state();
-                                    this.remove_prototype_state(state, cx);
-                                }),
-                            )),
-                    ),
-            )
-            .child(
-                self.vertical_list(items, cx).child(
-                    div()
-                        .id("state-rows")
-                        .flex()
-                        .flex_col()
-                        .h(px(height))
-                        .overflow_y_scroll()
-                        .children(rows),
-                ),
-            )
-            .child(self.grip(panels::Panel::Pages, height, palette, cx))
+        self.vertical_list(items, cx).flex().flex_col().child(
+            div()
+                .id("state-rows")
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .flex_col()
+                .overflow_y_scroll()
+                .children(rows),
+        )
     }
 
     /// The selected layer's interactions and what the state shown changes.

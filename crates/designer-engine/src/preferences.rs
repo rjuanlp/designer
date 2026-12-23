@@ -290,6 +290,26 @@ impl PanelKind {
         Self::Timeline,
     ];
 
+    /// Those that are opened and closed from the menu of panels.
+    pub const LISTED: [Self; 16] = [
+        Self::Pages,
+        Self::States,
+        Self::Layers,
+        Self::Properties,
+        Self::Interactions,
+        Self::Timeline,
+        Self::Colors,
+        Self::Styles,
+        Self::Presets,
+        Self::Components,
+        Self::Images,
+        Self::Align,
+        Self::Curves,
+        Self::Live,
+        Self::Map,
+        Self::History,
+    ];
+
     /// The panel of what is selected in a mode.
     pub fn properties(mode: Mode) -> Self {
         if mode == Mode::Prototype {

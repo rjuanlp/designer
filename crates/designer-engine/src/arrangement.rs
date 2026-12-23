@@ -75,6 +75,13 @@ impl Group {
         self.tabs.get(self.shown).or(self.tabs.first()).copied()
     }
 
+    /// Show a panel of the group.
+    pub fn show(&mut self, kind: PanelKind) {
+        if let Some(at) = self.tabs.iter().position(|tab| *tab == kind) {
+            self.shown = at;
+        }
+    }
+
     fn drop_tab(&mut self, at: usize) {
         self.tabs.remove(at);
         if self.shown > at || self.shown >= self.tabs.len() {
@@ -123,6 +130,13 @@ impl Stack {
     /// The panel shown in the first group.
     pub fn front(&self) -> Option<PanelKind> {
         self.groups.first().and_then(Group::front)
+    }
+
+    /// Every panel in it.
+    pub fn kinds(&self) -> Vec<PanelKind> {
+        (self.groups.iter())
+            .flat_map(|group| group.tabs.iter().copied())
+            .collect()
     }
 }
 
@@ -196,6 +210,11 @@ impl Arrangement {
             size: None,
         };
         let mut own = Self::default();
+        let away = |kind, place| Closed {
+            kind,
+            place,
+            width: None,
+        };
         if mode == Mode::Animate {
             own.bottom = edge(&[&[P::Timeline]]);
         }
@@ -203,6 +222,15 @@ impl Arrangement {
             Interface::ByHand => {
                 own.left = edge(&[&[list], &[P::Layers]]);
                 own.right = edge(&[&[properties]]);
+                match mode {
+                    Mode::Design => {}
+                    Mode::Animate => {
+                        own.left = edge(&[&[P::Layers]]);
+                        own.bottom = edge(&[&[P::Timeline, P::Curves]]);
+                        own.closed = vec![away(list, Place::Side(Side::Left, 0))];
+                    }
+                    Mode::Prototype => own.right = edge(&[&[properties, P::Live]]),
+                }
             }
             Interface::Clear => {
                 let mut tree = Stack::new(P::Layers, 0.0, 0.0);
@@ -210,11 +238,6 @@ impl Arrangement {
                 own.floating = vec![tree, Stack::new(properties, 1.0, 0.0)];
             }
             Interface::Focus => {
-                let away = |kind, place| Closed {
-                    kind,
-                    place,
-                    width: None,
-                };
                 own.closed = vec![
                     away(P::Layers, Place::Over(0.0, 0.0)),
                     away(list, Place::With(P::Layers)),
@@ -260,6 +283,15 @@ impl Arrangement {
     /// The group a panel is in.
     pub fn group_mut(&mut self, kind: PanelKind) -> Option<&mut Group> {
         self.groups_mut().find(|group| group.tabs.contains(&kind))
+    }
+
+    /// The side a panel is at, and in which group.
+    pub fn at(&self, kind: PanelKind) -> Option<(Side, usize)> {
+        Side::ALL.into_iter().find_map(|side| {
+            let groups = &self.edge(side).groups;
+            let at = groups.iter().position(|g| g.tabs.contains(&kind))?;
+            Some((side, at))
+        })
     }
 
     /// The stack a panel floats in.
@@ -367,12 +399,150 @@ impl Arrangement {
         self.docked.insert(at.map_or(0, |at| at + 1), docked);
     }
 
+    /// What is carried by the tab of a panel, or by the empty part of its
+    /// heading: then its whole group and, if it floats, what is joined to it.
+    pub fn lift(&self, kind: PanelKind, whole: bool) -> Stack {
+        let has = |group: &&Group| group.tabs.contains(&kind);
+        let over = self.stack(kind);
+        let mut lifted = match over {
+            Some(stack) if whole => stack.clone(),
+            _ => {
+                let group = self.groups().find(has).filter(|_| whole);
+                let mut lifted = Stack::new(kind, 0.0, 0.0);
+                if let Some(group) = group {
+                    lifted.groups = vec![group.clone()];
+                }
+                lifted
+            }
+        };
+        lifted.width = match over {
+            Some(stack) => stack.width,
+            // The height of the lower side is not a width.
+            None => (self
+                .left
+                .groups
+                .iter()
+                .any(|g| has(&g))
+                .then_some(self.left.size))
+            .or_else(|| {
+                self.right
+                    .groups
+                    .iter()
+                    .any(|g| has(&g))
+                    .then_some(self.right.size)
+            })
+            .flatten(),
+        };
+        if over.is_none() || !whole {
+            for group in &mut lifted.groups {
+                group.size = None;
+            }
+        }
+        lifted
+    }
+
+    /// Take everything of a stack out of where it is.
+    pub fn take_all(&mut self, stack: &Stack) {
+        for kind in stack.kinds() {
+            self.take(kind);
+        }
+        // What comes next to an empty side starts with its usual size.
+        for side in Side::ALL {
+            let edge = self.edge_mut(side);
+            if edge.groups.is_empty() {
+                edge.size = None;
+            }
+        }
+    }
+
+    /// Add what is carried to the tabs of the group of another panel.
+    pub fn join(&mut self, stack: &Stack, with: PanelKind) {
+        self.take_all(stack);
+        if let Some(group) = self.group_mut(with) {
+            group.tabs.extend(stack.kinds());
+            if let Some(front) = stack.front() {
+                group.show(front);
+            }
+        }
+    }
+
+    /// Put what is carried at a side, before the group in that position once
+    /// it has been taken.
+    pub fn at_side(&mut self, stack: &Stack, side: Side, at: usize) {
+        self.take_all(stack);
+        let edge = self.edge_mut(side);
+        if edge.groups.is_empty() && side != Side::Bottom {
+            edge.size = stack.width;
+        }
+        let at = at.min(edge.groups.len());
+        let groups = stack.groups.iter().map(|group| Group {
+            size: None,
+            folded: false,
+            ..group.clone()
+        });
+        edge.groups.splice(at..at, groups);
+    }
+
+    /// Join what is carried to the stack of another panel, under or over its
+    /// group.
+    pub fn attach(&mut self, stack: &Stack, to: PanelKind, under: bool) {
+        self.take_all(stack);
+        let place = self.floating.iter().enumerate().find_map(|(index, own)| {
+            let at = own.groups.iter().position(|g| g.tabs.contains(&to))?;
+            Some((index, at + usize::from(under)))
+        });
+        if let Some((index, at)) = place {
+            let groups = &mut self.floating[index].groups;
+            groups.splice(at..at, stack.groups.iter().cloned());
+        }
+    }
+
+    /// Leave what is carried over the canvas, on top.
+    pub fn land(&mut self, stack: &Stack, x: f32, y: f32) {
+        self.take_all(stack);
+        let own = Stack {
+            x,
+            y,
+            ..stack.clone()
+        };
+        self.floating.push(own);
+    }
+
+    /// Close a panel, remembering where it was. A section goes back to the
+    /// properties.
+    pub fn close(&mut self, kind: PanelKind) {
+        let closed = (self.place_of(kind)).filter(|_| !kind.is_section());
+        let width = self.lift(kind, false).width;
+        self.take(kind);
+        if let Some(place) = closed {
+            self.closed.push(Closed { kind, place, width });
+        }
+    }
+
+    /// Open a panel where it was when it was closed. Returns whether it was
+    /// known.
+    pub fn reopen(&mut self, kind: PanelKind) -> bool {
+        let Some(at) = self.closed.iter().position(|closed| closed.kind == kind) else {
+            return false;
+        };
+        let closed = self.closed.remove(at);
+        if let Place::With(other) = closed.place
+            && !self.holds(other)
+            && !PanelKind::MAIN.contains(&kind)
+        {
+            return false;
+        }
+        self.put(kind, closed.place, closed.width);
+        true
+    }
+
     /// Put a panel that is nowhere in a place.
     fn put(&mut self, kind: PanelKind, place: Place, width: Option<f32>) {
         match place {
             Place::With(other) => {
                 if let Some(group) = self.group_mut(other) {
                     group.tabs.push(kind);
+                    group.show(kind);
                 } else {
                     let edge = &mut self.left;
                     edge.groups.push(Group::new(&[kind]));
@@ -528,10 +698,14 @@ impl Arrangements {
                         *across = size;
                     }
                 }
-                if interface == Interface::ByHand {
+                if interface == Interface::ByHand && mode != Mode::Animate {
                     own.left.groups[0].size = sizes.pages;
                 }
-                for place in open {
+                for (at, place) in open.iter().enumerate() {
+                    if open[..at].iter().any(|other| other.kind == place.kind) {
+                        continue;
+                    }
+                    own.take(place.kind);
                     match place.docked {
                         Some(under) => own.docked.push(Docked {
                             kind: place.kind,
@@ -633,7 +807,9 @@ mod tests {
         }
         let animate = own.of(Interface::ByHand, Mode::Animate);
         assert_eq!(animate.bottom.size, Some(400.0));
-        assert_eq!(animate.left.groups[0].size, Some(90.0));
+        assert!(!animate.holds(P::Pages) && animate.stack(P::Curves).is_some());
+        let design = own.of(Interface::ByHand, Mode::Design);
+        assert_eq!(design.left.groups[0].size, Some(90.0));
         let design = own.of(Interface::Clear, Mode::Design);
         let colors = design.stack(P::Colors).expect("floats");
         assert_eq!((colors.x, colors.y), (0.25, 40.0));
@@ -717,6 +893,71 @@ mod tests {
         assert!(own.docked[2].folded);
         own.float(P::Images, 0.0, 0.0);
         assert!(!own.is_docked(P::Images) && own.holds(P::Images));
+    }
+
+    fn tabs(edge: &Edge) -> Vec<Vec<P>> {
+        edge.groups.iter().map(|group| group.tabs.clone()).collect()
+    }
+
+    /// What the page «3 · Animación en A mano» of the drawing does.
+    #[test]
+    fn panels_move_beside_others_and_join_them() {
+        let mut own = Arrangement::usual(Interface::ByHand, Mode::Design);
+        own.left.size = Some(300.0);
+        let layers = own.lift(P::Layers, false);
+        assert_eq!(layers.width, Some(300.0));
+        own.at_side(&layers, Side::Right, 0);
+        assert_eq!(tabs(&own.right), [[P::Layers], [P::Properties]]);
+        assert_eq!(tabs(&own.left), [[P::Pages]]);
+        let pages = own.lift(P::Pages, false);
+        own.join(&pages, P::Layers);
+        assert_eq!(
+            tabs(&own.right),
+            [vec![P::Layers, P::Pages], vec![P::Properties]]
+        );
+        assert_eq!(own.right.groups[0].front(), Some(P::Pages));
+        assert_eq!(own.left, Edge::default());
+        // The heading takes both.
+        let both = own.lift(P::Layers, true);
+        own.at_side(&both, Side::Left, 3);
+        assert_eq!(tabs(&own.left), [[P::Layers, P::Pages]]);
+        assert_eq!(own.left.groups[0].front(), Some(P::Pages));
+    }
+
+    #[test]
+    fn floating_panels_are_joined_and_moved_together() {
+        let mut own = Arrangement::usual(Interface::Clear, Mode::Design);
+        own.floating[1].groups[0].size = Some(200.0);
+        let properties = own.lift(P::Properties, true);
+        own.attach(&properties, P::Pages, true);
+        assert_eq!(own.floating.len(), 1);
+        assert_eq!(own.floating[0].groups[1].size, Some(200.0));
+        let both = own.lift(P::Layers, true);
+        assert_eq!(both.kinds(), [P::Layers, P::Pages, P::Properties]);
+        own.land(&both, 0.5, 90.0);
+        assert_eq!((own.floating.len(), own.floating[0].y), (1, 90.0));
+        let one = own.lift(P::Properties, false);
+        own.land(&one, 0.0, 0.0);
+        assert_eq!(own.floating.len(), 2);
+    }
+
+    #[test]
+    fn a_closed_panel_comes_back_to_where_it_was() {
+        for (interface, mode) in all() {
+            let usual = Arrangement::usual(interface, mode);
+            for kind in usual.groups().flat_map(|group| group.tabs.clone()) {
+                let mut own = usual.clone();
+                own.close(kind);
+                assert!(!own.holds(kind));
+                assert!(own.reopen(kind), "{kind:?}");
+                assert_eq!(own.place_of(kind), usual.place_of(kind), "{kind:?}");
+                assert!(own.closed.iter().all(|closed| closed.kind != kind));
+            }
+        }
+        let mut own = Arrangement::usual(Interface::ByHand, Mode::Design);
+        own.float(P::Fill, 0.0, 0.0);
+        own.close(P::Fill);
+        assert!(!own.reopen(P::Fill));
     }
 
     #[test]

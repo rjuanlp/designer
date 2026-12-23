@@ -114,7 +114,10 @@ impl Shell {
         self.renaming_page = Some((id, view));
         // Where the pages are not listed, the panel with all has the name.
         let mode = layout_mode(self.free_area(window).2);
-        if self.is_clear(mode) || self.is_focus(mode) {
+        if self.is_clear(mode)
+            || self.is_focus(mode)
+            || self.at_hand() && !self.piece_seen(PanelKind::Pages)
+        {
             self.show_all_pages(id, window, cx);
         }
         cx.notify();
@@ -161,12 +164,45 @@ impl Shell {
         }
     }
 
+    pub(super) fn page_add(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        command(
+            "page-add",
+            Icon::Plus,
+            strings::add_page(),
+            true,
+            palette,
+            cx.listener(|this, _, _, cx| this.add_page(cx)),
+        )
+    }
+
+    /// The pages over the layers, in a narrow window.
     pub(super) fn pages_section(
         &self,
         window: &Window,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        let height = self.panel_size(panels::Panel::Pages, window);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .pr(px(metrics::SPACE_XS))
+                    .child(section_title(strings::pages(), palette))
+                    .child(self.page_add(palette, cx)),
+            )
+            .child(self.page_rows(palette, cx).h(px(height)))
+    }
+
+    /// The list of pages, to be given a height.
+    pub(super) fn page_rows(&self, palette: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let pages = &self.document().pages;
         let last = pages.len() - 1;
         let gap = self.page_drag.as_ref().and_then(|drag| drag.gap);
@@ -245,47 +281,20 @@ impl Shell {
                     .into_any_element()
             })
             .collect();
-        let height = self.panel_size(panels::Panel::Pages, window);
         div()
-            .relative()
+            .id("page-rows")
             .flex()
             .flex_col()
-            .flex_none()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .pr(px(metrics::SPACE_XS))
-                    .child(section_title(strings::pages(), palette))
-                    .child(command(
-                        "page-add",
-                        Icon::Plus,
-                        strings::add_page(),
-                        true,
-                        palette,
-                        cx.listener(|this, _, _, cx| this.add_page(cx)),
-                    )),
+            .overflow_y_scroll()
+            .track_scroll(&self.pages_scroll)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.page_menu = Some((None, event.position));
+                    cx.notify();
+                }),
             )
-            .child(
-                div()
-                    .id("page-rows")
-                    .flex()
-                    .flex_col()
-                    .h(px(height))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.pages_scroll)
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            this.page_menu = Some((None, event.position));
-                            cx.notify();
-                        }),
-                    )
-                    .children(rows),
-            )
-            .child(self.grip(panels::Panel::Pages, height, palette, cx))
+            .children(rows)
     }
 
     fn page_index(&self, page: PageId) -> Option<usize> {

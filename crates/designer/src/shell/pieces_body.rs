@@ -944,7 +944,7 @@ impl Shell {
         let shown = !self.home
             && [P::Images, P::Components, P::Map, P::Live]
                 .into_iter()
-                .any(|kind| self.piece_shown(kind))
+                .any(|kind| self.piece_seen(kind))
             || !self.home && self.shows_miniatures();
         let inside = &mut self.pieces.inside;
         if !shown {
@@ -1114,7 +1114,19 @@ impl Shell {
             P::Components => self.components_inside(palette, cx),
             P::Images => self.images_inside(palette, cx),
             P::Align => self.align_inside(palette, cx),
-            P::Curves => self.curves_inside(palette, cx),
+            P::Curves => {
+                // Beside the curve where there is room, or under it.
+                let own = (self.current_page()).map(|page| self.curve_parts(page, palette, cx));
+                let saved = div()
+                    .flex()
+                    .flex_1()
+                    .flex_col()
+                    .gap(px(GAP))
+                    .min_w(px(240.0));
+                let saved = saved.children(self.curves_inside(palette, cx));
+                let both = div().flex().flex_wrap().gap(px(metrics::SPACE_M));
+                vec![both.children(own).child(saved).into_any_element()]
+            }
             P::Live => self.live_inside(palette, cx),
             P::Map => self.map_inside(palette, cx),
             P::History => self.history_inside(palette, cx),
@@ -1923,7 +1935,7 @@ impl Shell {
 
     /// Whether the live panel needs another frame.
     pub(super) fn live_moving(&mut self) -> bool {
-        if !self.piece_shown(PanelKind::Live) || self.covered() {
+        if !self.piece_seen(PanelKind::Live) || self.covered() {
             return false;
         }
         if self.screen == Screen::Animate {

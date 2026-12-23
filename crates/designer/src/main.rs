@@ -376,6 +376,8 @@ mod app {
                     KeyBinding::new("f2", shell::RenameLayer, context),
                     KeyBinding::new("shift-f10", shell::OpenLayerMenu, Some("LayerTree")),
                     KeyBinding::new("contextmenu", shell::OpenLayerMenu, Some("LayerTree")),
+                    KeyBinding::new("shift-f10", shell::OpenTabMenu, Some("PanelTab")),
+                    KeyBinding::new("contextmenu", shell::OpenTabMenu, Some("PanelTab")),
                     KeyBinding::new("left", shell::FoldLayer, Some("LayerTree")),
                     KeyBinding::new("right", shell::UnfoldLayer, Some("LayerTree")),
                 ]);

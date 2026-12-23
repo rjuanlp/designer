@@ -5,12 +5,12 @@
 use super::*;
 use crate::motion;
 use designer_engine::{
-    arrangement::{Arrangement, Arrangements, Docked, Mode},
+    arrangement::{Arrangement, Arrangements, Docked, Group, Mode, Side, Stack},
     preferences::PanelKind,
 };
 
 /// Height of the heading of a panel.
-pub(super) const HEAD: f32 = 32.0;
+pub(super) const HEAD: f32 = 36.0;
 /// Room between panels, and around what they have inside.
 pub(super) const GAP: f32 = metrics::SPACE_S;
 /// How close to a line a panel must be to line up with it.
@@ -19,6 +19,12 @@ const NEAR: f32 = 14.0;
 pub(super) const CARRY: f32 = 4.0;
 /// Tallest content of a panel before it scrolls.
 const TALLEST: f32 = 480.0;
+/// Tallest something is while it is carried.
+const CARRIED: f32 = 300.0;
+/// Room at the left of the first tab.
+const TAB_LEFT: f32 = 6.0;
+/// Narrowest something that floats can be.
+const LEAST_WIDTH: f32 = 160.0;
 /// Height of the place shown in the properties for what is about to dock.
 const SLOT: f32 = 76.0;
 /// How long a panel that was already open lights up.
@@ -42,11 +48,25 @@ impl Area {
         Self { x, y, w, h }
     }
 
-    fn right(self) -> f32 {
+    pub fn right(self) -> f32 {
         self.x + self.w
     }
 
-    fn bottom(self) -> f32 {
+    /// The area that has both.
+    pub fn with(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let (right, bottom) = (
+            self.right().max(other.right()),
+            self.bottom().max(other.bottom()),
+        );
+        Self::new((x, y), (right - x, bottom - y))
+    }
+
+    pub fn moved(self, (x, y): (f32, f32)) -> Self {
+        Self::new((self.x + x, self.y + y), (self.w, self.h))
+    }
+
+    pub fn bottom(self) -> f32 {
         self.y + self.h
     }
 
@@ -69,11 +89,14 @@ fn keep(at: f32, length: f32, room: f32) -> f32 {
     at.min(room - length - margin).max(margin)
 }
 
+/// The usual width of a panel.
 pub(super) fn width(kind: PanelKind) -> f32 {
     use PanelKind as P;
     match kind {
         P::Colors | P::Align => 176.0,
-        P::Live => 272.0,
+        P::Live | P::Curves | P::Properties | P::Interactions => metrics::INSPECTOR_WIDTH,
+        P::Layers | P::Pages | P::States => metrics::LAYERS_WIDTH,
+        P::Timeline => 760.0,
         kind if kind.is_section() => metrics::INSPECTOR_WIDTH,
         _ => 208.0,
     }
@@ -184,25 +207,35 @@ impl Screen {
     }
 }
 
-/// A panel under the pointer.
-#[derive(Clone, Copy)]
+/// What is under the pointer.
+#[derive(Clone)]
 pub(super) struct PieceDrag {
+    pub stack: Stack,
+    /// The panel shown in it.
     kind: PanelKind,
-    /// From the corner of the panel to the pointer.
+    /// Whether it was taken by the heading and not by a tab.
+    whole: bool,
+    /// From its corner to the pointer.
     grab: (f32, f32),
     size: (f32, f32),
     start: Point<Pixels>,
-    at: Point<Pixels>,
-    moved: bool,
+    pub at: Point<Pixels>,
+    pub moved: bool,
 }
 
 /// Where a carried panel would stay.
-#[derive(Clone, Copy, PartialEq)]
-enum Landing {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Landing {
     Float(f32, f32),
     Dock(Option<PanelKind>),
     /// A section goes back to its place in the properties.
     Home,
+    /// With the tabs of the group of another panel.
+    Join(PanelKind),
+    /// In the stack of another one, under it or over it.
+    Attach(PanelKind, bool),
+    /// At a side, before the group in that position.
+    Beside(Side, usize),
 }
 
 /// A corner and a size.
@@ -214,18 +247,27 @@ type Places = Rc<RefCell<HashMap<PanelKind, Bounds<Pixels>>>>;
 pub(super) struct Pieces {
     /// Where the panels are in each interface and mode.
     pub all: Arrangements,
-    /// Where the floating ones are painted, in the window.
+    /// Where the groups that float are painted, in the window, by the panel
+    /// each one shows.
     pub areas: Places,
+    /// Where the tabs are painted.
+    tabs: Places,
     /// Where the sections and what is docked are, in the properties.
     column: Places,
     /// Where the properties are, while they are shown.
     properties: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// What is under the header, while the panels are at its sides.
+    pub room: std::cell::Cell<Option<Placed>>,
+    /// An edge being moved.
+    pub stretch: Option<super::sides::Stretch>,
+    /// The panel whose tab has its menu open, and where.
+    pub tab_menu: Option<(PanelKind, Point<Pixels>)>,
     /// The canvas in the window.
     pub canvas: std::cell::Cell<Option<Placed>>,
     pub drag: Option<PieceDrag>,
     pub menu: bool,
     /// Panels that have just opened, and one that already was.
-    since: HashMap<PanelKind, Instant>,
+    pub since: HashMap<PanelKind, Instant>,
     flash: Option<(PanelKind, Instant)>,
     /// Whether the preferences have to be saved.
     pub unsaved: bool,
@@ -242,6 +284,25 @@ impl Pieces {
             ..Default::default()
         }
     }
+
+    /// Where the group that shows a panel floats, in the window.
+    pub fn area(&self, kind: PanelKind) -> Option<Area> {
+        self.areas.borrow().get(&kind).copied().map(Area::from)
+    }
+
+    pub fn tab_area(&self, kind: PanelKind) -> Option<Area> {
+        self.tabs.borrow().get(&kind).copied().map(Area::from)
+    }
+}
+
+impl From<Bounds<Pixels>> for Area {
+    fn from(bounds: Bounds<Pixels>) -> Self {
+        let (at, size) = (bounds.origin, bounds.size);
+        Self::new(
+            (f32::from(at.x), f32::from(at.y)),
+            (f32::from(size.width), f32::from(size.height)),
+        )
+    }
 }
 
 /// Remember where an element is painted.
@@ -257,17 +318,6 @@ fn record(places: &Places, kind: PanelKind) -> impl IntoElement + use<> {
     .top_0()
     .left_0()
     .size_full()
-}
-
-/// The six dots things are carried by.
-pub(super) fn dots(color: u32) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .flex_wrap()
-        .w(px(8.0))
-        .gap(px(2.0))
-        .children((0..6).map(move |_| div().size(px(3.0)).rounded_full().bg(rgb(color))))
 }
 
 /// A yes or no, as a switch.
@@ -307,12 +357,13 @@ impl Shell {
         (self.pieces.all).of_mut(self.interface, self.screen.mode())
     }
 
-    /// The panels over the canvas and their places, the one on top last.
-    fn loose(&self) -> impl Iterator<Item = (PanelKind, (f32, f32))> {
-        (self.panels().floating.iter()).filter_map(|stack| {
+    /// The groups over the canvas, the one on top last.
+    fn loose(&self) -> impl Iterator<Item = (PanelKind, &Stack)> {
+        let hand = self.at_hand();
+        (self.panels().floating.iter()).filter_map(move |stack| {
             let kind = stack.front()?;
-            // Those of every arrangement are drawn by its interface.
-            (!PanelKind::MAIN.contains(&kind)).then_some((kind, (stack.x, stack.y)))
+            // The other interfaces draw those of every arrangement.
+            (hand || !PanelKind::MAIN.contains(&kind)).then_some((kind, stack))
         })
     }
 
@@ -321,10 +372,17 @@ impl Shell {
         self.panels().holds(kind)
     }
 
+    /// The panels of this mode that can be opened and closed.
+    fn listed(&self) -> Vec<PanelKind> {
+        let main = (PanelKind::MAIN.into_iter()).filter(|_| self.at_hand());
+        (main.chain(PanelKind::TOOLS))
+            .filter(|kind| kind.belongs(self.screen.mode()))
+            .collect()
+    }
+
     /// The panels of this mode, and whether each one is open.
     pub(super) fn pieces_told(&self) -> Vec<(PanelKind, bool)> {
-        (PanelKind::TOOLS.into_iter())
-            .filter(|kind| kind.belongs(self.screen.mode()))
+        (self.listed().into_iter())
             .map(|kind| (kind, self.piece_shown(kind)))
             .collect()
     }
@@ -332,28 +390,52 @@ impl Shell {
     /// Whether some panel is docked in the properties of this mode, or may be
     /// about to.
     pub(super) fn wants_properties(&self) -> bool {
-        self.pieces.drag.is_some_and(|drag| drag.moved) || !self.panels().docked.is_empty()
+        (self.pieces.drag.as_ref()).is_some_and(|drag| drag.moved)
+            || !self.panels().docked.is_empty()
     }
 
     fn piece_carried(&self, kind: PanelKind) -> bool {
-        (self.pieces.drag).is_some_and(|drag| drag.moved && drag.kind == kind)
+        (self.pieces.drag.as_ref())
+            .is_some_and(|drag| drag.moved && drag.stack.kinds().contains(&kind))
     }
 
-    /// The size a panel was last painted with, or about what it will have.
-    fn piece_size(&self, kind: PanelKind) -> (f32, f32) {
-        let painted = self.pieces.areas.borrow().get(&kind).copied();
+    /// The size of what floats, as it was last painted or about what it will
+    /// have.
+    pub(super) fn stack_size(&self, stack: &Stack) -> (f32, f32) {
+        let usual = stack.kinds().into_iter().map(width).fold(0.0, f32::max);
+        let height = |group: &Group| {
+            let front = group.front().unwrap_or(PanelKind::Layers);
+            if group.folded {
+                return HEAD;
+            }
+            if let Some(size) = group.size {
+                return HEAD + size;
+            }
+            if PanelKind::MAIN.contains(&front) {
+                return HEAD + sides::floating_height(front);
+            }
+            self.pieces.area(front).map_or(180.0, |area| area.h)
+        };
+        let gaps = GAP * stack.groups.len().saturating_sub(1) as f32;
         (
-            width(kind),
-            painted.map_or(180.0, |area| f32::from(area.size.height)),
+            stack.width.unwrap_or(usual),
+            stack.groups.iter().map(height).sum::<f32>() + gaps,
         )
+    }
+
+    fn piece_size(&self, kind: PanelKind) -> (f32, f32) {
+        match self.panels().stack(kind) {
+            Some(stack) => self.stack_size(stack),
+            None => self.stack_size(&Stack::new(kind, 0.0, 0.0)),
+        }
     }
 
     /// Where the panels over a canvas of this size are.
     pub(super) fn pieces_over(&self, canvas: (f32, f32)) -> Vec<Area> {
         (self.loose())
-            .map(|(kind, place)| {
-                let size = self.piece_size(kind);
-                Area::new(shown(place, size, canvas), size)
+            .map(|(_, stack)| {
+                let size = self.stack_size(stack);
+                Area::new(shown((stack.x, stack.y), size, canvas), size)
             })
             .collect()
     }
@@ -361,10 +443,10 @@ impl Shell {
     /// What is over the canvas, other than a panel.
     fn canvas_taken(&self, except: Option<PanelKind>, canvas: (f32, f32)) -> Vec<Area> {
         let mut taken = self.fixed_over_canvas(canvas);
-        for (kind, place) in self.loose() {
-            if Some(kind) != except {
-                let size = self.piece_size(kind);
-                taken.push(Area::new(shown(place, size, canvas), size));
+        for (_, stack) in self.loose() {
+            if !except.is_some_and(|kind| stack.kinds().contains(&kind)) {
+                let size = self.stack_size(stack);
+                taken.push(Area::new(shown((stack.x, stack.y), size, canvas), size));
             }
         }
         taken
@@ -378,6 +460,13 @@ impl Shell {
         self.pieces_over(canvas)
     }
 
+    /// A free place over the canvas, as it is kept.
+    pub(super) fn free_place(&self, kind: PanelKind, size: (f32, f32)) -> (f32, f32) {
+        let canvas = (self.pieces.canvas.get()).map_or((900.0, 700.0), |(_, size)| size);
+        let spot = free_spot(size, &self.canvas_taken(Some(kind), canvas), canvas);
+        stored(spot, size, canvas)
+    }
+
     /// Open a panel, or show where it already is.
     pub(super) fn open_piece(
         &mut self,
@@ -388,23 +477,35 @@ impl Shell {
         cx.notify();
         let now = Instant::now();
         if self.piece_shown(kind) {
+            self.show_tab(kind, cx);
             self.pieces.flash = Some((kind, now));
             return;
         }
-        let canvas = (self.pieces.canvas.get()).map_or((900.0, 700.0), |(_, size)| size);
+        self.canvas.borrow_mut().glide();
+        self.pieces.unsaved = true;
+        if at.is_none() && self.panels_mut().reopen(kind) {
+            if self.panels().stack(kind).is_some() {
+                self.pieces.since.insert(kind, now);
+            } else {
+                self.pieces.flash = Some((kind, now));
+            }
+            return;
+        }
         let size = self.piece_size(kind);
-        let spot = match at {
-            Some(at) => (keep(at.0, size.0, canvas.0), keep(at.1, size.1, canvas.1)),
-            None => free_spot(size, &self.canvas_taken(Some(kind), canvas), canvas),
+        let (x, y) = match at.zip(self.pieces.canvas.get()) {
+            Some((at, (_, canvas))) => {
+                let spot = (keep(at.0, size.0, canvas.0), keep(at.1, size.1, canvas.1));
+                stored(spot, size, canvas)
+            }
+            None => self.free_place(kind, size),
         };
-        let (x, y) = stored(spot, size, canvas);
         self.panels_mut().float(kind, x, y);
         self.pieces.since.insert(kind, now);
-        self.pieces.unsaved = true;
     }
 
     pub(super) fn close_piece(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        self.panels_mut().take(kind);
+        self.panels_mut().close(kind);
+        self.canvas.borrow_mut().glide();
         self.pieces.unsaved = true;
         cx.notify();
     }
@@ -425,11 +526,12 @@ impl Shell {
         let mut taken = self.fixed_over_canvas(canvas);
         let loose: Vec<_> = self.loose().map(|(kind, _)| kind).collect();
         for kind in loose {
-            let size = self.piece_size(kind);
+            let stack = self.panels().lift(kind, true);
+            let size = self.stack_size(&stack);
             let spot = free_spot(size, &taken, canvas);
             taken.push(Area::new(spot, size));
             let (x, y) = stored(spot, size, canvas);
-            self.panels_mut().float(kind, x, y);
+            self.panels_mut().land(&stack, x, y);
         }
         self.pieces.unsaved = true;
         cx.notify();
@@ -446,41 +548,54 @@ impl Shell {
     }
 
     /// How much the light of a panel that was already open shows.
-    fn piece_flash(&self, kind: PanelKind) -> bool {
+    pub(super) fn piece_flash(&self, kind: PanelKind) -> bool {
         self.pieces.flash.is_some_and(|(lit, _)| lit == kind)
     }
 
-    /// Press the heading of a panel or the title of a section.
-    fn piece_press(
+    /// Press the tab of a panel, the rest of the heading of its group, or the
+    /// title of a section.
+    pub(super) fn piece_press(
         &mut self,
         kind: PanelKind,
+        whole: bool,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         window.prevent_default();
         cx.stop_propagation();
-        let docked = self.panels().stack(kind).is_none();
-        let places = if docked {
-            &self.pieces.column
+        self.settle_text(window, cx);
+        let own = self.panels();
+        let docked = own.is_docked(kind) || !own.holds(kind);
+        let stack = own.lift(kind, whole);
+        let area = if docked {
+            self.pieces
+                .column
+                .borrow()
+                .get(&kind)
+                .copied()
+                .map(Area::from)
         } else {
-            &self.pieces.areas
+            let front = own.groups().find(|group| group.tabs.contains(&kind));
+            let front = front.and_then(Group::front).unwrap_or(kind);
+            self.pieces.area(front).or_else(|| self.side_area(kind))
         };
-        let Some(area) = places.borrow().get(&kind).copied() else {
+        let Some(area) = area else {
             return;
         };
-        let size = (
-            width(kind),
-            if docked {
-                f32::from(area.size.height)
-            } else {
-                self.piece_size(kind).1
-            },
-        );
-        let grab = event.position - area.origin;
+        let at = (f32::from(event.position.x), f32::from(event.position.y));
+        let size = self.stack_size(&stack);
+        let size = (size.0, size.1.min(CARRIED));
+        let mut grab = (at.0 - area.x, at.1 - area.y);
+        // A tab alone is the first one.
+        if let Some(tab) = self.pieces.tab_area(kind).filter(|_| !whole && !docked) {
+            grab.0 = at.0 - tab.x + TAB_LEFT;
+        }
         self.pieces.drag = Some(PieceDrag {
+            stack,
             kind,
-            grab: (f32::from(grab.x).min(size.0 - 16.0), f32::from(grab.y)),
+            whole,
+            grab: (grab.0.min(size.0 - 16.0), grab.1),
             size,
             start: event.position,
             at: event.position,
@@ -501,41 +616,58 @@ impl Shell {
         }
         drag.at = event.position;
         let far = event.position - drag.start;
-        drag.moved |= f32::from(far.x).hypot(f32::from(far.y)) >= CARRY;
+        if !drag.moved && f32::from(far.x).hypot(f32::from(far.y)) >= CARRY {
+            drag.moved = true;
+            // The canvas takes the room that is left, and the design waits.
+            self.canvas.borrow_mut().pin();
+        }
         cx.notify();
     }
 
     pub(super) fn piece_release(&mut self, cx: &mut Context<Self>) {
-        let Some(drag) = self.pieces.drag else {
+        let Some(drag) = self.pieces.drag.clone() else {
             return;
         };
-        let landing = self.piece_landing(drag).filter(|_| drag.moved);
+        let landing = self.piece_landing(&drag).filter(|_| drag.moved);
         self.pieces.drag = None;
         cx.notify();
-        let Some(landing) = landing else {
+        if !drag.moved {
+            if !drag.whole {
+                self.show_tab(drag.kind, cx);
+            }
             return;
-        };
+        }
+        self.canvas.borrow_mut().glide();
+        let stack = &drag.stack;
         match landing {
-            Landing::Home => self.panels_mut().take(drag.kind),
-            Landing::Dock(after) => self.panels_mut().dock(drag.kind, after),
-            Landing::Float(x, y) => {
+            None => return,
+            Some(Landing::Home) => self.panels_mut().take_all(stack),
+            Some(Landing::Dock(after)) => self.panels_mut().dock(drag.kind, after),
+            Some(Landing::Float(x, y)) => {
                 let Some((_, canvas)) = self.pieces.canvas.get() else {
                     return;
                 };
-                let (x, y) = stored((x, y), drag.size, canvas);
-                self.panels_mut().float(drag.kind, x, y);
+                let (x, y) = stored((x, y), self.stack_size(stack), canvas);
+                self.panels_mut().land(stack, x, y);
             }
+            Some(Landing::Join(with)) => self.panels_mut().join(stack, with),
+            Some(Landing::Attach(to, under)) => self.panels_mut().attach(stack, to, under),
+            Some(Landing::Beside(side, at)) => self.panels_mut().at_side(stack, side, at),
         }
         self.pieces.unsaved = true;
     }
 
     /// Give up carrying a panel. Returns whether there was one.
     pub(super) fn cancel_piece(&mut self) -> bool {
-        self.pieces.drag.take().is_some()
+        let carried = self.pieces.drag.take();
+        if carried.as_ref().is_some_and(|drag| drag.moved) {
+            self.canvas.borrow_mut().glide();
+        }
+        carried.is_some()
     }
 
     /// The corner of a carried panel, in canvas coordinates.
-    fn carried_corner(&self, drag: PieceDrag) -> Option<((f32, f32), (f32, f32))> {
+    fn carried_corner(&self, drag: &PieceDrag) -> Option<((f32, f32), (f32, f32))> {
         let (origin, canvas) = self.pieces.canvas.get()?;
         let at = (
             f32::from(drag.at.x) - drag.grab.0 - origin.0,
@@ -544,8 +676,14 @@ impl Shell {
         Some((at, canvas))
     }
 
-    fn piece_landing(&self, drag: PieceDrag) -> Option<Landing> {
-        let over = (self.pieces.properties.get()).is_some_and(|area| area.contains(&drag.at));
+    fn piece_landing(&self, drag: &PieceDrag) -> Option<Landing> {
+        if self.at_hand()
+            && let Some(landing) = self.hand_landing(drag.at, &drag.stack)
+        {
+            return Some(landing);
+        }
+        let over = !self.at_hand()
+            && (self.pieces.properties.get()).is_some_and(|area| area.contains(&drag.at));
         if over {
             if drag.kind.is_section() {
                 return Some(Landing::Home);
@@ -568,9 +706,9 @@ impl Shell {
 
     /// Where the carried panel would dock, while it is over the properties.
     fn docking(&self) -> Option<Landing> {
-        let drag = self.pieces.drag.filter(|drag| drag.moved)?;
+        let drag = (self.pieces.drag.as_ref()).filter(|drag| drag.moved)?;
         self.piece_landing(drag)
-            .filter(|landing| !matches!(landing, Landing::Float(..)))
+            .filter(|landing| matches!(landing, Landing::Dock(_) | Landing::Home))
     }
 
     /// Everything of the panels over a canvas with this place in the window.
@@ -578,13 +716,14 @@ impl Shell {
         &self,
         origin: (f32, f32),
         canvas: (f32, f32),
+        window: &Window,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         self.pieces.canvas.set(Some((origin, canvas)));
         let mut views = Vec::new();
         // Where the one being carried would line up.
-        if let Some(drag) = self.pieces.drag.filter(|drag| drag.moved)
+        if let Some(drag) = self.pieces.drag.as_ref().filter(|drag| drag.moved)
             && let Some(Landing::Float(x, y)) = self.piece_landing(drag)
             && let Some((at, _)) = self.carried_corner(drag)
             && ((at.0 - x).abs() > 0.5 || (at.1 - y).abs() > 0.5)
@@ -604,90 +743,168 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        for (kind, place) in self.loose() {
-            if self.piece_carried(kind) {
+        let own = self.panels_left();
+        for (kind, _) in self.loose() {
+            // What is left of it, if a part is being carried.
+            let Some(stack) = own.stack(kind).or_else(|| {
+                let kinds = self.panels().stack(kind)?.kinds();
+                kinds.into_iter().find_map(|kind| own.stack(kind))
+            }) else {
                 continue;
-            }
-            let at = shown(place, self.piece_size(kind), canvas);
-            views.push(self.piece_view(kind, at, canvas.1, false, palette, cx));
+            };
+            let at = shown((stack.x, stack.y), self.stack_size(stack), canvas);
+            views.push(self.stack_view(stack, at, canvas.1, false, window, palette, cx));
         }
         views
     }
 
-    /// The panel under the pointer, over everything.
+    /// What is under the pointer, over everything, and the place where it would
+    /// stay.
     pub(super) fn carried_piece(
         &self,
+        window: &Window,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let drag = self.pieces.drag.filter(|drag| drag.moved)?;
+        // Over everything: the panels keep the pointer from what is behind.
+        let over = div()
+            .id("panel-drag")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.piece_move(event, cx);
+                this.stretch_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.piece_release(cx);
+                    this.stretch_end(cx);
+                }),
+            );
+        if let Some(stretch) = self.pieces.stretch {
+            return Some(over.cursor(stretch.grip.cursor()).into_any_element());
+        }
+        let drag = self.pieces.drag.as_ref()?;
+        let over = over.cursor(designer_ui::CursorStyle::ClosedHand);
+        if !drag.moved {
+            return Some(over.into_any_element());
+        }
         let at = (
             f32::from(drag.at.x) - drag.grab.0,
             f32::from(drag.at.y) - drag.grab.1,
         );
-        Some(self.piece_view(drag.kind, at, TALLEST + 100.0, true, palette, cx))
+        let lit = (self.piece_landing(drag))
+            .and_then(|landing| self.lit_view(landing, &drag.stack, palette));
+        let (lit, name) = lit.map_or((None, None), |[lit, name]| (Some(lit), Some(name)));
+        // Of what is tall only the start is carried.
+        let mut stack = drag.stack.clone();
+        stack.groups.truncate(1);
+        let tall = self.stack_size(&stack).1 > CARRIED;
+        for group in stack
+            .groups
+            .iter_mut()
+            .filter(|group| tall && !group.folded)
+        {
+            group.size = Some(CARRIED - HEAD);
+        }
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .children(lit)
+                .child(self.stack_view(&stack, at, TALLEST + 100.0, true, window, palette, cx))
+                .children(name)
+                .child(over)
+                .into_any_element(),
+        )
     }
 
-    fn piece_view(
+    #[allow(clippy::too_many_arguments)]
+    fn stack_view(
         &self,
-        kind: PanelKind,
+        stack: &Stack,
         at: (f32, f32),
         room: f32,
         lifted: bool,
+        window: &Window,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let flash = self.piece_flash(kind);
+        let kind = stack.front().unwrap_or(PanelKind::Layers);
+        let size = self.stack_size(stack);
         let entrance = self.pieces.since.get(&kind).map_or(1.0, |since| {
             motion::brake((since.elapsed().as_secs_f32() / motion::OPEN.as_secs_f32()).min(1.0))
         });
-        let (action, inside) = self.piece_inside(kind, palette, cx);
-        let head = div()
-            .id(("piece-head", kind as usize))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(GAP))
-            .h(px(HEAD))
-            .pl(px(10.0))
-            .pr(px(2.0))
-            .cursor(if lifted {
-                designer_ui::CursorStyle::ClosedHand
-            } else {
-                designer_ui::CursorStyle::OpenHand
+        let last = stack.groups.len().saturating_sub(1);
+        let cards: Vec<_> = (stack.groups.iter().enumerate())
+            .map(|(at, group)| {
+                let corner = at == last && !lifted;
+                self.group_card(group, (size.0, room), (lifted, corner), window, palette, cx)
             })
-            .child(dots(palette.text_muted))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(metrics::TEXT_S))
-                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
-                    .child(strings::panel_name(kind)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.piece_press(kind, event, window, cx);
-                }),
-            )
-            .children(action.map(|action| {
-                div()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(action)
-            }))
-            .child(self.piece_close(kind, palette, cx));
-        let tallest = (room - HEAD - 2.0 * metrics::FLOAT_MARGIN).clamp(60.0, TALLEST);
+            .collect();
         div()
             .id(("piece", kind as usize))
             .absolute()
             .left(px(at.0))
             .top(px(at.1 - (1.0 - entrance) * 10.0))
-            .w(px(width(kind)))
+            .w(px(size.0))
             .occlude()
             .flex()
             .flex_col()
+            .gap(px(GAP))
+            .when(entrance < 1.0, |this| this.opacity(entrance))
+            .when(lifted, |this| this.opacity(0.93))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    this.settle_text(window, cx);
+                    this.panels_mut().raise(kind);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .children(cards)
+            .into_any_element()
+    }
+
+    /// A group that floats.
+    fn group_card(
+        &self,
+        group: &Group,
+        (w, room): (f32, f32),
+        (lifted, corner): (bool, bool),
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let kind = group.front().unwrap_or(PanelKind::Layers);
+        let flash = self.piece_flash(kind);
+        let tallest = (room - HEAD - 2.0 * metrics::FLOAT_MARGIN).max(sides::LEAST_BODY);
+        let main = PanelKind::MAIN.contains(&kind);
+        let height = match group.size {
+            Some(size) => size.min(tallest),
+            None if main => sides::floating_height(kind).min(tallest),
+            None => tallest.min(TALLEST),
+        };
+        let fill = main || group.size.is_some();
+        // Inside its border.
+        let (action, body) = if group.folded {
+            (None, None)
+        } else {
+            let size = (w - 2.0, height);
+            let (action, body) = self.group_body(kind, size, fill, window, palette, cx);
+            (action, Some(body))
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .overflow_hidden()
             .rounded(px(metrics::RADIUS_L))
             .border_1()
             .border_color(rgb(if flash || lifted {
@@ -701,34 +918,60 @@ impl Shell {
                 palette.panel
             }))
             .shadow(vec![raised_shadow(palette, if lifted { 2.5 } else { 1.5 })])
-            .when(entrance < 1.0, |this| this.opacity(entrance))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    this.settle_text(window, cx);
-                    this.panels_mut().raise(kind);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
             .when(!lifted, |this| this.child(record(&self.pieces.areas, kind)))
-            .child(head)
-            .child(
-                div()
-                    .id(("piece-body", kind as usize))
-                    .flex_none()
-                    .max_h(px(tallest))
-                    .overflow_y_scroll()
-                    .px(px(10.0))
-                    .pb(px(10.0))
-                    .child(inside),
-            )
-            .into_any_element()
+            .child(self.group_head(group, action, lifted, palette, cx))
+            .children(body)
+            .when(corner && !group.folded, |this| {
+                this.child(self.corner_grip(kind, palette, cx))
+            })
     }
 
-    fn piece_close(
+    /// Change the size of what floats by its corner, that of the group that
+    /// shows a panel.
+    pub(super) fn stretch_floating(&mut self, kind: PanelKind, (w, h): (f32, f32)) {
+        let Some((_, canvas)) = self.pieces.canvas.get() else {
+            return;
+        };
+        let Some(stack) = self.panels().stack(kind).cloned() else {
+            return;
+        };
+        let at = shown((stack.x, stack.y), self.stack_size(&stack), canvas);
+        let margin = metrics::FLOAT_MARGIN;
+        let above = self.stack_size(&stack).1 - self.piece_body(&stack, kind);
+        let widest = (canvas.0 - at.0 - margin).max(LEAST_WIDTH);
+        let tallest = (canvas.1 - at.1 - above - margin).max(sides::LEAST_BODY);
+        let size = (
+            w.clamp(LEAST_WIDTH, widest).round(),
+            h.clamp(sides::LEAST_BODY, tallest).round(),
+        );
+        let own = self.panels_mut();
+        if let Some(width) = own.across_mut(kind) {
+            *width = Some(size.0);
+        }
+        if let Some(group) = own.group_mut(kind) {
+            group.size = Some(size.1);
+        }
+        // Its corner stays where it is.
+        let Some(stack) = self.panels().stack(kind).cloned() else {
+            return;
+        };
+        let (x, y) = stored(at, self.stack_size(&stack), canvas);
+        self.panels_mut().land(&stack, x, y);
+    }
+
+    /// The height under the heading of a group that floats.
+    fn piece_body(&self, stack: &Stack, kind: PanelKind) -> f32 {
+        let mut alone = stack.clone();
+        alone.groups.retain(|group| group.tabs.contains(&kind));
+        self.stack_size(&alone).1 - HEAD
+    }
+
+    /// Remember where a tab is painted.
+    pub(super) fn tab_place(&self, kind: PanelKind) -> impl IntoElement + use<> {
+        record(&self.pieces.tabs, kind)
+    }
+
+    pub(super) fn piece_close(
         &self,
         kind: PanelKind,
         palette: &Palette,
@@ -767,7 +1010,7 @@ impl Shell {
         let mut views = Vec::new();
         let mut sections = Vec::new();
         for part in parts {
-            // A section that floats is not here too.
+            // A section that is out is not here too.
             if self.piece_shown(part.kind) || self.piece_carried(part.kind) {
                 continue;
             }
@@ -866,7 +1109,7 @@ impl Shell {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            this.piece_press(kind, event, window, cx);
+                            this.piece_press(kind, true, event, window, cx);
                         }),
                     )
             })
@@ -954,8 +1197,7 @@ impl Shell {
         if !self.pieces.menu {
             return None;
         }
-        let (own, always): (Vec<_>, Vec<_>) = (PanelKind::TOOLS.into_iter())
-            .filter(|kind| kind.belongs(self.screen.mode()))
+        let (own, always): (Vec<_>, Vec<_>) = (self.listed().into_iter())
             .partition(|kind| !matches!(kind, PanelKind::Map | PanelKind::History));
         let line = 9.0;
         let height = 8.0 + 24.0 + (own.len() + 3) as f32 * MENU_ROW + 2.0 * line + 2.0;

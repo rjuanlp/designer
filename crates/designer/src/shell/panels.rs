@@ -1,9 +1,6 @@
 //! Panels the user can resize by dragging their edges.
 use super::*;
-use designer_engine::{
-    arrangement::Mode,
-    preferences::{PanelKind, PanelSizes},
-};
+use designer_engine::preferences::{PanelKind, PanelSizes};
 
 /// Width or height of the draggable strip over a panel edge.
 const GRIP: f32 = 7.0;
@@ -127,15 +124,8 @@ impl Shell {
     fn set_size(&mut self, panel: Panel, size: Option<f32>) {
         let mode = self.screen.mode();
         let stored = match panel {
-            Panel::Pages => {
-                let by_hand = self.pieces.all.of_mut(Interface::ByHand, mode);
-                let list = if mode == Mode::Prototype {
-                    PanelKind::States
-                } else {
-                    PanelKind::Pages
-                };
-                by_hand.group_mut(list).map(|group| &mut group.size)
-            }
+            // It is changed at its side, with the panels at hand.
+            Panel::Pages => None,
             Panel::Layers => self.panels_mut().across_mut(PanelKind::Layers),
             Panel::Inspector => (self.panels_mut()).across_mut(PanelKind::properties(mode)),
             Panel::Timeline => self.panels_mut().across_mut(PanelKind::Timeline),

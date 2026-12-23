@@ -2512,6 +2512,60 @@ pub fn panels() -> &'static str {
 pub fn panels_tidy() -> &'static str {
     pick("Ordenar a los lados", "Tidy to the sides")
 }
+pub fn panel_join() -> &'static str {
+    pick("Juntar en pestañas", "Join as tabs")
+}
+pub fn panel_over() -> &'static str {
+    pick("Encima", "Above")
+}
+pub fn panel_under() -> &'static str {
+    pick("Debajo", "Below")
+}
+pub fn panel_before() -> &'static str {
+    pick("A la izquierda", "To the left")
+}
+pub fn panel_after() -> &'static str {
+    pick("A la derecha", "To the right")
+}
+pub fn panel_dock() -> &'static str {
+    pick("Acoplar", "Dock")
+}
+pub fn panel_left() -> &'static str {
+    pick("Al lado izquierdo", "To the left side")
+}
+pub fn panel_right() -> &'static str {
+    pick("Al lado derecho", "To the right side")
+}
+pub fn panel_bottom() -> &'static str {
+    pick("Abajo", "To the bottom")
+}
+pub fn panel_up() -> &'static str {
+    pick("Subir", "Move up")
+}
+pub fn panel_down() -> &'static str {
+    pick("Bajar", "Move down")
+}
+pub fn panel_step_left() -> &'static str {
+    pick("Un lugar a la izquierda", "One place to the left")
+}
+pub fn panel_step_right() -> &'static str {
+    pick("Un lugar a la derecha", "One place to the right")
+}
+pub fn panel_float() -> &'static str {
+    pick("Dejar flotando", "Leave floating")
+}
+pub fn panel_larger() -> &'static str {
+    pick("Agrandar", "Larger")
+}
+pub fn panel_smaller() -> &'static str {
+    pick("Reducir", "Smaller")
+}
+pub fn panel_usual_size() -> &'static str {
+    pick("Tamaño de siempre", "Usual size")
+}
+pub fn panel_join_with(name: &str) -> String {
+    say!("Juntar con {name}", "Join with {name}")
+}
 pub fn panel_close() -> &'static str {
     pick("Cerrar panel", "Close panel")
 }
@@ -2638,7 +2692,7 @@ pub fn panel_name(kind: PanelKind) -> &'static str {
         PanelKind::Components => pick("Componentes", "Components"),
         PanelKind::Images => pick("Imágenes", "Images"),
         PanelKind::Align => pick("Alinear", "Align"),
-        PanelKind::Curves => pick("Mis curvas", "My curves"),
+        PanelKind::Curves => pick("Curvas", "Curves"),
         PanelKind::Live => pick("En vivo", "Live"),
         PanelKind::Map => pick("Mapa", "Map"),
         PanelKind::History => pick("Historial", "History"),
@@ -2655,7 +2709,7 @@ pub fn panel_name(kind: PanelKind) -> &'static str {
         PanelKind::Layers => layers(),
         PanelKind::Properties => properties(),
         PanelKind::Timeline => pick("Línea de tiempo", "Timeline"),
-        PanelKind::States => prototype_states(),
+        PanelKind::States => pick("Estados", "States"),
         PanelKind::Interactions => interactions(),
     }
 }

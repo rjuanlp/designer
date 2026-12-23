@@ -10,6 +10,14 @@
 - The menu of a layer also opens with Shift+F10 or the menu key, and the arrows go
   through it.
 - MCP: `set_mark`.
+- Arrange the panels at hand. Carry one by its tab, or the whole group by its heading, to
+  join it with others in tabs, put it over or under them, at an empty side, or leave it
+  floating; the place where it would land lights up. Escape puts it back. Drag the edges
+  to resize, and double click them for the usual size. The menu of the tab does the same
+  with the keyboard. Each mode keeps its own arrangement.
+- The pages, the layers, the properties, the timeline, the states and the interactions can
+  be closed, and opened again from the menu of panels where they were.
+- The curve editor is a panel too, in a tab beside the timeline.
 - Turn layers. Drag from just outside a corner: a dial shows how far, it stops at
   whole degrees and easily at eighths of a turn. Shift goes by 15° and Ctrl by
   tenths. Type the angle in the properties, or give a quarter turn with its two

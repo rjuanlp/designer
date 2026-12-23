@@ -168,7 +168,7 @@ impl Shell {
             .relative()
             .flex_1()
             .min_h_0()
-            .child(self.staged_canvas((left, top), stage, (width, height), palette, cx))
+            .child(self.staged_canvas((left, top), stage, (width, height), window, palette, cx))
             .children(status)
             .child(project)
             .child(commands)
@@ -198,7 +198,8 @@ impl Shell {
                         .child(
                             self.timeline(LayoutMode::Wide, timeline, palette, cx)
                                 .border_color(rgb(palette.panel)),
-                        ),
+                        )
+                        .child(self.grip(panels::Panel::Timeline, timeline, palette, cx)),
                 )
             })
     }

@@ -95,9 +95,12 @@ pub struct CanvasHost {
     /// What is covered at each side of the canvas, in logical pixels: left,
     /// top, right and bottom.
     stage: [f32; 4],
-    /// Whether the content has to stay where it is in the window when the
-    /// canvas moves.
-    hold: bool,
+    /// What the content does the next time the canvas changes its place.
+    hold: Hold,
+    pinned: bool,
+    /// The point of the window, in logical pixels, that the content was
+    /// placed around.
+    center: Option<(f32, f32)>,
     /// The view on its way to another.
     flight: Option<Flight>,
     /// Changes whenever the view is zoomed, panned or fitted by the user.
@@ -113,6 +116,20 @@ pub struct CanvasHost {
 /// The zoom and position of a document that is not on the canvas.
 #[derive(Default)]
 pub struct View(Option<(u64, PageId, ViewTransform)>);
+
+/// What the content does when the canvas changes its place.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Hold {
+    /// It stays where it was in the canvas.
+    #[default]
+    No,
+    /// It stays where it was in the window.
+    Window,
+    /// It goes with the middle of the canvas.
+    Center,
+    /// The same, moving.
+    Glide,
+}
 
 /// The view going from one place to another.
 #[derive(Clone, Copy)]
@@ -172,7 +189,9 @@ impl CanvasHost {
             view: None,
             placement: None,
             stage: [0.0; 4],
-            hold: false,
+            hold: Hold::No,
+            pinned: false,
+            center: None,
             flight: None,
             view_revision: 0,
             benchmark: None,
@@ -217,24 +236,96 @@ impl CanvasHost {
 
     /// Record where the canvas element was painted, for [`Self::page_point`].
     pub fn set_placement(&mut self, x: f32, y: f32, scale: f32, width: u32, height: u32) {
-        if std::mem::take(&mut self.hold)
-            && let Some(before) = self.placement
-        {
-            self.pan(before.x - x, before.y - y);
+        let mut hold = std::mem::take(&mut self.hold);
+        if self.pinned {
+            hold = Hold::Window;
         }
-        self.placement = Some(Placement {
+        let placement = Placement {
             x,
             y,
             scale,
             width,
             height,
+        };
+        let center = self.stage_center(placement);
+        if hold != Hold::No
+            && let Some(before) = self.placement
+        {
+            let from = self.center.unwrap_or_else(|| self.stage_center(before));
+            let (dx, dy) = (center.0 - from.0, center.1 - from.1);
+            // In the window it has not moved yet.
+            self.pan(before.x - x, before.y - y);
+            self.placement = Some(placement);
+            match hold {
+                Hold::Center => {
+                    self.pan(dx, dy);
+                }
+                Hold::Glide if dx.abs() + dy.abs() > 0.5 => self.slide(dx, dy),
+                _ => {}
+            }
+        }
+        self.placement = Some(placement);
+        if hold != Hold::Window {
+            self.center = Some(center);
+        }
+    }
+
+    /// The middle of what is seen of the canvas, in the window.
+    fn stage_center(&self, placement: Placement) -> (f32, f32) {
+        let size = (
+            placement.width as f32 / placement.scale,
+            placement.height as f32 / placement.scale,
+        );
+        (
+            placement.x + (size.0 + self.stage[0] - self.stage[2]) / 2.0,
+            placement.y + (size.1 + self.stage[1] - self.stage[3]) / 2.0,
+        )
+    }
+
+    /// Take the content some logical pixels away, moving.
+    fn slide(&mut self, dx: f32, dy: f32) {
+        let (Some(placement), Some((_, page, from))) = (self.placement, self.view) else {
+            return;
+        };
+        let to = ViewTransform {
+            offset_x: from.offset_x + f64::from(dx * placement.scale),
+            offset_y: from.offset_y + f64::from(dy * placement.scale),
+            ..from
+        };
+        self.flight = Some(Flight {
+            page,
+            from,
+            to,
+            since: std::time::Instant::now(),
         });
+    }
+
+    /// Whether the content is on its way somewhere.
+    pub fn is_flying(&self) -> bool {
+        self.flight.is_some()
     }
 
     /// Leave the content where it is in the window the next time the canvas is
     /// placed.
     pub fn hold_in_window(&mut self) {
-        self.hold = true;
+        self.hold = Hold::Window;
+    }
+
+    /// Leave the content where it is in the window until [`Self::glide`].
+    pub fn pin(&mut self) {
+        self.pinned = true;
+    }
+
+    /// Keep the content in the middle of the canvas, as it was, the next time
+    /// the canvas is placed.
+    pub fn follow_center(&mut self) {
+        self.hold = Hold::Center;
+    }
+
+    /// The same, but moving there.
+    pub fn glide(&mut self) {
+        self.hold = Hold::Glide;
+        self.pinned = false;
     }
 
     /// Say what is covered at each side of the canvas, in logical pixels, so

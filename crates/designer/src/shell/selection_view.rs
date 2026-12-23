@@ -1235,6 +1235,7 @@ impl Shell {
                         this.layer_menu = None;
                         this.page_menu = None;
                         this.projects.menu = None;
+                        this.pieces.tab_menu = None;
                         cx.notify();
                         run(this, window, cx);
                     }))
@@ -1248,6 +1249,11 @@ impl Shell {
                 this.layer_menu = None;
                 this.page_menu = None;
                 this.projects.menu = None;
+                if let Some((kind, _)) = this.pieces.tab_menu.take()
+                    && this.menu_focus.contains_focused(window, cx)
+                {
+                    this.focus_tab(kind, window, cx);
+                }
                 cx.stop_propagation();
                 cx.notify();
             };

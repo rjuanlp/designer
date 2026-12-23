@@ -1596,3 +1596,50 @@ Layers, Properties, Timeline, States and Interactions are kinds of `PanelKind`.
   properties is kept as it was.
 
 `verify.ps1 -Gpu`: exit 0, 546 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: panels and tree, step 4: at hand
+
+By Claude, from pages 1, 3, 6 and 7 of the drawing (page 1 is drawn at its size, so the
+measures are those). `shell/sides.rs` places the groups and the edges; `shell/pieces.rs`
+carries them.
+
+- Tests: how the room is shared, that nothing is under its least height or over the canvas,
+  empty sides, where each point of the window lands, floating sizes, and that the content
+  follows the middle of the canvas. The tabs for a screen reader.
+- By hand, simulated input in windows off the screen, dark and light, Spanish and English,
+  in the three modes. The animations of pages 3, 6 and 7: layers under and over the
+  properties, joined in tabs, pages after them so the left side disappears, back to the
+  empty side, floating and resized by its corner, the timeline higher, the curves beside
+  it and under the properties, the states and the layers in tabs, the live view floating.
+  Escape while carrying puts it back. The menu of the tab, also with Shift+F10 and arrows.
+  Closed from the tab and opened again from the menu of panels.
+- 760 px wide it keeps its own layout, and what was saved is the same afterwards.
+- Clear and focus against step 3: only the headings of the floating tools change, and the
+  curve, which the timeline leaves to its panel while it is open.
+- 10,000 layers, release, 300 frames, three runs of each, one after the other: mean interval
+  27.9 to 33.6 ms before and 29.8 to 32.2 now, 30.7 on average both. The computer was
+  busier than in the steps before, where it was 20 ms, so only the comparison counts.
+
+Seen twice and not explained: the carried panel landed alone, where it was, in the
+simulated tests. It was not seen again in nine runs with traces. A panel only lands when
+Windows says that the button was released, and the test had not said it there. A real click
+elsewhere while the window has the pointer would do it, but it was not proved.
+
+Differences with the drawing:
+
+- The heading of the layers keeps its buttons to group, raise and lower, and the tools
+  keep their cross. The drawing has neither.
+- The name of the place where it lands goes over the carried panel, which could hide it.
+- The size is told beside the edge too when it is between groups, or of a corner.
+- The curves tab has the curve and the saved ones. The drawing shows only its name.
+
+Decided here, because neither says it, to be asked to the owner:
+
+- Animating at hand, the pages start closed, as drawn. They open from the menu of panels.
+- What was docked among the sections of the properties stays so, but at hand nothing new
+  is docked that way: it lands over, under or in tabs.
+- In a narrow window the edges are not dragged, so as not to change what is saved.
+
+Not tried: a real screen reader, a real mouse, and a second screen of another scale.
+
+`verify.ps1 -Gpu`: exit 0, 554 passed, 0 failed, 16 ignored.

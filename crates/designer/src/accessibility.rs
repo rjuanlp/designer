@@ -72,6 +72,11 @@ pub(crate) const A11Y_TIMELINE: u64 = 3020;
 /// Identity of the first floating panel; the others follow.
 pub(crate) const A11Y_PIECE_BASE: u64 = 3600;
 
+/// The tabs of the panels at the sides.
+pub(crate) const A11Y_TABS: u64 = 3619;
+/// Identity of the first of those tabs, in [`PanelKind::LISTED`] order.
+pub(crate) const A11Y_TAB_BASE: u64 = 3620;
+
 /// Folds or unfolds the whole layer tree.
 pub(crate) const A11Y_FOLD_ALL: u64 = 3023;
 
@@ -226,6 +231,8 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) proportional: bool,
     /// The panels of this mode, and whether each one is open.
     pub(crate) pieces: Vec<(PanelKind, bool)>,
+    /// The tabs of the panels, and whether each is the one shown.
+    pub(crate) tabs: Vec<(PanelKind, bool)>,
     pub(crate) timeline_state: Option<(
         crate::timeline::Channel,
         Option<designer_core::SequenceId>,
@@ -283,6 +290,7 @@ impl A11ySnapshot<'_> {
             dark,
             proportional,
             pieces,
+            tabs,
             timeline_state,
             playing,
             time_ms,
@@ -320,6 +328,7 @@ impl A11ySnapshot<'_> {
             dark,
             proportional,
             pieces,
+            tabs,
             timeline_state,
             playing,
             time_ms,
@@ -361,6 +370,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         dark,
         proportional,
         pieces,
+        tabs: panel_tabs,
         timeline_state,
         playing,
         time_ms,
@@ -530,10 +540,30 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         content_children.push(A11yNodeId(A11Y_LAYER_LIST));
         nodes.push((A11yNodeId(A11Y_LAYER_LIST), layers));
     }
+    if dialog.is_none() && !panel_tabs.is_empty() {
+        let mut list = A11yNode::new(A11yRole::TabList);
+        list.set_label(strings::panels());
+        let mut children = Vec::new();
+        for (kind, shown) in panel_tabs {
+            let place = PanelKind::LISTED.iter().position(|known| *known == kind);
+            let Some(place) = place else { continue };
+            let id = A11yNodeId(A11Y_TAB_BASE + place as u64);
+            let mut tab = A11yNode::new(A11yRole::Tab);
+            tab.set_label(strings::panel_name(kind));
+            tab.set_selected(shown);
+            tab.add_action(A11yAction::Click);
+            tab.add_action(A11yAction::Focus);
+            children.push(id);
+            nodes.push((id, tab));
+        }
+        list.set_children(children);
+        nodes.push((A11yNodeId(A11Y_TABS), list));
+        content_children.push(A11yNodeId(A11Y_TABS));
+    }
     let mut controls = Vec::new();
     if dialog.is_none() {
         for (kind, open) in pieces {
-            let place = PanelKind::TOOLS.iter().position(|known| *known == kind);
+            let place = PanelKind::LISTED.iter().position(|known| *known == kind);
             controls.extend(place.map(|place| {
                 let id = A11Y_PIECE_BASE + place as u64;
                 (id, strings::panel_name(kind), true, Some(open))
@@ -1157,7 +1187,7 @@ mod tests {
             state.selection = Some(page.nodes[0].id);
             state.prototype_state = designer_core::PrototypeStateId(999);
             let tree = build_accessibility_tree(state);
-            let mut groups = vec![(A11Y_NAV_GROUP, A11yRole::Tab)];
+            let mut groups = vec![(A11Y_NAV_GROUP, A11yRole::Tab), (A11Y_TABS, A11yRole::Tab)];
             if screen.edits() {
                 groups.extend([
                     (A11Y_LAYER_LIST, A11yRole::ListItem),
@@ -1435,7 +1465,6 @@ mod tests {
             A11Y_SAMPLE,
             A11Y_LANGUAGE_BASE,
             A11Y_LANGUAGE_BASE + 1,
-            A11Y_PIECE_BASE,
             A11Y_FOLD_ALL,
             A11Y_LAYER_SEARCH,
             A11Y_LAYER_KIND_BASE,
@@ -1461,6 +1490,8 @@ mod tests {
         }
         for range in [
             A11Y_NAV_BASE..A11Y_NAV_BASE + Screen::ALL.len() as u64,
+            A11Y_PIECE_BASE..A11Y_PIECE_BASE + PanelKind::LISTED.len() as u64,
+            A11Y_TABS..A11Y_TAB_BASE + PanelKind::LISTED.len() as u64,
             A11Y_TOOL_BASE..A11Y_TOOL_BASE + Tool::ALL.len() as u64,
             A11Y_PANEL_BASE..A11Y_PANEL_LAST + 1,
             A11Y_PROPERTY_BASE..A11Y_PROPERTY_BASE + 11,
@@ -1504,7 +1535,8 @@ mod tests {
             focus: A11yNodeId(u64::MAX),
             dark: true,
             proportional: false,
-            pieces: PanelKind::TOOLS.map(|kind| (kind, true)).to_vec(),
+            pieces: PanelKind::LISTED.map(|kind| (kind, true)).to_vec(),
+            tabs: vec![(PanelKind::Pages, false), (PanelKind::Layers, true)],
             timeline_state: None,
             playing: false,
             time_ms: 100,

@@ -1060,7 +1060,7 @@ impl Shell {
                             .min_h_0()
                             .overflow_y_scroll()
                             .child(rows)
-                            .when(!wide, |this| {
+                            .when(!wide && !self.panels().holds(PanelKind::Curves), |this| {
                                 this.child(
                                     div()
                                         .flex()
@@ -1075,7 +1075,8 @@ impl Shell {
             .child(self.sequence_bar(page, offset, duration, palette, cx));
         panel
             .child(tracks)
-            .when(wide, |this| {
+            // It has its own panel, that may be open.
+            .when(wide && !self.panels().holds(PanelKind::Curves), |this| {
                 this.child(
                     self.curve_column(page, palette, cx)
                         .h_full()
@@ -1083,7 +1084,6 @@ impl Shell {
                         .border_color(rgb(palette.border)),
                 )
             })
-            .child(self.grip(panels::Panel::Timeline, height, palette, cx))
     }
 
     fn transport(
@@ -1488,7 +1488,22 @@ impl Shell {
     }
 
     /// The curve towards the next key.
+    /// The curve at the right of the tracks.
     fn curve_column(&self, page: &Page, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        self.curve_parts(page, palette, cx)
+            .w(px(CURVE_WIDTH))
+            .px(px(metrics::SPACE_M + metrics::SPACE_XS))
+            .py(px(metrics::SPACE_S))
+            .bg(rgb(palette.panel))
+    }
+
+    /// The curve of the key, to see it and change it.
+    pub(super) fn curve_parts(
+        &self,
+        page: &Page,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let easing = self
             .easing_draft
             .map_or_else(|| self.current_easing(), |(_, easing, _)| easing);
@@ -1500,12 +1515,7 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(CURVE_WIDTH))
-            .px(px(metrics::SPACE_M + metrics::SPACE_XS))
-            .pt(px(metrics::SPACE_S))
-            .pb(px(metrics::SPACE_S))
             .gap(px(metrics::SPACE_S))
-            .bg(rgb(palette.panel))
             .child(
                 div()
                     .flex()
