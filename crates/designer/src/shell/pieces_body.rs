@@ -82,6 +82,7 @@ enum SampleOf {
     Map,
     Page(PageId),
     State(PageId, designer_core::PrototypeStateId),
+    Piece(NodeId),
 }
 
 struct Kept {
@@ -1016,6 +1017,34 @@ impl Shell {
                 shown.background,
             ))
         })
+    }
+
+    /// The miniature of a node by itself, and the part of its space it shows.
+    pub(super) fn node_sample(
+        &self,
+        node: &SharedNode,
+        aspect: f64,
+        background: Color,
+    ) -> (Option<Arc<Thumbnail>>, Rect) {
+        let region = framed(node.bounds, aspect, 0.06);
+        let back = u32::from_be_bytes([0, background.r, background.g, background.b]);
+        let sample = self.sample(
+            SampleOf::Piece(node.id),
+            Source::Node(node.clone()),
+            back ^ (((aspect * 100.0) as u32) << 24),
+            |_| {
+                let page = Page {
+                    id: PageId(1),
+                    name: String::new(),
+                    background,
+                    nodes: vec![node.clone()],
+                    animation: Default::default(),
+                    prototype: Default::default(),
+                };
+                Some(Thumbnail::of(Some(&page), region, background))
+            },
+        );
+        (sample, region)
     }
 
     /// The sample of a main component.

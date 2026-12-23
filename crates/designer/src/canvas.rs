@@ -98,6 +98,8 @@ pub struct CanvasHost {
     /// Whether the content has to stay where it is in the window when the
     /// canvas moves.
     hold: bool,
+    /// The view on its way to another.
+    flight: Option<Flight>,
     /// Changes whenever the view is zoomed, panned or fitted by the user.
     view_revision: u64,
     /// Frame measurements while the hardware benchmark runs.
@@ -111,6 +113,33 @@ pub struct CanvasHost {
 /// The zoom and position of a document that is not on the canvas.
 #[derive(Default)]
 pub struct View(Option<(u64, PageId, ViewTransform)>);
+
+/// The view going from one place to another.
+#[derive(Clone, Copy)]
+struct Flight {
+    page: PageId,
+    from: ViewTransform,
+    to: ViewTransform,
+    since: std::time::Instant,
+}
+
+/// A view part of the way between two: both the zoom and what does not move
+/// keep an even pace.
+fn between(from: ViewTransform, to: ViewTransform, at: f64) -> ViewTransform {
+    let scale = from.scale * (to.scale / from.scale).powf(at);
+    let grown = to.scale - from.scale;
+    // About a fixed point the offsets change as the scale does.
+    let part = if grown.abs() > 1e-6 {
+        (scale - from.scale) / grown
+    } else {
+        at
+    };
+    ViewTransform {
+        scale,
+        offset_x: from.offset_x + (to.offset_x - from.offset_x) * part,
+        offset_y: from.offset_y + (to.offset_y - from.offset_y) * part,
+    }
+}
 
 /// Where the canvas element is in the window.
 #[derive(Clone, Copy)]
@@ -144,6 +173,7 @@ impl CanvasHost {
             placement: None,
             stage: [0.0; 4],
             hold: false,
+            flight: None,
             view_revision: 0,
             benchmark: None,
             benchmark_base: None,
@@ -301,6 +331,7 @@ impl CanvasHost {
     /// Fit the page content in the canvas. Before the first frame there is
     /// no canvas size yet and the first frame fits by itself.
     pub fn fit(&mut self, page: &Page) {
+        self.flight = None;
         let (Some(placement), Some((epoch, _, _))) = (self.placement, self.view) else {
             return;
         };
@@ -308,6 +339,78 @@ impl CanvasHost {
         let view = fitted_view(page, placement.width, placement.height, covered);
         self.view = Some((epoch, page.id, view));
         self.view_revision += 1;
+    }
+
+    /// Go to a part of a page, which then takes these fractions of the width
+    /// and of the height that are seen; or to all of it. Returns whether it
+    /// could: not before the first frame.
+    pub fn fly_to(
+        &mut self,
+        page: &Page,
+        area: Option<(designer_core::Rect, f64, f64)>,
+        largest: f64,
+    ) -> bool {
+        let (Some(placement), Some((_, id, from))) = (self.placement, self.view) else {
+            return false;
+        };
+        if id != page.id {
+            return false;
+        }
+        let covered = self.stage.map(|side| side * placement.scale);
+        let to = match area {
+            None => fitted_view(page, placement.width, placement.height, covered),
+            Some((area, across, down)) => {
+                let [left, top, right, bottom] = covered.map(f64::from);
+                let (width, height) = (
+                    (f64::from(placement.width) - left - right).max(1.0),
+                    (f64::from(placement.height) - top - bottom).max(1.0),
+                );
+                let dpi = f64::from(placement.scale);
+                let scale = (width * across / area.width.max(1.0))
+                    .min(height * down / area.height.max(1.0))
+                    .clamp(MIN_ZOOM * dpi, largest * dpi);
+                ViewTransform {
+                    scale,
+                    offset_x: left + width / 2.0 - (area.x + area.width / 2.0) * scale,
+                    offset_y: top + height / 2.0 - (area.y + area.height / 2.0) * scale,
+                }
+            }
+        };
+        if ![to.scale, to.offset_x, to.offset_y]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return false;
+        }
+        self.flight = Some(Flight {
+            page: id,
+            from,
+            to,
+            since: std::time::Instant::now(),
+        });
+        true
+    }
+
+    /// Move on what is flying. Returns whether something is.
+    pub fn fly(&mut self) -> bool {
+        let (Some(flight), Some((epoch, page, _))) = (self.flight, self.view) else {
+            return false;
+        };
+        if flight.page != page {
+            self.flight = None;
+            return false;
+        }
+        let length = crate::motion::duration(crate::motion::FLY);
+        let at = (flight.since.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.0);
+        let view = if at < 1.0 {
+            between(flight.from, flight.to, f64::from(crate::motion::sweep(at)))
+        } else {
+            self.flight = None;
+            flight.to
+        };
+        self.view = Some((epoch, page, view));
+        self.view_revision += 1;
+        at < 1.0
     }
 
     fn set_view(
@@ -323,6 +426,7 @@ impl CanvasHost {
         if !usable || view == before {
             return false;
         }
+        self.flight = None;
         self.view = Some((epoch, page, view));
         self.view_revision += 1;
         true
@@ -638,4 +742,33 @@ fn fitted_view(page: &Page, width: u32, height: u32, covered: [f32; 4]) -> ViewT
     view.offset_x += left;
     view.offset_y += top;
     view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flight_begins_and_ends_where_it_should_and_zooms_evenly() {
+        let from = ViewTransform {
+            scale: 1.0,
+            offset_x: 40.0,
+            offset_y: 0.0,
+        };
+        let to = ViewTransform {
+            scale: 4.0,
+            offset_x: -200.0,
+            offset_y: 90.0,
+        };
+        assert_eq!(between(from, to, 0.0), from);
+        let end = between(from, to, 1.0);
+        assert!((end.offset_x - to.offset_x).abs() < 1e-9 && (end.scale - 4.0).abs() < 1e-9);
+        assert!((between(from, to, 0.5).scale - 2.0).abs() < 1e-9);
+        // Without zoom it goes straight.
+        let aside = ViewTransform {
+            offset_x: 140.0,
+            ..from
+        };
+        assert!((between(from, aside, 0.5).offset_x - 90.0).abs() < 1e-9);
+    }
 }

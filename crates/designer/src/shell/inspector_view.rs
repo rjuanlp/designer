@@ -873,6 +873,25 @@ impl Shell {
             }
         }
     }
+    /// The sections of the selection, with what is docked among them.
+    pub(super) fn selected_sections(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let node = self.selection.and_then(|id| self.effective_node(id));
+        let mut sections = Vec::new();
+        if self.screen == Screen::Preview {
+            sections.extend(self.prototype_sections(node.as_ref(), palette, cx));
+        }
+        let parts = match &node {
+            Some(node) => self.property_sections(node, palette, cx),
+            None => Vec::new(),
+        };
+        sections.extend(self.arrange_parts(parts, palette, cx));
+        sections
+    }
+
     /// The properties, filling their column or, floating, as tall as what they
     /// have up to `most`.
     pub(super) fn inspector(
@@ -954,14 +973,7 @@ impl Shell {
                     )
             }
         };
-        if prototype {
-            sections.extend(self.prototype_sections(node.as_ref(), palette, cx));
-        }
-        let parts = match &node {
-            Some(node) => self.property_sections(node, palette, cx),
-            None => Vec::new(),
-        };
-        sections.extend(self.arrange_parts(parts, palette, cx));
+        sections.extend(self.selected_sections(palette, cx));
         panel.child(header).child(
             div()
                 .id("inspector-scroll")

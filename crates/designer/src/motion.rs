@@ -28,6 +28,8 @@ pub const TAB: Duration = Duration::from_millis(220);
 pub const DROP: Duration = Duration::from_millis(220);
 /// A window comes in.
 pub const OPEN: Duration = Duration::from_millis(240);
+/// The canvas flies to what is looked at alone.
+pub const FLY: Duration = Duration::from_millis(420);
 /// A window goes away.
 pub const CLOSE: Duration = Duration::from_millis(100);
 /// A new theme sweeps the header.

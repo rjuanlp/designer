@@ -17,10 +17,20 @@ use vello::{
     peniko::{self, Fill},
 };
 
-/// Visual constants of the canvas overlay, in target pixels.
+/// Covers everything but one node, to look at it alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Veil {
+    /// The node that is left uncovered.
+    pub node: NodeId,
+    /// Color that covers the rest.
+    pub color: designer_core::Color,
+}
+
 /// Canvas adornments in document coordinates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CanvasOverlay {
+    /// What dims the page around a node.
+    pub veil: Option<Veil>,
     /// Selected node.
     pub selection: Option<NodeId>,
     /// The other nodes selected with it.
@@ -466,6 +476,9 @@ fn locate(node: &Node, origin: (f64, f64), id: NodeId) -> Option<Rect> {
         .iter()
         .find_map(|child| locate(child, (bounds.x, bounds.y), id))
 }
+
+/// How far a veil reaches around its node, in target pixels.
+const VEIL_REACH: f64 = 60_000.0;
 
 /// Bounds of a node in page coordinates, whether or not it is visible.
 pub fn absolute_bounds(page: &Page, id: NodeId) -> Option<Rect> {
@@ -1076,6 +1089,33 @@ pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay
             top + bounds.height * view.scale,
         )
     };
+    if let Some(veil) = overlay.veil
+        && let Some(bounds) = absolute_bounds(page, veil.node)
+        && let Some(node) = page.node(veil.node)
+    {
+        let hole = screen_rect(bounds);
+        let everything = hole.inflate(VEIL_REACH, VEIL_REACH);
+        let mut path = everything.to_path(0.1);
+        let radius = match node.kind {
+            NodeKind::Frame { corner_radius, .. }
+            | NodeKind::Rectangle { corner_radius }
+            | NodeKind::Image { corner_radius, .. } => corner_radius * view.scale,
+            _ => 0.0,
+        };
+        if matches!(node.kind, NodeKind::Ellipse) {
+            path.extend(vello::kurbo::Ellipse::from_rect(hole).path_elements(0.1));
+        } else {
+            path.extend(hole.to_rounded_rect(radius).path_elements(0.1));
+        }
+        let color = veil.color;
+        scene.fill(
+            Fill::EvenOdd,
+            Affine::IDENTITY,
+            peniko::Color::from_rgba8(color.r, color.g, color.b, color.a),
+            None,
+            &path,
+        );
+    }
     let [r, g, b] = overlay_tokens::SELECTION;
     for bounds in overlay
         .selection

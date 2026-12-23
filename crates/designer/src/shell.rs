@@ -10,6 +10,7 @@ mod dialogs;
 mod effects_view;
 mod export_view;
 mod floating;
+mod focus_view;
 mod font_search;
 mod font_view;
 mod header;
@@ -346,6 +347,8 @@ pub struct Shell {
     /// Whether the properties of the page were asked for, with nothing
     /// selected.
     page_card: bool,
+    /// What is looked at alone, in the interface for that.
+    focused: focus_view::Focused,
     /// Drag adjustment of a numeric inspector field in progress.
     scrub: Option<inspector_view::Scrub>,
     /// Text being typed on the canvas.
@@ -644,6 +647,7 @@ impl Shell {
             interface_since: None,
             all_pages: false,
             page_card: false,
+            focused: focus_view::Focused::default(),
             pieces: pieces::Pieces::new(
                 preferences.preferences.open_panels.clone(),
                 preferences.preferences.mine.clone(),
@@ -1360,8 +1364,9 @@ impl Shell {
             self.redraw(cx);
             return;
         }
-        if self.drag.take().is_none() {
+        if self.drag.take().is_none() && !self.focus_out() {
             self.selection = None;
+            self.page_card = false;
         }
         self.preview = None;
         self.redraw(cx);
@@ -3261,6 +3266,7 @@ impl Shell {
             self.transform_overlay(&mut overlay);
         }
         self.text_overlay(&mut overlay);
+        overlay.veil = self.veil(page.background);
         let text_input = self
             .editing_text()
             .then(|| (cx.entity(), self.text_focus.clone()));
@@ -3331,6 +3337,9 @@ impl Shell {
         }
         if self.is_clear(mode) {
             return self.clear_space(window, palette, cx);
+        }
+        if self.is_focus(mode) {
+            return self.focus_space(window, palette, cx);
         }
         let (left, top, window_width, window_height) = self.free_area(window);
         let top = top + metrics::HEADER_HEIGHT;
@@ -3504,6 +3513,7 @@ impl Render for Shell {
             self.pieces_moving(),
             self.wheel_moving(),
             self.interface_moving(),
+            self.focus_moving(window),
         ];
         if moving.contains(&true) {
             window.request_animation_frame();

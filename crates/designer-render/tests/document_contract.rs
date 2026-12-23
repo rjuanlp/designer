@@ -385,6 +385,40 @@ fn text_and_image_render_to_pixels() {
     assert!(!changed(240, 100), "background changed");
 }
 
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn a_veil_covers_everything_but_its_node() {
+    let square = |id, x| {
+        node(
+            id,
+            NodeKind::Rectangle { corner_radius: 0.0 },
+            Rect::new(x, 20.0, 60.0, 60.0),
+            vec![],
+        )
+    };
+    let page = page(vec![square(1, 20.0), square(2, 120.0)]);
+    let drawn = |veil| {
+        let scene = page_scene(
+            &page,
+            ViewTransform::IDENTITY,
+            &designer_render::document::CanvasOverlay {
+                veil,
+                ..Default::default()
+            },
+        );
+        render_last(&[&scene])
+    };
+    let at = |pixels: &[u8], x: usize| pixels[(50 * 256 + x) * 4..(50 * 256 + x) * 4 + 3].to_vec();
+    let plain = drawn(None);
+    let veiled = drawn(Some(designer_render::document::Veil {
+        node: NodeId(1),
+        color: Color::rgb(255, 0, 0),
+    }));
+    assert_eq!(at(&veiled, 50), at(&plain, 50), "the node is covered");
+    assert_eq!(at(&veiled, 150), [255, 0, 0], "the other one is not");
+    assert_eq!(at(&veiled, 230), [255, 0, 0], "nor is what is empty");
+}
+
 /// The gray of a pixel painted by [`with_gpu`].
 fn gray(pixels: &[u8], x: usize, y: usize) -> u8 {
     pixels[(y * 256 + x) * 4]

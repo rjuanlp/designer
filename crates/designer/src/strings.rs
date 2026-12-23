@@ -2601,6 +2601,21 @@ pub fn back() -> &'static str {
 pub fn all_pages() -> &'static str {
     pick("Todas las páginas", "All pages")
 }
+pub fn focus_back() -> &'static str {
+    pick("Volver con Esc", "Esc goes back")
+}
+pub fn focus_hint() -> &'static str {
+    pick(
+        "Pulsa algo para verlo de cerca",
+        "Click something to see it closely",
+    )
+}
+pub fn properties() -> &'static str {
+    pick("Propiedades", "Properties")
+}
+pub fn time_range(from: u32, to: u32) -> String {
+    say!("{from} a {to} ms", "{from} to {to} ms")
+}
 /// Name of what is in a part of the wheel.
 pub fn wheel_item(item: designer_engine::preferences::WheelItem) -> &'static str {
     use designer_engine::preferences::WheelItem;
