@@ -80,7 +80,7 @@ pub(crate) const A11Y_LAYER_SEARCH: u64 = 3024;
 /// Shows only a kind of layer, in [`crate::layers::Kind::ALL`] order.
 pub(crate) const A11Y_LAYER_KIND_BASE: u64 = 3025;
 /// Last of them.
-pub(crate) const A11Y_LAYER_KIND_LAST: u64 = 3028;
+pub(crate) const A11Y_LAYER_KIND_LAST: u64 = 3029;
 
 /// Stable play identity.
 pub(crate) const A11Y_PLAY: u64 = 3021;
@@ -505,6 +505,9 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 let mut node = A11yNode::new(A11yRole::ListItem);
                 node.set_label(layer.name.clone());
                 node.set_level(depth + 1);
+                if let Some(mark) = layer.mark {
+                    node.set_description(strings::mark_name(mark));
+                }
                 node.set_selected(selection == Some(layer.id) || others.contains(&layer.id));
                 if !filter.is_on() && !layer.children.is_empty() {
                     let open = !folded.contains(&layer.id);

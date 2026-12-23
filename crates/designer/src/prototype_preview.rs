@@ -251,6 +251,7 @@ mod tests {
             name: "test".into(),
             background: Color::rgb(0, 0, 0),
             nodes: vec![SharedNode::from(Node {
+                mark: None,
                 stroke: None,
                 id: NodeId(1),
                 name: "target".into(),

@@ -296,6 +296,16 @@ pub enum Operation {
         /// New protection.
         locked: bool,
     },
+    /// Mark a layer with a color in the lists, or take the mark out.
+    SetMark {
+        /// Target page.
+        page: PageId,
+        /// Target node.
+        node: NodeId,
+        /// New mark, if any.
+        #[serde(default)]
+        mark: Option<crate::Mark>,
+    },
     /// Move within the current sibling list, clamping the destination.
     ReorderNode {
         /// Target page.
@@ -668,7 +678,7 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 56] = [
+    pub const NAMES: [&'static str; 57] = [
         "add_color_style",
         "add_preset",
         "update_preset",
@@ -694,6 +704,7 @@ impl Operation {
         "set_corner_radius",
         "set_visible",
         "set_locked",
+        "set_mark",
         "reorder_node",
         "move_node",
         "group_nodes",
@@ -1251,6 +1262,10 @@ impl Document {
                 self.node_mut(*page, *node)?.locked = *locked;
                 affected.push(*node);
             }
+            Operation::SetMark { page, node, mark } => {
+                self.node_mut(*page, *node)?.mark = *mark;
+                affected.push(*node);
+            }
             Operation::ReorderNode { page, node, index } => {
                 let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
                 if !reorder(&mut page.nodes, *node, *index) {
@@ -1300,6 +1315,7 @@ impl Document {
                     visible: true,
                     locked: false,
                     rotation: 0.0,
+                    mark: None,
                     styles: Default::default(),
                     component: None,
                     layout: Default::default(),
@@ -2016,6 +2032,7 @@ impl Document {
                     visible: true,
                     locked: false,
                     rotation: 0.0,
+                    mark: None,
                     styles: Default::default(),
                     layout: crate::NodeLayout {
                         auto: source.layout.auto,
@@ -2151,6 +2168,7 @@ impl Document {
                             visible: true,
                             locked: false,
                             rotation: 0.0,
+                            mark: None,
                             styles: Default::default(),
                             layout: crate::NodeLayout {
                                 auto: Some(crate::AutoLayout {
@@ -2362,6 +2380,7 @@ impl Operation {
         "set_corner_radius",
         "set_visible",
         "set_locked",
+        "set_mark",
         "reorder_node",
         "set_clips_content",
         "set_stroke",
@@ -2443,6 +2462,7 @@ impl Operation {
             Self::SetCornerRadius { .. } => "set_corner_radius",
             Self::SetVisible { .. } => "set_visible",
             Self::SetLocked { .. } => "set_locked",
+            Self::SetMark { .. } => "set_mark",
             Self::ReorderNode { .. } => "reorder_node",
             Self::SetClipsContent { .. } => "set_clips_content",
             Self::AddNode { .. } => Self::DISCRIMINATORS[0],
@@ -3205,6 +3225,11 @@ mod tests {
                 page: PAGE,
                 node: NodeId(1),
                 locked: true,
+            },
+            Operation::SetMark {
+                page: PAGE,
+                node: NodeId(1),
+                mark: Some(crate::Mark::Green),
             },
             Operation::ReorderNode {
                 page: PAGE,

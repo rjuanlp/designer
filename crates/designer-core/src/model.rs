@@ -469,6 +469,9 @@ pub struct Node {
     pub visible: bool,
     /// Locked nodes will not be editable from the canvas.
     pub locked: bool,
+    /// Color that marks the layer in the lists. What it holds does not take it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Mark>,
     /// Auto layout, constraints and auto layout child settings.
     #[serde(default, skip_serializing_if = "crate::NodeLayout::is_default")]
     pub layout: crate::NodeLayout,
@@ -480,6 +483,45 @@ pub struct Node {
     pub styles: crate::StyleRefs,
     /// Children, painted in order (later children on top).
     pub children: Vec<SharedNode>,
+}
+
+/// A color that marks a layer in the lists, to find it. It is never drawn on
+/// the canvas nor exported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mark {
+    /// Pink.
+    Pink,
+    /// Yellow.
+    Yellow,
+    /// Green.
+    Green,
+    /// Blue.
+    Blue,
+    /// Purple.
+    Purple,
+}
+
+impl Mark {
+    /// All of them, in the order they are offered.
+    pub const ALL: [Self; 5] = [
+        Self::Pink,
+        Self::Yellow,
+        Self::Green,
+        Self::Blue,
+        Self::Purple,
+    ];
+
+    /// How it looks, the same over light and dark.
+    pub const fn color(self) -> Color {
+        match self {
+            Self::Pink => Color::rgb(0xff, 0x7a, 0xa8),
+            Self::Yellow => Color::rgb(0xff, 0xc4, 0x5e),
+            Self::Green => Color::rgb(0x5f, 0xd3, 0xa6),
+            Self::Blue => Color::rgb(0x6d, 0xb7, 0xff),
+            Self::Purple => Color::rgb(0xb7, 0x9b, 0xff),
+        }
+    }
 }
 
 /// A page with its own canvas background and top-level nodes.
@@ -1210,6 +1252,7 @@ mod tests {
             visible: true,
             locked: false,
             rotation: 0.0,
+            mark: None,
             styles: Default::default(),
             component: None,
             layout: Default::default(),

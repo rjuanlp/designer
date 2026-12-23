@@ -221,6 +221,7 @@ pub(crate) fn group(
             visible: true,
             locked: false,
             rotation: 0.0,
+            mark: None,
             styles: Default::default(),
             layout: Default::default(),
             component: None,

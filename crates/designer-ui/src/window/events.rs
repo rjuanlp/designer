@@ -193,12 +193,23 @@ impl Window {
             self.next.keys[node].keys.down.push(listener);
         }
     }
+    /// Take who hears the keys while they do. Where each one is stays, so that
+    /// they can ask what has the focus.
+    fn lend_keys(&mut self) -> Vec<KeyNode> {
+        let places = self.shown.keys.iter().map(|node| KeyNode {
+            parent: node.parent,
+            focus: node.focus,
+            keys: Keys::default(),
+        });
+        let places = places.collect();
+        std::mem::replace(&mut self.shown.keys, places)
+    }
     /// Send a key from the focus out. Whatever nobody takes is written.
     pub(crate) fn dispatch_key(&mut self, event: &KeyDownEvent, cx: &mut App) {
         if self.prompt.is_some() {
             return self.prompt_key(&event.keystroke.key, event.keystroke.modifiers.shift);
         }
-        let nodes = std::mem::take(&mut self.shown.keys);
+        let nodes = self.lend_keys();
         let path = path(&nodes, self.focus);
         let handled = self.dispatch_actions(event, &nodes, &path, cx);
         if !handled {
@@ -243,7 +254,7 @@ impl Window {
         false
     }
     pub(crate) fn dispatch_key_up(&mut self, event: &KeyUpEvent, cx: &mut App) {
-        let nodes = std::mem::take(&mut self.shown.keys);
+        let nodes = self.lend_keys();
         cx.propagate = true;
         for at in path(&nodes, self.focus) {
             for listener in &nodes[at].keys.up {

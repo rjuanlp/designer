@@ -374,6 +374,8 @@ mod app {
                     KeyBinding::new("ctrl-g", shell::GroupSelection, context),
                     KeyBinding::new("ctrl-shift-g", shell::UngroupSelection, context),
                     KeyBinding::new("f2", shell::RenameLayer, context),
+                    KeyBinding::new("shift-f10", shell::OpenLayerMenu, Some("LayerTree")),
+                    KeyBinding::new("contextmenu", shell::OpenLayerMenu, Some("LayerTree")),
                     KeyBinding::new("left", shell::FoldLayer, Some("LayerTree")),
                     KeyBinding::new("right", shell::UnfoldLayer, Some("LayerTree")),
                 ]);

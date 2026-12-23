@@ -63,6 +63,9 @@ the page; `index` is the place in paint order once the node has left its old one
 the topmost one, and `ungroup_node` (`page`, `node`) replaces a group or a plain
 frame with what it holds. A group is refitted when its direct children change,
 and `set_bounds` with another size stretches its children.
+`set_mark` (`page`, `node`, optional `mark`) marks a node with a color in the lists:
+`pink`, `yellow`, `green`, `blue` or `purple`. Without `mark` it takes the mark out. It
+changes nothing of the design.
 `set_rotation` (`page`, `node`, `rotation`) turns a node, with what it holds, by
 degrees clockwise around the center of its bounds. The bounds are those it has
 before turning, and an auto layout gives it the room it takes once turned.

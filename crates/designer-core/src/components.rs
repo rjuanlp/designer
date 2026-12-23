@@ -295,6 +295,8 @@ impl Builder<'_> {
                 id
             }
         };
+        // A mark is of each layer: it is not taken from the main component.
+        node.mark = previous.as_ref().and_then(|previous| previous.mark);
         if let Some(previous) = &previous {
             for property in &overridden {
                 copy_property(previous, &mut node, *property);

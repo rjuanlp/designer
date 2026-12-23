@@ -25,7 +25,7 @@ What works today:
 - **Drawing:** frames, rectangles, ellipses, pen paths with editable anchors
   and handles, strokes, linear, radial, angular and custom gradients, shadows
   and blurs, turning, aligning and spacing several layers, zoom and pan, undo and redo.
-  The layers are found by their name or by their kind.
+  The layers are found by their name or by their kind, and marked with colors.
 - **Text and images:** system fonts, optional online catalogs, Google Fonts and
   Fontsource, whose fonts are embedded in the document, and PNG/JPEG images.
 - **Layout:** pages, auto layout and resize constraints.

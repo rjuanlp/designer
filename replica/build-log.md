@@ -1539,3 +1539,38 @@ Not tried: a real screen reader, the filters in a narrow window, and motion turn
 is no new motion).
 
 `verify.ps1 -Gpu`: exit 0, 533 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: panels and tree, step 2: color marks
+
+By Claude, from page 2 of the drawing, second screen (sizes by MCP). `Node.mark`, schema 12.
+
+- Tests: the mark in one layer and not in what it holds, taken out, in a locked layer, in
+  copies, and in instances (their own, kept when the main component changes); saved and
+  read; a file of schema 11 without marks; the filter.
+- By hand, simulated input in windows off the screen, dark and light, Spanish and English:
+  one layer and four at once, one undo for the four, changing the color, the filter, the
+  duplicate, dragging a marked layer, save and read again by MCP. A page draws the same
+  bytes before and after marking.
+- Twelve files saved by other builds, of schemas 7, 8, 9 and 10, open. Those of 1 to 6 are
+  only in tests with made-up documents: real ones come with the guarantee of the alpha.
+- 10,000 layers, release, five runs of each: mean interval 20.1 to 20.6 ms before (20.3 on
+  average) and 20.3 to 21.0 ms now (20.7). The ranges overlap and nothing that draws the
+  canvas changed, but the difference of 0.4 ms is not explained. The panels take the same,
+  0.5 ms.
+
+Found with it, and corrected in the engine: while a key was being answered nobody could
+ask whether the focus was inside something (`contains_focused` was always false), so the
+Tab key did not stay inside the windows over the workspace. It has a test. The menu now
+takes the keyboard: before, the arrows moved the tree behind it.
+
+Differences with the drawing:
+
+- The colors are the first thing of the menu that a layer already had, as wide as it is,
+  not a card of their own. «Quitar» is there only when some selected layer has a mark.
+- The same menu opens from the canvas, so the colors are there too.
+- The layer being dragged has its icon, its bold name and the accent border, as drawn, but
+  it is as wide as its name, and the row stays in its place until it is dropped.
+
+Not tried: a real screen reader, which is told the name of the color.
+
+`verify.ps1 -Gpu`: exit 0, 539 passed, 0 failed, 16 ignored.

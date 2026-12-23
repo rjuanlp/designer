@@ -290,15 +290,49 @@ impl Shell {
             })
     }
 
+    /// The filter of the marked layers. Its dots keep their colors, so it is
+    /// lit in a quieter way than the others.
+    fn marked_filter(
+        &self,
+        active: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let dots = [(5.0, 7.0), (11.0, 12.0), (17.0, 7.0)];
+        let dots = dots.into_iter().zip(designer_core::Mark::ALL);
+        control(("layer-filter", Kind::Marked as u64), palette, false)
+            .ml(px(metrics::SPACE_XS))
+            .w(px(BUTTON.0))
+            .px(px(0.0))
+            .when(active, |this| {
+                this.bg(rgb(palette.selected_soft))
+                    .border_color(rgb(palette.accent))
+            })
+            .children(dots.map(|((left, top), mark)| {
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .size(px(8.0))
+                    .rounded_full()
+                    .bg(rgb(marks::ink(mark)))
+            }))
+            .tooltip(tooltip(strings::only_kind(Kind::Marked), palette))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_layer_kind(Kind::Marked, cx)))
+    }
+
     fn layer_filters(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let on = self.layer_search.filter.kind;
         let kinds = Kind::ALL.map(|kind| {
             let active = on == Some(kind);
+            if kind == Kind::Marked {
+                return self.marked_filter(active, palette, cx);
+            }
             let icon = match kind {
                 Kind::Frame => Icon::Frame,
                 Kind::Text => Icon::Text,
                 Kind::Picture => Icon::ImageFill,
-                Kind::Component => Icon::Component,
+                Kind::Component | Kind::Marked => Icon::Component,
             };
             let ink = if active {
                 palette.selected_text

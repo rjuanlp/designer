@@ -1,10 +1,10 @@
-# DSG format — schema 11
+# DSG format — schema 12
 
 A `.dsg` file is a ZIP archive with:
 
 | Entry | Content |
 | --- | --- |
-| `manifest.json` | `format: "designer-dsg"`, `schema_version: 11` and a generator string. |
+| `manifest.json` | `format: "designer-dsg"`, `schema_version: 12` and a generator string. |
 | `document.json` | The document in UTF-8. Identifiers survive save and open. |
 | `assets/<sha256>.png`, `.jpg` | Images used by the document. |
 | `fonts/<sha256>.ttf`, `.otf` | Embedded fonts used by the document. |
@@ -12,10 +12,25 @@ A `.dsg` file is a ZIP archive with:
 Details are in [text and images](text-images-format.md),
 [layout](layout-format.md) and [components and styles](components-format.md).
 
-Writes always use schema 11. Versions 1 to 10 remain readable; missing fields
+Writes always use schema 12. Versions 1 to 11 remain readable; missing fields
 take defaults that keep older documents looking the same. A newer schema is
 refused. **The format is not frozen**: until it is, a new version may write
 files that older builds cannot open. Do not use simultaneous writers.
+
+## Color marks (schema 12)
+
+A layer has an optional `mark`: `pink`, `yellow`, `green`, `blue` or `purple`. It is left
+out when there is none. It colors the layer in the lists, to find it, and changes nothing
+of what is drawn or exported. The layers inside do not take it, and neither do the
+instances of a main component: each layer has its own.
+
+| Mark | Color |
+| --- | --- |
+| `pink` | `#FF7AA8` |
+| `yellow` | `#FFC45E` |
+| `green` | `#5FD3A6` |
+| `blue` | `#6DB7FF` |
+| `purple` | `#B79BFF` |
 
 ## Turned layers (schema 11)
 

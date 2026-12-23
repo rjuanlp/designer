@@ -45,10 +45,18 @@ pub(crate) enum Kind {
     Text,
     Picture,
     Component,
+    /// Any of them, with a color mark.
+    Marked,
 }
 
 impl Kind {
-    pub(crate) const ALL: [Self; 4] = [Self::Frame, Self::Text, Self::Picture, Self::Component];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Frame,
+        Self::Text,
+        Self::Picture,
+        Self::Component,
+        Self::Marked,
+    ];
 
     fn has(self, node: &Node) -> bool {
         // An override is a layer of an instance like any other.
@@ -57,6 +65,7 @@ impl Kind {
             Some(ComponentRole::Main { .. } | ComponentRole::Set | ComponentRole::Instance { .. })
         );
         match self {
+            Self::Marked => node.mark.is_some(),
             Self::Component => component,
             Self::Frame => !component && matches!(node.kind, NodeKind::Frame { .. }),
             Self::Text => !component && matches!(node.kind, NodeKind::Text { .. }),
@@ -857,6 +866,19 @@ mod tests {
         };
         assert_eq!(told(&frames("")), [(1, 0)]);
         assert_eq!(told(&frames("pan")), [(1, 0)]);
+        let mark = Operation::SetMark {
+            page: PAGE,
+            node: NodeId(3),
+            mark: Some(designer_core::Mark::Blue),
+        };
+        let marked = document.transact(&[mark]).expect("valid").0;
+        let only = Filter {
+            kind: Some(Kind::Marked),
+            ..Filter::default()
+        };
+        let found = listed(&marked.pages[0].nodes, &folded, &only);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].node.id, NodeId(3));
         assert!(told(&frames("boton")).is_empty());
     }
 

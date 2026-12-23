@@ -91,6 +91,7 @@ fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<SharedNode>) -> Sha
         visible: true,
         locked: false,
         rotation: 0.0,
+        mark: None,
         styles: Default::default(),
         component: None,
         layout: Default::default(),

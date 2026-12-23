@@ -610,10 +610,13 @@ impl Shell {
             .as_ref()
             .filter(|drag| drag.moved && drag.moves)?;
         let count = self.selected_nodes().len();
+        let node = self.current_page()?.node(drag.from)?;
+        let icon = layer_icon(node);
+        let ink = node.mark.map_or(palette.text_muted, marks::ink);
         let label = if count > 1 {
             strings::layers_moving(count)
         } else {
-            self.current_page()?.node(drag.from)?.name.clone()
+            node.name.clone()
         };
         Some(
             div()
@@ -621,16 +624,19 @@ impl Shell {
                 .left(drag.pointer.x + px(metrics::SPACE_M))
                 .top(drag.pointer.y + px(metrics::SPACE_S))
                 .max_w(px(MENU_WIDTH))
-                .truncate()
                 .px(px(metrics::SPACE_S))
                 .py(px(metrics::SPACE_XS))
                 .rounded(px(metrics::RADIUS))
                 .border_1()
-                .border_color(rgb(palette.border))
+                .border_color(rgb(palette.accent))
                 .bg(rgb(palette.raised))
-                .text_size(px(metrics::TEXT_S))
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .shadow(vec![raised_shadow(palette, 0.5)])
-                .child(label),
+                .flex()
+                .items_center()
+                .gap(px(metrics::SPACE_S))
+                .child(icon_image(icon, ink))
+                .child(div().min_w_0().truncate().child(label)),
         )
     }
 
@@ -675,11 +681,12 @@ impl Shell {
                 )
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         if !this.selected_nodes().contains(&id) {
                             this.select_layer(id, cx);
                         }
                         this.layer_menu = Some(event.position);
+                        window.focus(&this.menu_focus);
                         cx.stop_propagation();
                         cx.notify();
                     }),
@@ -751,7 +758,7 @@ impl Shell {
                 .is_some_and(|page| !layers::order(page, &self.selected_set(), to).is_empty())
     }
 
-    fn apply_to_selection(&mut self, operations: &[Operation], cx: &mut Context<Self>) {
+    pub(super) fn apply_to_selection(&mut self, operations: &[Operation], cx: &mut Context<Self>) {
         if operations.is_empty() {
             return;
         }
@@ -1150,12 +1157,26 @@ impl Shell {
                 group.into_iter().map(item).collect()
             })
             .collect();
-        Some(self.popup_menu(at, groups, window, palette, cx))
+        let marks = self.marks_card(palette, cx);
+        Some(self.popup_menu_with(marks, at, groups, window, palette, cx))
     }
 
     /// A menu at a point of the window.
     pub(super) fn popup_menu(
         &self,
+        at: Point<Pixels>,
+        groups: Vec<Vec<MenuItem>>,
+        window: &Window,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.popup_menu_with(None, at, groups, window, palette, cx)
+    }
+
+    /// The same, with something else over the commands and its height.
+    fn popup_menu_with(
+        &self,
+        top: Option<(Div, f32)>,
         at: Point<Pixels>,
         mut groups: Vec<Vec<MenuItem>>,
         window: &Window,
@@ -1168,13 +1189,16 @@ impl Shell {
         let height = items as f32 * metrics::ROW_HEIGHT
             + groups.len().saturating_sub(1) as f32 * gap
             + metrics::SPACE_S
-            + 2.0;
+            + 2.0
+            + top.as_ref().map_or(0.0, |(_, height)| height + gap);
         let room = window.viewport_size();
         let place = |at: Pixels, size: f32, room: Pixels| {
             let most = f32::from(room) - size - metrics::SPACE_XS;
             px(f32::from(at).min(most).max(metrics::SPACE_XS))
         };
         let mut menu = div()
+            // Its commands can have the names of buttons that are behind.
+            .id("popup-menu")
             .absolute()
             .left(place(at.x, MENU_WIDTH, room.width))
             .top(place(at.y, height, room.height))
@@ -1188,8 +1212,10 @@ impl Shell {
             .border_color(rgb(palette.border))
             .bg(rgb(palette.raised))
             .shadow(vec![raised_shadow(palette, 1.5)]);
+        let over = top.is_some();
+        menu = menu.children(top.map(|(card, _)| card));
         for (index, group) in groups.into_iter().enumerate() {
-            if index > 0 {
+            if index > 0 || over {
                 menu = menu.child(
                     div()
                         .flex_none()
@@ -1215,7 +1241,10 @@ impl Shell {
             }));
         }
         let close =
-            |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+            |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
+                if this.layer_menu.is_some() && this.menu_focus.contains_focused(window, cx) {
+                    this.focus_selected_row(window, cx);
+                }
                 this.layer_menu = None;
                 this.page_menu = None;
                 this.projects.menu = None;
@@ -1229,7 +1258,17 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, cx.listener(close))
             .on_mouse_down(MouseButton::Right, cx.listener(close))
             .child(
-                menu.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                menu.track_focus(&self.menu_focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        let step = match event.keystroke.key.as_str() {
+                            "down" | "right" => Window::focus_next,
+                            "up" | "left" => Window::focus_prev,
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        this.step_inside(&this.menu_focus, step, window, cx);
+                    }))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
             )
             .into_any_element()

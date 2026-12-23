@@ -2692,6 +2692,7 @@ pub fn step_name(operation: &str) -> &'static str {
         "set_text_style" => pick("Cambiar letra", "Change type"),
         "set_visible" => pick("Mostrar u ocultar", "Show or hide"),
         "set_locked" => pick("Bloquear o desbloquear", "Lock or unlock"),
+        "set_mark" => pick("Marcar con color", "Mark with a color"),
         "set_clips_content" => pick("Recortar contenido", "Clip content"),
         "set_layout" => pick("Cambiar autodiseño", "Change layout"),
         "group_nodes" => pick("Agrupar", "Group"),
@@ -2808,6 +2809,22 @@ pub fn closed_without_reason() -> &'static str {
 pub fn search_page() -> &'static str {
     pick("Buscar página", "Find a page")
 }
+pub fn layer_color() -> &'static str {
+    pick("Color de la capa", "Layer color")
+}
+pub fn remove_mark() -> &'static str {
+    pick("Quitar", "Remove")
+}
+pub fn mark_name(mark: designer_core::Mark) -> &'static str {
+    use designer_core::Mark;
+    match mark {
+        Mark::Pink => pick("Rosa", "Pink"),
+        Mark::Yellow => pick("Amarillo", "Yellow"),
+        Mark::Green => pick("Verde", "Green"),
+        Mark::Blue => pick("Azul", "Blue"),
+        Mark::Purple => pick("Morado", "Purple"),
+    }
+}
 pub fn search_layers() -> &'static str {
     pick("Buscar capas", "Find layers")
 }
@@ -2824,6 +2841,10 @@ pub fn only_kind(kind: crate::layers::Kind) -> &'static str {
         Kind::Text => pick("Solo los textos", "Only texts"),
         Kind::Picture => pick("Solo las imágenes", "Only images"),
         Kind::Component => pick("Solo los componentes", "Only components"),
+        Kind::Marked => pick(
+            "Solo las marcadas con color",
+            "Only those marked with a color",
+        ),
     }
 }
 pub fn no_page_found() -> &'static str {

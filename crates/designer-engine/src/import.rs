@@ -1024,6 +1024,7 @@ impl ImportContext {
             children.insert(
                 0,
                 SharedNode::from(Node {
+                    mark: None,
                     id: picture,
                     name: pick("Imagen de fondo", "Background picture").to_owned(),
                     kind,
@@ -1050,6 +1051,7 @@ impl ImportContext {
         }
         let group = matches!(kind, NodeKind::Group);
         Ok(Node {
+            mark: None,
             stroke: stroke.filter(|_| !group),
             id,
             name,

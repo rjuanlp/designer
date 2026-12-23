@@ -395,3 +395,24 @@ fn a_view_that_leaves_the_window_no_longer_draws_it() {
     window.draw(&mut app);
     assert!(!change(&mut app, &mut window));
 }
+
+#[test]
+fn a_key_can_ask_where_the_focus_is() {
+    let (mut app, log) = (app(), Log::default());
+    let [outside, inside] = [app.focus_handle(), app.focus_handle()];
+    let (seen, around, within) = (log.clone(), outside.clone(), inside.clone());
+    let mut window = open(&mut app, move |_, _| {
+        let (seen, holder) = (seen.clone(), around.clone());
+        div()
+            .track_focus(&around)
+            .on_key_down(move |_, window, cx| {
+                let known = holder.contains_focused(window, cx);
+                write(&seen, if known { "inside" } else { "nowhere" });
+            })
+            .child(div().track_focus(&within))
+    });
+    window.focus(&inside);
+    window.draw(&mut app);
+    press(&mut window, &mut app, "a");
+    assert_eq!(log.take(), ["inside"]);
+}

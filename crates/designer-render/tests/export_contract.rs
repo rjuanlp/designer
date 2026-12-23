@@ -38,6 +38,7 @@ impl Board {
             visible: true,
             locked: false,
             rotation: 0.0,
+            mark: None,
             layout: Default::default(),
             component: None,
             styles: Default::default(),

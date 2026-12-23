@@ -22,6 +22,7 @@ mod import_view;
 mod inspector_view;
 mod layer_search;
 mod library_view;
+mod marks;
 mod pages_view;
 mod panels;
 mod path_view;
@@ -169,6 +170,8 @@ actions!(
         FoldLayer,
         /// Unfold the selected layer in the tree.
         UnfoldLayer,
+        /// Open the menu of the selected layer beside its row.
+        OpenLayerMenu,
         /// Cancel the current drag, or clear the selection.
         Cancel
     ]
@@ -485,6 +488,8 @@ pub struct Shell {
     )>,
     /// Where the layer menu is open, in window coordinates.
     layer_menu: Option<Point<Pixels>>,
+    /// The focus of a menu opened with the keyboard.
+    menu_focus: FocusHandle,
     screen: Screen,
     /// No document is open: only the documents window is offered.
     home: bool,
@@ -758,6 +763,7 @@ impl Shell {
             page_menu: None,
             canvas_field: None,
             layer_menu: None,
+            menu_focus: cx.focus_handle(),
             screen,
             home,
             dialog,
@@ -1393,6 +1399,9 @@ impl Shell {
     }
 
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layer_menu.is_some() && self.menu_focus.contains_focused(window, cx) {
+            self.focus_selected_row(window, cx);
+        }
         if std::mem::take(&mut self.file_menu)
             || self.layer_menu.take().is_some()
             || self.page_menu.take().is_some()
@@ -2722,22 +2731,33 @@ impl Shell {
         self.step_focus(Window::focus_prev, window, cx);
     }
 
-    /// Move the focus one control; it stays inside an open window.
-    fn step_focus(&self, step: fn(&mut Window), window: &mut Window, cx: &mut Context<Self>) {
-        step(window);
-        if self.dialog.is_none() {
-            return;
-        }
+    /// Move the focus one control without leaving what this one holds.
+    fn step_inside(
+        &self,
+        inside: &FocusHandle,
+        step: fn(&mut Window),
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) {
         // More controls than any workspace builds.
         for _ in 0..1000 {
-            if self.dialog_focus.contains_focused(window, cx)
-                && !self.dialog_focus.is_focused(window)
-            {
+            step(window);
+            if inside.contains_focused(window, cx) && !inside.is_focused(window) {
                 return;
             }
-            step(window);
         }
-        window.focus(&self.dialog_focus);
+        window.focus(inside);
+    }
+
+    /// Move the focus one control; it stays inside an open window.
+    fn step_focus(&self, step: fn(&mut Window), window: &mut Window, cx: &mut Context<Self>) {
+        if self.layer_menu.is_some() && self.menu_focus.contains_focused(window, cx) {
+            return self.step_inside(&self.menu_focus, step, window, cx);
+        }
+        if self.dialog.is_some() {
+            return self.step_inside(&self.dialog_focus, step, window, cx);
+        }
+        step(window);
     }
 }
 
@@ -3106,6 +3126,7 @@ impl Shell {
             .key_context("VerticalList LayerTree")
             .on_action(cx.listener(Self::fold_selected))
             .on_action(cx.listener(Self::unfold_selected))
+            .on_action(cx.listener(Self::open_layer_menu))
             .track_focus(&self.layers_focus)
             .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, window, cx| {
                 // The focused row may scroll out and stop being
@@ -3164,6 +3185,7 @@ impl Shell {
             .when(!node.visible && !selected, |this| {
                 this.text_color(rgb(palette.text_muted))
             })
+            .children(node.mark.map(marks::line))
             .child(self.fold_toggle(node, palette, cx))
             .child(
                 // Dragging the name moves the layer; dragging the empty
@@ -3175,7 +3197,13 @@ impl Shell {
                     .h_full()
                     .min_w_0()
                     .gap(px(metrics::SPACE_XS))
-                    .child(icon_image(layer_icon(node), palette.text_muted).flex_none())
+                    .child(
+                        icon_image(
+                            layer_icon(node),
+                            node.mark.map_or(palette.text_muted, marks::ink),
+                        )
+                        .flex_none(),
+                    )
                     // `min_w_0` lets a long name shrink and end in an
                     // ellipsis instead of pushing the toggles out.
                     .child(self.layer_name(node, palette))

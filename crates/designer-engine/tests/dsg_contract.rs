@@ -109,6 +109,23 @@ fn a_turned_layer_survives_and_needs_schema_11() {
 }
 
 #[test]
+fn a_mark_survives_and_a_file_of_the_version_before_has_none() {
+    let mut document = designer_core::sample_document();
+    document.pages[0].nodes[0].mark = Some(designer_core::Mark::Green);
+    let bytes = dsg::to_bytes(&document).unwrap();
+    assert_eq!(dsg::from_bytes(&bytes).unwrap(), document);
+    let json = serde_json::to_string(&sample_document()).unwrap();
+    let before = archive(&[
+        (
+            "manifest.json",
+            br#"{"format":"designer-dsg","schema_version":11}"#,
+        ),
+        ("document.json", json.as_bytes()),
+    ]);
+    assert_eq!(dsg::from_bytes(&before).unwrap(), sample_document());
+}
+
+#[test]
 fn writer_marks_the_schema_with_the_current_version() {
     let bytes = dsg::to_bytes(&sample_document()).expect("writes");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("archive");
@@ -119,7 +136,7 @@ fn writer_marks_the_schema_with_the_current_version() {
         .read_to_string(&mut manifest)
         .expect("manifest text");
     let manifest: serde_json::Value = serde_json::from_str(&manifest).expect("manifest json");
-    assert_eq!(manifest["schema_version"], 11);
+    assert_eq!(manifest["schema_version"], 12);
 }
 
 #[test]
@@ -270,13 +287,13 @@ fn damaged_and_foreign_files_are_refused() {
     let future = archive(&[
         (
             "manifest.json",
-            br#"{"format":"designer-dsg","schema_version":12}"#,
+            br#"{"format":"designer-dsg","schema_version":13}"#,
         ),
         ("document.json", &good),
     ]);
     assert!(matches!(
         dsg::from_bytes(&future),
-        Err(DsgError::UnsupportedVersion(12))
+        Err(DsgError::UnsupportedVersion(13))
     ));
 }
 
@@ -371,7 +388,7 @@ fn version_four_defaults_strokes_and_writes_the_current_version() {
         .unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&manifest).unwrap()["schema_version"],
-        11
+        12
     );
 }
 

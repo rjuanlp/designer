@@ -60,7 +60,7 @@ follows after it, in the order of the list.
 app before each step.
 
 1. Search and filters in the tree, which need nothing else. **Done.**
-2. Color marks of layers, which change the `.dsg` format.
+2. Color marks of layers, which change the `.dsg` format. **Done.**
 3. One base for every panel: its tab, its size and its place.
 4. At hand: move, join in tabs and resize.
 5. Save arrangements, one for each mode, and go back to the original.

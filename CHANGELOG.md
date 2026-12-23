@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Find layers in the tree by a part of their name, with or without accents, or by their
+  kind: frames, texts, images and components.
+- Mark layers with one of five colors from their menu, and see only the marked ones. The
+  marks are saved with the document and change nothing of the design. Files saved with
+  this version cannot be opened by an older one.
+- The menu of a layer also opens with Shift+F10 or the menu key, and the arrows go
+  through it.
+- MCP: `set_mark`.
 - Turn layers. Drag from just outside a corner: a dial shows how far, it stops at
   whole degrees and easily at eighths of a turn. Shift goes by 15° and Ctrl by
   tenths. Type the angle in the properties, or give a quarter turn with its two
