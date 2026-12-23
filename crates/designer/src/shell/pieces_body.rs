@@ -325,6 +325,15 @@ fn saved_operations(
     operations
 }
 
+/// The layers that change when something is dropped on one: all the selected
+/// ones if it is one of them or, with several, if it is inside one of them.
+fn dropped_on(nodes: &[SharedNode], selected: &[NodeId], hit: NodeId) -> Vec<NodeId> {
+    let holders = || crate::layers::ancestors(nodes, hit);
+    let theirs = selected.contains(&hit)
+        || (selected.len() > 1 && holders().iter().any(|id| selected.contains(id)));
+    if theirs { selected.to_vec() } else { vec![hit] }
+}
+
 /// A page with one layer that looks this way, to draw it.
 fn sample_page(look: &Look) -> Option<Page> {
     let mut document = Document::empty("");
@@ -561,10 +570,9 @@ impl Shell {
             .pointer(carry.at)
             .filter(|_| self.over_canvas(carry.at))
             .and_then(|point| hit_test(page?, point.0, point.1));
-        match hit {
-            Some(id) if self.selected_nodes().contains(&id) => self.selected_nodes(),
-            Some(id) => vec![id],
-            None => Vec::new(),
+        match (page, hit) {
+            (Some(page), Some(id)) => dropped_on(&page.nodes, &self.selected_nodes(), id),
+            _ => Vec::new(),
         }
     }
 
@@ -664,6 +672,10 @@ impl Shell {
             _ => false,
         };
         let same_place = preset && self.preview.is_some();
+        let many = match &carry.item {
+            Item::Saved(_) if self.preview.is_some() => self.carry_targets(carry).len(),
+            _ => 0,
+        };
         Some(
             div()
                 .absolute()
@@ -689,6 +701,16 @@ impl Shell {
                     strings::same_place_and_size().to_owned()
                 } else {
                     name
+                })
+                .when(many > 1, |this| {
+                    this.child(
+                        div()
+                            .px(px(6.0))
+                            .rounded(px(metrics::RADIUS_FIELD))
+                            .bg(rgb(palette.selected))
+                            .text_color(rgb(palette.selected_text))
+                            .child(strings::layers_count(many)),
+                    )
                 })
                 .into_any_element(),
         )
@@ -2356,5 +2378,24 @@ mod tests {
             assert!(frame.x < rect.x && frame.y < rect.y);
             assert!(frame.x + frame.width > 110.0 && frame.y + frame.height > 70.0);
         }
+    }
+
+    #[test]
+    fn dropping_inside_the_selection_changes_all_of_it() {
+        let document = designer_core::sample_document();
+        let nodes = &document.pages[0].nodes;
+        let holder = (nodes.iter()).find(|node| node.children.len() > 1);
+        let holder = holder.expect("a frame with layers");
+        let (inside, other) = (holder.children[0].id, holder.children[1].id);
+        let far = (nodes.iter())
+            .find(|node| node.id != holder.id)
+            .expect("another")
+            .id;
+        let both = [holder.id, far];
+        assert_eq!(dropped_on(nodes, &both, far), both);
+        assert_eq!(dropped_on(nodes, &both, inside), both);
+        // Out of the selection, or inside the only one, just that layer.
+        assert_eq!(dropped_on(nodes, &[inside, far], other), [other]);
+        assert_eq!(dropped_on(nodes, &[holder.id], inside), [inside]);
     }
 }

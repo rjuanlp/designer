@@ -16,7 +16,7 @@ const CLOSEST: f64 = 12.0;
 /// How much of the rest is covered.
 const DIM: f32 = 0.8;
 /// Height of the path at the top.
-const PATH: f32 = 40.0;
+pub(super) const PATH: f32 = 40.0;
 /// Size of a note, and what is left between two.
 const NOTE: (f32, f32) = (132.0, 44.0);
 const NOTE_GAP: f32 = 14.0;
@@ -603,6 +603,12 @@ impl Shell {
             .items_center()
             .size_full()
             .px(px(metrics::SPACE_S))
+            .child(
+                self.all_pages_button("focus-pages", palette, cx)
+                    .h(px(metrics::ROW_HEIGHT))
+                    .px(px(metrics::SPACE_S))
+                    .mr(px(metrics::SPACE_S)),
+            )
             .child(
                 div()
                     .flex()

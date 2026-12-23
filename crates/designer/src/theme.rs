@@ -768,7 +768,7 @@ pub mod metrics {
     /// Free space between the canvas edge and what floats over it.
     pub const FLOAT_MARGIN: f32 = 16.0;
     /// Height of the page list.
-    pub const PAGES_HEIGHT: f32 = 96.0;
+    pub const PAGES_HEIGHT: f32 = 120.0;
     /// Width of the layers panel.
     pub const LAYERS_WIDTH: f32 = 248.0;
     /// Width of the inspector panel.
@@ -777,6 +777,8 @@ pub mod metrics {
     pub const TIMELINE_HEIGHT: f32 = 272.0;
     /// Height of a list row and of a control.
     pub const ROW_HEIGHT: f32 = 28.0;
+    /// From a page or a layer of a list to the next one.
+    pub const ROW_STEP: f32 = ROW_HEIGHT + 2.0;
     /// Indentation per tree level.
     pub const INDENT: f32 = 14.0;
     /// Side of a color swatch.

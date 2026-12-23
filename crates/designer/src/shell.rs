@@ -1,5 +1,6 @@
 //! The application shell: navigation, the design workspace and its panels.
 
+mod all_pages;
 mod arrange_view;
 mod benchmark_run;
 mod beside_view;
@@ -39,7 +40,7 @@ mod wheel_view;
 pub mod workspaces;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
@@ -344,8 +345,11 @@ pub struct Shell {
     interface_menu: bool,
     /// When it was last changed.
     interface_since: Option<Instant>,
-    /// Whether the list of the pages is open under their miniatures.
-    all_pages: bool,
+    /// The panel with all the pages, while it is open.
+    all_pages: Option<all_pages::AllPages>,
+    /// The miniatures of the pages, and the page they were last moved to.
+    strip_scroll: gpui::ScrollHandle,
+    strip_page: Cell<Option<PageId>>,
     /// Whether the properties of the page were asked for, with nothing
     /// selected.
     page_card: bool,
@@ -361,6 +365,8 @@ pub struct Shell {
     text_focus: FocusHandle,
     /// The page whose name is being typed.
     renaming_page: Option<(PageId, gpui::Entity<crate::text_field::view::FieldView>)>,
+    /// The focus of the field where it is typed.
+    page_name_focus: Option<FocusHandle>,
     panel_sizes: designer_engine::preferences::PanelSizes,
     /// The panel edge being dragged.
     resize: Option<panels::Resize>,
@@ -649,7 +655,9 @@ impl Shell {
             interface: preferences.preferences.interface,
             interface_menu: false,
             interface_since: None,
-            all_pages: false,
+            all_pages: None,
+            strip_scroll: gpui::ScrollHandle::new(),
+            strip_page: Cell::new(None),
             page_card: false,
             beside: beside_view::Beside::default(),
             focused: focus_view::Focused::default(),
@@ -660,6 +668,7 @@ impl Shell {
             text_edit: None,
             text_focus: cx.focus_handle(),
             renaming_page: None,
+            page_name_focus: None,
             panel_sizes: preferences.preferences.panels,
             resize: None,
             text_press: None,
@@ -1353,6 +1362,7 @@ impl Shell {
             || self.bar_drag.take().is_some()
             || self.cancel_turn()
             || std::mem::take(&mut self.interface_menu)
+            || self.all_pages.take().is_some()
             || self.cancel_piece()
             || self.cancel_carry()
             || std::mem::take(&mut self.pieces.menu)
@@ -2731,8 +2741,11 @@ fn list_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stat
     control(id, palette, selected).when(selected, |this| this.bg(rgb(soft)).text_color(rgb(text)))
 }
 
-/// A row of a list that goes from edge to edge, with a line under it: a page
-/// or a layer. Its background fills it whole.
+/// Room before the first thing in the row of a layer.
+const ROW_START: f32 = 1.0;
+
+/// A row of the list of pages or of layers: apart from the edges and from the
+/// others, without lines.
 fn full_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stateful<Div> {
     let (hover, soft) = (palette.hover, palette.selected_soft);
     div()
@@ -2742,17 +2755,21 @@ fn full_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stat
         .flex()
         .flex_none()
         .items_center()
-        .w_full()
-        .h(px(metrics::ROW_HEIGHT + 1.0))
-        .px(px(metrics::SPACE_S))
-        .border_b_1()
-        .border_color(rgb(palette.border))
+        .mx(px(metrics::SPACE_S))
+        .my(px((metrics::ROW_STEP - metrics::ROW_HEIGHT) / 2.0))
+        .h(px(metrics::ROW_HEIGHT))
+        .px(px(metrics::SPACE_XS))
+        .rounded(px(metrics::RADIUS))
+        .border_1()
+        .border_color(transparent_black())
         .cursor_pointer()
         .focus(|style| style.border_color(rgb(palette.focus_ring)))
         .when(selected, |this| {
             this.bg(rgb(soft)).font_weight(gpui::FontWeight::SEMIBOLD)
         })
-        .when(!selected, |this| this.child(motion::hover(hover, 0.0)))
+        .when(!selected, |this| {
+            this.child(motion::hover(hover, metrics::RADIUS))
+        })
 }
 
 /// The line that shows where dragged rows would go, over a row placed
@@ -3078,7 +3095,7 @@ impl Shell {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .border_y_1()
+                    .border_t_1()
                     .border_color(rgb(palette.border))
                     .child(section_title(strings::layers(), palette))
                     .child(self.layer_order_controls(palette, cx)),
@@ -3099,13 +3116,9 @@ impl Shell {
             .group(LAYER_ROW)
             .track_focus(&self.item_handle(FocusItem::Layer(id), cx))
             .gap(px(metrics::SPACE_XS))
-            .pl(px(metrics::SPACE_S + metrics::INDENT * depth as f32))
+            .pl(px(ROW_START + metrics::INDENT * depth as f32))
             .when(!node.visible && !selected, |this| {
                 this.text_color(rgb(palette.text_muted))
-            })
-            .when(self.soft_rows(), |this| {
-                this.rounded(px(metrics::RADIUS))
-                    .border_color(transparent_black())
             })
             .child(self.fold_toggle(node, palette, cx))
             .child(
@@ -3533,6 +3546,7 @@ impl Render for Shell {
             self.pieces_moving(),
             self.wheel_moving(),
             self.interface_moving(),
+            self.all_pages_moving(),
             self.focus_moving(window),
             self.beside_moving(window),
         ];
@@ -3610,6 +3624,7 @@ impl Render for Shell {
             let (right, top) = self.chooser_corner(mode);
             self.interface_chooser(right, top, &palette, cx)
         };
+        let all_pages = self.all_pages_view(window, &palette, cx);
         let wheel = self
             .turn_view(window, &palette)
             .or_else(|| self.wheel_carried(&palette, cx));
@@ -3749,6 +3764,7 @@ impl Render for Shell {
             .children(bar)
             .children(menu)
             .children(interfaces)
+            .children(all_pages)
             .children(layer_menu)
             .children(dragged)
             .children(carried)

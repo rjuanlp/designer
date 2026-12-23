@@ -98,6 +98,8 @@ pub enum Icon {
     ToggleOff,
     /// Zoom in.
     ZoomIn,
+    /// Look for something.
+    Search,
     /// Zoom out.
     ZoomOut,
     /// Fit the content in view.
@@ -254,7 +256,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 120] = [
+    pub const ALL: [Self; 121] = [
         Self::Tiles,
         Self::Interface,
         Self::Palette,
@@ -373,6 +375,7 @@ impl Icon {
         Self::ToggleOn,
         Self::ToggleOff,
         Self::ZoomIn,
+        Self::Search,
         Self::ZoomOut,
         Self::ZoomFit,
     ];
@@ -625,6 +628,10 @@ impl Icon {
             Self::ZoomIn => (
                 "icons/zoom-in.svg",
                 r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.3 10.3 14 14M7 5v4M5 7h4"/>"#,
+            ),
+            Self::Search => (
+                "icons/search.svg",
+                r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.3 10.3 14 14"/>"#,
             ),
             Self::ZoomOut => (
                 "icons/zoom-out.svg",

@@ -383,6 +383,8 @@ impl Shell {
         self.page_drag = None;
         self.playhead_drag = None;
         self.page_menu = None;
+        self.all_pages = None;
+        self.strip_page.set(None);
         self.layer_menu = None;
         self.file_menu = false;
         self.projects.menu = None;

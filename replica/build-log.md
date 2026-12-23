@@ -1370,3 +1370,29 @@ wheel and of the bar are not in the accessibility tree; what they do is, elsewhe
 ignored ones run apart with the card). The run before it hung: six tests opened the card
 at once and the NVIDIA driver locked up, seen in the stacks. They now go one at a time.
 The application opens it with Direct3D only and was not affected.
+
+## 2026-12-23: what did not match the drawings of the design area
+
+By Claude, on `claude/design-area`, after Juan compared the app with the approved pages:
+
+- the lists of pages and of layers have rounded rows apart from each other and no lines;
+  «Páginas» only has the button that adds one (deleting is in the menu of each page), and
+  the commands of «Capas» that need a layer are shown when there is one selected;
+- the clear arrangement opens a panel with all the pages: miniatures, a search, Enter for
+  the first one found, Esc or a click outside to close. The strip follows the page shown,
+  turns with the wheel, and fades and marks where it is when the pages do not fit;
+- focus has a button beside the path that opens the same panel. It had no way to change
+  page;
+- a color or a preset dropped on one of several selected layers, or inside one of them,
+  changes all of them, in one step to undo. What goes with the pointer tells how many.
+
+Tried in the app, own engine, with copies: 24 pages, light and dark; choosing, searching
+and naming a page, and moving one by dragging it; a color on three layers seen before
+dropping it and undone with one Ctrl+Z, and a preset on the same three.
+
+Not tried by hand: turning the strip with the wheel, more than 30 pages (six columns),
+the panel in a narrow window, a gradient dropped on several layers, and a drop inside a
+selected frame. The columns, the search and which layers change have tests. The pages of
+the panel are not in the accessibility tree.
+
+`verify.ps1 -Gpu` with both engines: exit 0, 689 passed, 0 failed, 16 ignored.

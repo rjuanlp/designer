@@ -433,9 +433,6 @@ pub fn pages() -> &'static str {
 pub fn add_page() -> &'static str {
     pick("Añadir página", "Add page")
 }
-pub fn delete_page() -> &'static str {
-    pick("Eliminar la página actual", "Delete the current page")
-}
 pub fn page_deleted() -> &'static str {
     pick(
         "Página eliminada. Ctrl+Z la recupera.",
@@ -2663,6 +2660,21 @@ pub fn interface_title() -> &'static str {
 }
 pub fn back() -> &'static str {
     pick("Volver", "Back")
+}
+pub fn search_page() -> &'static str {
+    pick("Buscar página", "Find a page")
+}
+pub fn no_page_found() -> &'static str {
+    pick("Ninguna página se llama así.", "No page has that name.")
+}
+pub fn pages_count(pages: usize) -> String {
+    match pages {
+        1 => pick("1 página", "1 page").to_owned(),
+        _ => format!("{pages} {}", pick("páginas", "pages")),
+    }
+}
+pub fn layers_count(layers: usize) -> String {
+    format!("{layers} {}", pick("capas", "layers"))
 }
 pub fn all_pages() -> &'static str {
     pick("Todas las páginas", "All pages")

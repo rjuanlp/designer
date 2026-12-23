@@ -8,12 +8,14 @@ use designer_engine::preferences::Interface;
 /// Distance from the edge of the window, and between what floats.
 const EDGE: f32 = metrics::FLOAT_MARGIN;
 /// Height of the cards at the top.
-const CARD: f32 = 44.0;
+pub(super) const CARD: f32 = 44.0;
 /// Where the panels begin.
 const UNDER: f32 = EDGE + CARD + EDGE;
 /// Size of a miniature, and of its tile.
-const MINI: (f32, f32) = (52.0, 34.0);
+pub(super) const MINI: (f32, f32) = (52.0, 34.0);
 const TILE: (f32, f32) = (60.0, 58.0);
+/// How far the miniatures go for each line of the wheel.
+const WHEEL: f32 = 24.0;
 /// How far the pieces travel when the interface changes.
 const DISTANCE: f32 = 28.0;
 
@@ -32,7 +34,7 @@ pub(super) fn card(palette: &Palette) -> Div {
 
 /// Height of a list with these rows, up to the room there is.
 fn list_height(rows: usize, room: f32) -> f32 {
-    let row = metrics::ROW_HEIGHT + 1.0;
+    let row = metrics::ROW_STEP;
     (rows.max(1) as f32 * row).min(room.max(row))
 }
 
@@ -41,11 +43,6 @@ impl Shell {
     /// anything else than its own.
     pub(super) fn is_clear(&self, mode: LayoutMode) -> bool {
         mode == LayoutMode::Wide && !self.home && self.interface == Interface::Clear
-    }
-
-    /// Whether the rows of the layers have no lines between them.
-    pub(super) fn soft_rows(&self) -> bool {
-        self.interface == Interface::Clear
     }
 
     /// Whether the miniatures of the pages may be on screen.
@@ -177,7 +174,7 @@ impl Shell {
             .child(commands)
             .child(modes)
             .child(
-                self.floating_layers(layers, room, palette, window, cx)
+                self.floating_layers(layers, room, palette, cx)
                     .left(px(EDGE - away))
                     .top(px(UNDER))
                     .opacity(seen),
@@ -235,32 +232,23 @@ impl Shell {
         width: f32,
         room: f32,
         palette: &Palette,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let nodes = self.current_page().map_or(&[][..], |page| &page.nodes);
         let rows = crate::layers::rows(nodes, &self.folded).len();
-        let pages = self.all_pages && self.screen != Screen::Preview;
-        // The strip, its line and, when it is open, the list of the pages.
-        let mut above = TILE.1 + 2.0 * metrics::SPACE_S + 1.0;
-        if pages {
-            above += self.panel_size(panels::Panel::Pages, window) + metrics::ROW_HEIGHT + 2.0;
-        }
+        // The strip and its line.
+        let above = TILE.1 + 2.0 * metrics::SPACE_S + 1.0;
         let list = list_height(rows, room - above - metrics::SPACE_M - 2.0);
         card(palette)
             .w(px(width))
             .flex()
             .flex_col()
             .child(self.miniatures(palette, cx))
-            .when(pages, |this| {
-                this.child(self.pages_section(window, palette, cx))
-            })
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .h(px(list + metrics::SPACE_M))
-                    .px(px(metrics::SPACE_S))
                     .py(px(metrics::SPACE_M / 2.0))
                     .child(self.layer_list(cx)),
             )
@@ -380,41 +368,10 @@ impl Shell {
             )
             .into_any_element()
         } else {
-            let open = self.all_pages;
-            div()
-                .id("all-pages")
-                .tab_index(0)
-                .flex()
-                .flex_none()
+            self.all_pages_button("all-pages", palette, cx)
                 .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(metrics::SPACE_XS))
                 .w(px(40.0))
                 .h(px(TILE.1))
-                .rounded(px(7.0))
-                .bg(rgb(if open {
-                    palette.selected_soft
-                } else {
-                    palette.raised
-                }))
-                .border_1()
-                .border_color(transparent_black())
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(palette.hover)))
-                .focus(|style| style.border_color(rgb(palette.focus_ring)))
-                .tooltip(tooltip(strings::all_pages(), palette))
-                .child(icon_image(Icon::Tiles, palette.text))
-                .child(
-                    div()
-                        .text_size(px(metrics::TEXT_S))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(document.pages.len().to_string()),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.all_pages = !this.all_pages;
-                    cx.notify();
-                }))
                 .into_any_element()
         };
         div()
@@ -425,17 +382,83 @@ impl Shell {
             .p(px(metrics::SPACE_S))
             .border_b_1()
             .border_color(rgb(palette.border))
+            .child(self.strip(tiles, palette, cx))
+            .child(more)
+    }
+
+    /// The miniatures, that turn with the wheel, with the one shown in view
+    /// and a thin mark of where they are when they do not fit.
+    fn strip(&self, tiles: Vec<AnyElement>, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let handle = &self.strip_scroll;
+        let prototype = self.screen == Screen::Preview;
+        if !prototype && self.strip_page.replace(Some(self.page)) != Some(self.page) {
+            let mut pages = self.session.document().pages.iter();
+            if let Some(index) = pages.position(|page| page.id == self.page) {
+                handle.scroll_to_item(index);
+            }
+        }
+        let step = TILE.0 + metrics::SPACE_XS;
+        let all = tiles.len() as f32 * step - metrics::SPACE_XS;
+        let shown = f32::from(handle.bounds().size.width);
+        let more = shown > 0.0 && all > shown + 0.5;
+        let gone = -f32::from(handle.offset().x);
+        let clear = |alpha: u32| gpui::rgba((palette.panel << 8) | alpha);
+        let edge = |angle: f32| {
+            (div().absolute().top_0().h(px(TILE.1)).w(px(20.0))).bg(gpui::linear_gradient(
+                angle,
+                gpui::linear_color_stop(clear(0), 0.0),
+                gpui::linear_color_stop(clear(255), 1.0),
+            ))
+        };
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(TILE.1))
             .child(
                 div()
                     .id("miniatures")
                     .flex()
-                    .flex_1()
-                    .min_w_0()
+                    .size_full()
                     .gap(px(metrics::SPACE_XS))
                     .overflow_x_scroll()
+                    .track_scroll(handle)
+                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                        let by = event.delta.pixel_delta(px(WHEEL)).y;
+                        let most = this.strip_scroll.max_offset().width;
+                        let mut at = this.strip_scroll.offset();
+                        at.x = (at.x + by).min(px(0.0)).max(-most);
+                        this.strip_scroll.set_offset(at);
+                        cx.notify();
+                    }))
                     .children(tiles),
             )
-            .child(more)
+            .when(more && gone > 0.5, |this| this.child(edge(270.0).left_0()))
+            .when(more && gone < all - shown - 0.5, |this| {
+                this.child(edge(90.0).right_0())
+            })
+            .when(more, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .bottom(px(-6.0))
+                        .w(px(shown))
+                        .h(px(3.0))
+                        .rounded(px(1.5))
+                        .bg(rgb(palette.well))
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px(gone / all * shown))
+                                .w(px(shown * shown / all))
+                                .h(px(3.0))
+                                .rounded(px(1.5))
+                                .bg(rgb(palette.accent)),
+                        ),
+                )
+            })
     }
 }
 
@@ -445,7 +468,7 @@ mod tests {
 
     #[test]
     fn the_layers_are_as_tall_as_their_rows_up_to_the_room() {
-        assert_eq!(list_height(4, 600.0), 4.0 * (metrics::ROW_HEIGHT + 1.0));
+        assert_eq!(list_height(4, 600.0), 4.0 * metrics::ROW_STEP);
         assert_eq!(list_height(400, 600.0), 600.0);
         // One always fits, and an empty page keeps the height of one.
         assert_eq!(list_height(0, 600.0), list_height(1, 600.0));

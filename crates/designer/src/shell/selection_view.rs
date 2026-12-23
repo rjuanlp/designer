@@ -541,7 +541,7 @@ impl Shell {
         if !inside {
             return;
         }
-        let x = f32::from(drag.pointer.x - bounds.left()) - metrics::SPACE_S - FOLD;
+        let x = f32::from(drag.pointer.x - bounds.left()) - metrics::SPACE_S - ROW_START - FOLD;
         let depth = (x / metrics::INDENT).round().max(0.0) as usize;
         let place = layers::place(page, &rows, &self.selected_set(), index, part, depth);
         let folded = place.filter(|place| {
@@ -646,10 +646,11 @@ impl Shell {
             layers::Mark::Inside => div()
                 .absolute()
                 .inset_0()
+                .rounded(px(metrics::RADIUS))
                 .border_2()
                 .border_color(rgb(palette.accent)),
             layers::Mark::Line { after, depth } => drop_line(
-                metrics::SPACE_S + FOLD + metrics::INDENT * depth as f32,
+                ROW_START + FOLD + metrics::INDENT * depth as f32,
                 after,
                 palette,
             ),

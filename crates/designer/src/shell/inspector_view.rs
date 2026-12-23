@@ -1826,6 +1826,9 @@ impl Shell {
                 this.toggle_fold_all(cx);
             }),
         ));
+        if self.selection.is_none() {
+            return controls;
+        }
         let ungroup = self.can_ungroup();
         controls = controls.child(if ungroup {
             command(

@@ -45,7 +45,7 @@ impl Shell {
         self.redraw(cx);
     }
 
-    fn add_page(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_page(&mut self, cx: &mut Context<Self>) {
         self.finish_text_edit(None, cx);
         let name = new_page_name(self.session.document());
         let background = self.current_page().map(|page| page.background);
@@ -87,18 +87,50 @@ impl Shell {
         let Some(name) = self.session.document().page(id).map(|p| p.name.clone()) else {
             return;
         };
-        let shell = cx.weak_entity();
+        let (shell, leaving) = (cx.weak_entity(), cx.weak_entity());
         let palette = self.palette();
         let view = cx.new(|cx| {
-            FieldView::new(name, palette, window, cx, move |text, _, cx| {
+            FieldView::new(name, palette, window, cx, move |text, window, cx| {
                 shell
-                    .update(cx, |this, cx| this.commit_page_name(id, &text, cx))
+                    .update(cx, |this, cx| {
+                        this.leave_page_name(window, cx);
+                        this.commit_page_name(id, &text, cx)
+                    })
                     .unwrap_or(text)
             })
+            .with_leave(move |window, cx| {
+                leaving
+                    .update(cx, |this, cx| {
+                        this.leave_page_name(window, cx);
+                        this.renaming_page = None;
+                        cx.notify();
+                    })
+                    .ok();
+            })
         });
-        window.focus(&view.read(cx).focus);
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus);
+        self.page_name_focus = Some(focus);
         self.renaming_page = Some((id, view));
+        // Where the pages are not listed, the panel with all has the name.
+        if self.shows_miniatures() {
+            self.show_all_pages(id, window, cx);
+        }
         cx.notify();
+    }
+
+    /// The field of the name goes away: the focus it had goes to what is
+    /// under it. The field itself is being used, and cannot be read here.
+    fn leave_page_name(&self, window: &mut Window, cx: &App) {
+        let elsewhere = window.focused(cx).is_none();
+        if elsewhere
+            || self
+                .page_name_focus
+                .as_ref()
+                .is_some_and(|f| f.is_focused(window))
+        {
+            window.focus(self.all_pages_focus().unwrap_or(&self.focus));
+        }
     }
 
     fn commit_page_name(&mut self, id: PageId, text: &str, cx: &mut Context<Self>) -> String {
@@ -135,7 +167,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let pages = &self.document().pages;
-        let several = pages.len() > 1;
         let last = pages.len() - 1;
         let gap = self.page_drag.as_ref().and_then(|drag| drag.gap);
         let rows: Vec<AnyElement> = pages
@@ -150,13 +181,12 @@ impl Shell {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .h(px(metrics::ROW_HEIGHT + 1.0))
-                        .border_b_1()
-                        .border_color(rgb(palette.border))
+                        .h(px(metrics::ROW_STEP))
+                        .px(px(metrics::SPACE_S))
                         .child(div().flex_1().min_w_0().child(view.clone()))
                         .into_any_element();
                 }
-                full_row(("page", id.0), palette, self.page == id)
+                let row = full_row(("page", id.0), palette, self.page == id)
                     .px(px(metrics::SPACE_M))
                     .child(div().flex_1().min_w_0().truncate().child(page.name.clone()))
                     .when(gap == Some(index), |this| {
@@ -204,7 +234,13 @@ impl Shell {
                                 this.redraw(cx);
                             }
                         }),
-                    )
+                    );
+                // Measured with the room around it, to know where one goes.
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .child(row)
                     .into_any_element()
             })
             .collect();
@@ -221,29 +257,15 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .pr(px(metrics::SPACE_XS))
-                    .border_b_1()
-                    .border_color(rgb(palette.border))
                     .child(section_title(strings::pages(), palette))
-                    .child(
-                        div()
-                            .flex()
-                            .child(command(
-                                "page-add",
-                                Icon::Plus,
-                                strings::add_page(),
-                                true,
-                                palette,
-                                cx.listener(|this, _, _, cx| this.add_page(cx)),
-                            ))
-                            .child(command(
-                                "page-delete",
-                                Icon::Trash,
-                                strings::delete_page(),
-                                several,
-                                palette,
-                                cx.listener(|this, _, _, cx| this.delete_page(cx)),
-                            )),
-                    ),
+                    .child(command(
+                        "page-add",
+                        Icon::Plus,
+                        strings::add_page(),
+                        true,
+                        palette,
+                        cx.listener(|this, _, _, cx| this.add_page(cx)),
+                    )),
             )
             .child(
                 div()
@@ -364,7 +386,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (page, at) = self.page_menu?;
-        let new = MenuItem::new(Icon::Plus, strings::add_page(), "", |this, _, cx| {
+        let new = MenuItem::new(Icon::Plus, strings::add_page(), "", |this, window, cx| {
+            this.close_all_pages(window, cx);
             this.add_page(cx);
         });
         let index = page.and_then(|page| self.page_index(page));
@@ -430,6 +453,7 @@ impl Shell {
 
     /// Show the canvas color and put the caret in it.
     fn edit_canvas_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.all_pages = None;
         self.selection = None;
         self.page_card = true;
         if !self.screen.edits() {
