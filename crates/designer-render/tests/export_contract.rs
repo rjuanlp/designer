@@ -1,0 +1,404 @@
+//! What is taken out of the program: PNG and SVG.
+use std::collections::BTreeMap;
+
+use designer_core::{
+    AssetId, Color, Effect, EffectKind, Gradient, GradientKind, GradientStop, ImageAsset,
+    ImageScaleMode, Node, NodeId, NodeKind, Page, PathContour, PathData, PathPoint, PathSegment,
+    Rect, SharedNode, Stroke, StrokeAlign, StrokeSides, TextAlign, TextStyle, sample_document,
+};
+use designer_render::{
+    RenderContext,
+    export::{Exporter, Note, Subject},
+};
+
+type Assets = BTreeMap<AssetId, ImageAsset>;
+
+const INK: Color = Color::rgb(92, 33, 126);
+
+/// Puts layers in a board of cells, one after another.
+struct Board {
+    nodes: Vec<SharedNode>,
+    next: u64,
+}
+
+impl Board {
+    fn node(&mut self, name: &str, kind: NodeKind, bounds: Rect) -> Node {
+        self.next += 1;
+        Node {
+            id: NodeId(self.next),
+            name: name.into(),
+            kind,
+            bounds,
+            fill: Some(INK),
+            gradient: None,
+            stroke: None,
+            effects: Vec::new(),
+            opacity: 1.0,
+            visible: true,
+            locked: false,
+            layout: Default::default(),
+            component: None,
+            styles: Default::default(),
+            children: Vec::new(),
+        }
+    }
+
+    /// Add a layer in the next cell of 160 by 120.
+    fn cell(&mut self, name: &str, kind: NodeKind, change: impl FnOnce(&mut Node)) {
+        let place = self.nodes.len() as f64;
+        let (x, y) = (place % 5.0 * 160.0, (place / 5.0).floor() * 120.0);
+        let mut node = self.node(name, kind, Rect::new(x + 25.0, y + 20.0, 110.0, 80.0));
+        change(&mut node);
+        self.nodes.push(node.into());
+    }
+}
+
+fn effect(kind: EffectKind, blur: f64, x: f64, y: f64, spread: f64) -> Effect {
+    Effect {
+        blur,
+        x,
+        y,
+        spread,
+        color: Color {
+            a: 170,
+            ..Color::rgb(20, 20, 60)
+        },
+        ..Effect::new(kind)
+    }
+}
+
+fn point(x: f64, y: f64) -> PathPoint {
+    PathPoint { x, y }
+}
+
+fn box_kind() -> NodeKind {
+    NodeKind::Rectangle {
+        corner_radius: 14.0,
+    }
+}
+
+fn text(content: &str, style: TextStyle) -> NodeKind {
+    NodeKind::Text {
+        content: content.into(),
+        style,
+    }
+}
+
+/// A page with everything that can be drawn.
+fn everything() -> (Page, Assets) {
+    let mut picture = image::RgbaImage::new(40, 20);
+    for (x, y, pixel) in picture.enumerate_pixels_mut() {
+        *pixel = image::Rgba([x as u8 * 6, y as u8 * 12, 160, 255]);
+    }
+    let mut file = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(picture)
+        .write_to(&mut file, image::ImageFormat::Png)
+        .expect("encode");
+    let (asset, picture) = designer_core::images::inspect(&file.into_inner()).expect("picture");
+    let mut board = Board {
+        nodes: Vec::new(),
+        next: 0,
+    };
+    let stroke = |align, sides| {
+        Some(Stroke {
+            color: Color::rgb(240, 120, 40),
+            width: 8.0,
+            align,
+            sides,
+        })
+    };
+    let all = StrokeSides::default();
+    board.cell("Plain & <simple>", box_kind(), |_| {});
+    board.cell("Centered", box_kind(), |n| {
+        n.stroke = stroke(StrokeAlign::Center, all);
+    });
+    board.cell("Inside", box_kind(), |n| {
+        n.stroke = stroke(StrokeAlign::Inside, all);
+    });
+    board.cell("Outside", NodeKind::Ellipse, |n| {
+        n.stroke = stroke(StrokeAlign::Outside, all);
+        n.fill = None;
+    });
+    board.cell(
+        "One side",
+        NodeKind::Rectangle { corner_radius: 0.0 },
+        |n| {
+            let sides = StrokeSides {
+                top: false,
+                left: false,
+                right: false,
+                bottom: true,
+            };
+            n.stroke = stroke(StrokeAlign::Inside, sides);
+        },
+    );
+    for (name, kind, angle) in [
+        ("Linear", GradientKind::Linear, 30.0),
+        ("Radial", GradientKind::Radial, 0.0),
+        ("Angular", GradientKind::Angular, 45.0),
+        ("Free", GradientKind::Free, 0.0),
+    ] {
+        board.cell(name, box_kind(), |n| {
+            let stop = |position, color, x, y| GradientStop {
+                x,
+                y,
+                ..GradientStop::new(position, color)
+            };
+            n.gradient = Some(Gradient {
+                kind,
+                angle,
+                stops: vec![
+                    stop(0.1, Color::rgb(250, 90, 60), 0.1, 0.2),
+                    stop(0.6, Color::rgb(60, 90, 250), 0.9, 0.3),
+                    stop(
+                        1.0,
+                        Color {
+                            a: 90,
+                            ..Color::rgb(40, 200, 120)
+                        },
+                        0.5,
+                        0.9,
+                    ),
+                ],
+            });
+        });
+    }
+    board.cell("Half", NodeKind::Ellipse, |n| n.opacity = 0.5);
+    let hole = PathData {
+        start: point(0.0, 0.0),
+        segments: vec![
+            PathSegment::LineTo {
+                end: point(1.0, 0.1),
+            },
+            PathSegment::CubicTo {
+                control1: point(1.1, 0.6),
+                control2: point(0.7, 1.1),
+                end: point(0.3, 1.0),
+            },
+        ],
+        closed: true,
+        more: vec![PathContour {
+            start: point(0.3, 0.3),
+            segments: vec![
+                PathSegment::LineTo {
+                    end: point(0.6, 0.35),
+                },
+                PathSegment::LineTo {
+                    end: point(0.4, 0.7),
+                },
+            ],
+            closed: true,
+        }],
+        even_odd: true,
+    };
+    board.cell("Path", NodeKind::Path { path: hole }, |n| {
+        n.stroke = stroke(StrokeAlign::Center, all);
+        n.stroke.as_mut().expect("stroke").width = 3.0;
+    });
+    for (name, mode) in [
+        ("Picture", ImageScaleMode::Fill),
+        ("Whole picture", ImageScaleMode::Fit),
+    ] {
+        let kind = NodeKind::Image {
+            asset: asset.clone(),
+            scale_mode: mode,
+            corner_radius: 12.0,
+        };
+        board.cell(name, kind, |n| n.fill = None);
+    }
+    let style = TextStyle {
+        size: 17.0,
+        family: "Segoe UI".into(),
+        ..Default::default()
+    };
+    board.cell(
+        "Text",
+        text("Hola, ¿qué tal?\nSegunda línea", style.clone()),
+        |_| {},
+    );
+    board.cell(
+        "Centered text",
+        text(
+            "Un texto largo que baja de línea",
+            TextStyle {
+                align: TextAlign::Center,
+                letter_spacing: 1.5,
+                weight: 700,
+                italic: true,
+                ..style.clone()
+            },
+        ),
+        |n| {
+            n.gradient = Some(Gradient::between(
+                GradientKind::Linear,
+                0.0,
+                Color::rgb(230, 60, 60),
+                Color::rgb(40, 60, 230),
+            ));
+        },
+    );
+    board.cell("Shadow", box_kind(), |n| {
+        n.fill = Some(Color::rgb(250, 240, 220));
+        n.effects = vec![effect(EffectKind::DropShadow, 14.0, 6.0, 8.0, 4.0)];
+    });
+    board.cell("Inner shadow", box_kind(), |n| {
+        n.fill = Some(Color::rgb(250, 240, 220));
+        n.effects = vec![effect(EffectKind::InnerShadow, 14.0, 6.0, 8.0, 2.0)];
+    });
+    board.cell("Text shadow", text("Sombra", style), |n| {
+        n.effects = vec![effect(EffectKind::DropShadow, 6.0, 4.0, 4.0, 0.0)];
+    });
+    board.cell("Out of focus", NodeKind::Ellipse, |n| {
+        n.effects = vec![effect(EffectKind::LayerBlur, 12.0, 0.0, 0.0, 0.0)];
+    });
+    board.cell(
+        "Stripes",
+        NodeKind::Frame {
+            clips_content: true,
+            corner_radius: 20.0,
+        },
+        |n| n.fill = Some(Color::rgb(230, 220, 250)),
+    );
+    // What the frame holds goes past its edges, with glass over it.
+    let mut held = Vec::new();
+    for index in 0..4 {
+        let kind = NodeKind::Rectangle { corner_radius: 0.0 };
+        let bounds = Rect::new(f64::from(index) * 34.0 - 10.0, -10.0, 14.0, 110.0);
+        held.push(board.node("Stripe", kind, bounds).into());
+    }
+    let mut glass = board.node("Glass", box_kind(), Rect::new(30.0, 30.0, 90.0, 30.0));
+    glass.fill = Some(Color {
+        a: 90,
+        ..Color::rgb(255, 255, 255)
+    });
+    glass.effects = vec![effect(EffectKind::BackgroundBlur, 12.0, 0.0, 0.0, 0.0)];
+    held.push(glass.into());
+    let mut last = Node::clone(&board.nodes.pop().expect("frame"));
+    last.children = held;
+    board.nodes.push(last.into());
+    let page = Page {
+        background: Color::rgb(255, 255, 255),
+        nodes: board.nodes,
+        ..Page::clone(&sample_document().pages[0])
+    };
+    (page, Assets::from([(asset, picture)]))
+}
+
+fn named(page: &Page, name: &str) -> NodeId {
+    let mut nodes = page.nodes.iter();
+    nodes.find(|node| node.name == name).expect("layer").id
+}
+
+fn subject(page: &Page, layer: Option<NodeId>) -> Subject {
+    Subject::new(page, layer, &mut RenderContext::default()).expect("something")
+}
+
+fn svg(page: &Page, assets: &Assets, editable: bool) -> (String, Vec<Note>) {
+    subject(page, None).svg(assets, editable, &mut RenderContext::default())
+}
+
+#[test]
+fn an_svg_is_read_by_others_and_keeps_the_names() {
+    let (page, assets) = everything();
+    for editable in [false, true] {
+        let (file, notes) = svg(&page, &assets, editable);
+        let tree = usvg::Tree::from_str(&file, &usvg::Options::default()).expect("a valid SVG");
+        let size = subject(&page, None).size();
+        assert_eq!(tree.size().width(), size.0 as f32);
+        assert_eq!(tree.size().height(), size.1 as f32);
+        assert!(
+            file.contains("Plain &amp; &lt;simple&gt;"),
+            "names are kept"
+        );
+        assert_eq!(file.contains("<text"), editable);
+        assert_eq!(file.contains("Segunda línea"), editable);
+        assert_eq!(
+            notes.contains(&Note::NeedsFonts(vec!["Segoe UI".into()])),
+            editable
+        );
+        assert!(notes.contains(&Note::PictureGradient) && notes.contains(&Note::Filters));
+        // Nothing is told apart by an identifier used twice.
+        let mut ids: Vec<&str> = (file.split(" id=\"").skip(1))
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count);
+    }
+}
+
+#[test]
+fn a_layer_is_taken_alone_with_its_shadow_and_whole_edges() {
+    let (page, _) = everything();
+    let size = |name| subject(&page, Some(named(&page, name))).size();
+    assert_eq!(size("Plain & <simple>"), (110.0, 80.0));
+    // Half of a centered line of 8 is out.
+    assert_eq!(size("Centered"), (118.0, 88.0));
+    assert_eq!(size("Inside"), (110.0, 80.0));
+    assert_eq!(size("Outside"), (126.0, 96.0));
+    assert_eq!(size("Stripes"), (110.0, 80.0));
+    let (width, height) = size("Shadow");
+    assert!(width > 130.0 && height > 100.0, "{width} x {height}");
+    let mut hidden = page.clone();
+    let mut node = Node::clone(&hidden.nodes[0]);
+    node.visible = false;
+    hidden.nodes = vec![node.into()];
+    let context = &mut RenderContext::default();
+    assert!(Subject::new(&hidden, None, context).is_none());
+    assert!(Subject::new(&page, Some(NodeId(9_999)), context).is_none());
+}
+
+fn pixels(png: &[u8]) -> image::RgbaImage {
+    image::load_from_memory(png).expect("a PNG").into_rgba8()
+}
+
+/// Leaves them where `DESIGNER_EXPORT_DUMP` says, to be looked at.
+fn dump(name: &str, bytes: &[u8]) {
+    if let Some(folder) = std::env::var_os("DESIGNER_EXPORT_DUMP") {
+        let path = std::path::Path::new(&folder).join(name);
+        std::fs::write(path, bytes).expect("write");
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn a_png_has_the_pixels_of_the_canvas_across_its_tiles() {
+    let (page, assets) = everything();
+    let mut exporter = Exporter::alone().expect("graphics card");
+    let whole = subject(&page, None);
+    let progress = std::cell::RefCell::new(Vec::new());
+    let tell = |part| progress.borrow_mut().push(part);
+    let file = exporter.png(&whole, &assets, 2.0, &tell).expect("picture");
+    dump("page@2x.png", &file);
+    let picture = pixels(&file);
+    assert_eq!(picture.dimensions(), whole.pixels(2.0));
+    assert!(picture.width() > 1024, "it needs several tiles");
+    assert_eq!(progress.borrow().last(), Some(&1.0));
+    assert!(progress.borrow().is_sorted());
+
+    // The same, drawn at once.
+    let size = picture.dimensions();
+    let canvas = (exporter.tile(&whole, &assets, 2.0, (0, 0), size)).expect("one tile");
+    let furthest = (picture.as_raw().iter().zip(&canvas))
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+    assert!(furthest <= Some(3), "{furthest:?}");
+
+    dump("page.svg", svg(&page, &assets, false).0.as_bytes());
+    dump("text.svg", svg(&page, &assets, true).0.as_bytes());
+    let name = "Shadow";
+    let alone = subject(&page, Some(named(&page, name)));
+    let file = exporter.png(&alone, &assets, 1.0, &|_| {}).expect("layer");
+    dump("layer.png", &file);
+    let picture = pixels(&file);
+    assert_eq!(
+        picture.get_pixel(0, 0)[3],
+        0,
+        "there is nothing behind a layer"
+    );
+    let middle = picture.get_pixel(picture.width() / 2, picture.height() / 2);
+    assert_eq!(middle.0, [250, 240, 220, 255]);
+    assert!(exporter.png(&alone, &assets, 1e4, &|_| {}).is_err());
+    assert!(exporter.png(&alone, &assets, f64::NAN, &|_| {}).is_err());
+}

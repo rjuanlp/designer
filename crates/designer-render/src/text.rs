@@ -274,6 +274,142 @@ pub(crate) fn draw(
     }
 }
 
+/// A line of a text as it was laid out, from the corner of its box.
+pub(crate) struct Line {
+    /// What it says, without the spaces and breaks at its end.
+    pub text: String,
+    /// Where it starts.
+    pub x: f64,
+    /// Where its letters stand.
+    pub baseline: f64,
+    /// How wide it is, when it was stretched to fill the box.
+    pub stretched: Option<f64>,
+}
+
+/// The lines of a text, for programs that lay out their own.
+pub(crate) fn lines(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    bounds_width: f64,
+) -> Vec<Line> {
+    let width = layout_width(style, bounds_width);
+    let layout = ctx.text.layout(content, style, width);
+    layout
+        .lines()
+        .filter_map(|line| {
+            let mut runs = line.items().filter_map(|item| match item {
+                parley::PositionedLayoutItem::GlyphRun(run) => Some(run),
+                _ => None,
+            });
+            let first = runs.next()?;
+            let (start, mut end) = (first.offset(), first.offset() + first.advance());
+            for run in runs {
+                end = end.max(run.offset() + run.advance());
+            }
+            let metrics = line.metrics();
+            let natural = metrics.advance - metrics.hanging_advance;
+            let across = end - start - metrics.hanging_advance;
+            let text = content.get(line.text_range())?.trim_end().to_owned();
+            (!text.is_empty()).then(|| Line {
+                text,
+                x: f64::from(start),
+                baseline: f64::from(first.baseline()),
+                stretched: (style.align == TextAlign::Justify && across > natural + 0.5)
+                    .then(|| f64::from(across)),
+            })
+        })
+        .collect()
+}
+
+/// Turns the outline of a letter into a path. Letters grow upwards; pages,
+/// downwards.
+struct Pen {
+    path: vello::kurbo::BezPath,
+    x: f64,
+    y: f64,
+}
+
+impl Pen {
+    fn at(&self, x: f32, y: f32) -> (f64, f64) {
+        (self.x + f64::from(x), self.y - f64::from(y))
+    }
+}
+
+impl skrifa::outline::OutlinePen for Pen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.path.move_to(self.at(x, y));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.path.line_to(self.at(x, y));
+    }
+
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.path.quad_to(self.at(cx, cy), self.at(x, y));
+    }
+
+    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+        let (a, b) = (self.at(ax, ay), self.at(bx, by));
+        self.path.curve_to(a, b, self.at(x, y));
+    }
+
+    fn close(&mut self) {
+        self.path.close_path();
+    }
+}
+
+/// The outlines of the letters of a text in its place. `None` when some have
+/// their own colors, as emoji do, and are more than an outline.
+pub(crate) fn outlines(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    bounds: designer_core::Rect,
+) -> Option<vello::kurbo::BezPath> {
+    use skrifa::{FontRef, GlyphId, MetadataProvider, instance, outline::DrawSettings};
+    let width = layout_width(style, bounds.width);
+    let layout = ctx.text.layout(content, style, width);
+    let mut pen = Pen {
+        path: vello::kurbo::BezPath::new(),
+        x: 0.0,
+        y: 0.0,
+    };
+    for line in layout.lines() {
+        for item in line.items() {
+            let parley::PositionedLayoutItem::GlyphRun(glyphs) = item else {
+                continue;
+            };
+            let run = glyphs.run();
+            let data = run.font();
+            let font = FontRef::from_index(data.data.as_ref(), data.index).ok()?;
+            let coords: Vec<_> = run
+                .normalized_coords()
+                .iter()
+                .map(|coord| instance::NormalizedCoord::from_bits(coord.to_bits()))
+                .collect();
+            let size = instance::Size::new(run.font_size());
+            let (letters, colored) = (font.outline_glyphs(), font.color_glyphs());
+            let pictures = font.bitmap_strikes();
+            for glyph in glyphs.positioned_glyphs() {
+                let id = GlyphId::new(glyph.id);
+                if colored.get(id).is_some() || pictures.glyph_for_size(size, id).is_some() {
+                    return None;
+                }
+                pen.x = bounds.x + f64::from(glyph.x);
+                pen.y = bounds.y + f64::from(glyph.y);
+                if let Some(letter) = letters.get(id) {
+                    let place = instance::LocationRef::new(&coords);
+                    letter
+                        .draw(DrawSettings::unhinted(size, place), &mut pen)
+                        .ok()?;
+                }
+            }
+        }
+    }
+    Some(pen.path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

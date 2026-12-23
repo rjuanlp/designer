@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 designer-core = { path = "../designer-core" }
 designer-engine = { path = "../designer-engine" }
+designer-render = { path = "../designer-render" }
 rmcp = { version = "=3.10.0", default-features = false, features = [
     "macros",
     "server",

@@ -90,6 +90,20 @@ pub(crate) const A11Y_IMPORT_PICK: u64 = 3040;
 /// Stable import apply identity.
 pub(crate) const A11Y_IMPORT_APPLY: u64 = 3041;
 
+/// Opens the export window.
+pub(crate) const A11Y_EXPORT: u64 = 3042;
+
+/// Makes the files.
+pub(crate) const A11Y_EXPORT_GO: u64 = 3043;
+
+/// What there is to export.
+pub(crate) const A11Y_EXPORT_SUMMARY: u64 = 3044;
+
+/// First of the choices of the export window; the others follow.
+pub(crate) const A11Y_EXPORT_BASE: u64 = 3045;
+/// Last of them.
+pub(crate) const A11Y_EXPORT_LAST: u64 = 3049;
+
 /// Stable identity of the first language; the others follow.
 pub(crate) const A11Y_LANGUAGE_BASE: u64 = 3051;
 /// Identity of the last language.
@@ -198,8 +212,19 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) prototype_state: designer_core::PrototypeStateId,
     pub(crate) can_import: bool,
     pub(crate) import_summary: String,
+    /// The export window, when it is open.
+    pub(crate) export: Option<ExportTold>,
     /// Canvas zoom, where 1.0 is 100%.
     pub(crate) zoom: Option<f64>,
+}
+
+/// What the export window says.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ExportTold {
+    pub(crate) summary: String,
+    /// The formats and then the scales, and whether each one is chosen.
+    pub(crate) choices: Vec<(&'static str, bool)>,
+    pub(crate) ready: bool,
 }
 
 impl A11ySnapshot<'_> {
@@ -236,6 +261,7 @@ impl A11ySnapshot<'_> {
             prototype_state,
             can_import,
             import_summary,
+            export,
             zoom,
         } = self.clone();
         A11ySnapshot {
@@ -268,6 +294,7 @@ impl A11ySnapshot<'_> {
             prototype_state,
             can_import,
             import_summary,
+            export,
             zoom,
         }
     }
@@ -304,6 +331,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         prototype_state,
         can_import,
         import_summary,
+        export,
         zoom,
     } = snapshot;
     let mut nodes = Vec::new();
@@ -689,6 +717,19 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             nodes.push((A11yNodeId(A11Y_IMPORT_SUMMARY), node));
             content_children.push(A11yNodeId(A11Y_IMPORT_SUMMARY));
         }
+        (Some(Dialog::Export), _) => {
+            if let Some(export) = export {
+                for (index, (label, chosen)) in export.choices.iter().enumerate() {
+                    let id = A11Y_EXPORT_BASE + index as u64;
+                    controls.push((id, *label, true, Some(*chosen)));
+                }
+                controls.push((A11Y_EXPORT_GO, strings::export(), export.ready, None));
+                let mut node = A11yNode::new(A11yRole::Label);
+                node.set_value(export.summary);
+                nodes.push((A11yNodeId(A11Y_EXPORT_SUMMARY), node));
+                content_children.push(A11yNodeId(A11Y_EXPORT_SUMMARY));
+            }
+        }
         (Some(Dialog::Settings), _) => {
             controls.push((A11Y_THEME, strings::theme_dark(), true, Some(dark)));
             for (index, language) in Language::ALL.into_iter().enumerate() {
@@ -716,6 +757,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
             (A11Y_DOCUMENTS, strings::open_documents(), true, None),
             (A11Y_SAVE, strings::save(), true, None),
             (A11Y_SAVE_AS, strings::save_as(), true, None),
+            (A11Y_EXPORT, strings::export(), true, None),
             (A11Y_SETTINGS, Dialog::Settings.title(), true, None),
         ]);
     }
@@ -1358,6 +1400,7 @@ mod tests {
             prototype_state: designer_core::INITIAL_STATE,
             can_import: false,
             import_summary: "none".into(),
+            export: None,
             zoom: Some(1.0),
         }
     }

@@ -239,6 +239,7 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
                     "documents" => options.dialog = Some(Dialog::Documents),
                     "import" => options.dialog = Some(Dialog::Import),
                     "settings" => options.dialog = Some(Dialog::Settings),
+                    "export" => options.dialog = Some(Dialog::Export),
                     _ => return Err(format!("unknown screen {text}")),
                 }
             }
@@ -350,6 +351,7 @@ mod app {
                     KeyBinding::new("ctrl-y", Redo, context),
                     KeyBinding::new("ctrl-s", Save, context),
                     KeyBinding::new("ctrl-shift-s", SaveAs, context),
+                    KeyBinding::new("ctrl-shift-e", shell::Export, context),
                     KeyBinding::new("ctrl-o", Open, context),
                     KeyBinding::new("ctrl-n", NewDocument, context),
                     KeyBinding::new("ctrl-shift-n", shell::NewWindow, context),

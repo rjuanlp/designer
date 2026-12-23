@@ -313,6 +313,12 @@ impl CanvasHost {
         }
     }
 
+    /// What draws, for work done apart from the window.
+    pub fn device(&self) -> Option<(wgpu::Device, wgpu::Queue)> {
+        let gpu = self.ready()?;
+        Some((gpu.device.clone(), gpu.queue.clone()))
+    }
+
     /// Name of the adapter used for rendering.
     pub fn adapter(&self) -> Option<&str> {
         self.ready().map(|gpu| gpu.adapter.as_str())

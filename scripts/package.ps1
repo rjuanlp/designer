@@ -127,8 +127,8 @@ try {
         }
     }
 
-    if ($seen.Keys | Where-Object { $packages[$_].name -eq 'gpui' }) {
-        Copy-Item (Join-Path $root 'vendor\README.md') (Join-Path $stage 'licenses\gpui-patch-README.md')
+    if ($seen.Keys | Where-Object { $packages[$_].name -in @('gpui', 'vello_shaders', 'vello_encoding') }) {
+        Copy-Item (Join-Path $root 'vendor\README.md') (Join-Path $stage 'licenses\patches-README.md')
     }
 
     $rows = @()

@@ -361,7 +361,7 @@ pub fn save(document: &Document, path: &Path) -> Result<(), DsgError> {
 /// Write `bytes` to `path` through a flushed sibling temporary file that is
 /// then renamed over the destination, so readers see either the old or the
 /// new content, never a partial file.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = temporary_path(path);
     let written = (|| {
         let mut file = fs::File::create(&temporary)?;

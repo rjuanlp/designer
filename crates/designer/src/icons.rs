@@ -184,6 +184,8 @@ pub enum Icon {
     Window,
     /// To a window that is open.
     ToWindow,
+    /// Take out of the program.
+    Export,
     /// Something opens below.
     ChevronDown,
     /// Something opens above.
@@ -226,7 +228,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 106] = [
+    pub const ALL: [Self; 107] = [
         Self::Window,
         Self::ToWindow,
         Self::DropShadow,
@@ -321,6 +323,7 @@ impl Icon {
         Self::PointerHover,
         Self::PointerClick,
         Self::Import,
+        Self::Export,
         Self::Check,
         Self::Sun,
         Self::Moon,
@@ -542,6 +545,10 @@ impl Icon {
             Self::Import => (
                 "icons/import.svg",
                 r#"<path d="M8 2.5V10M5 7l3 3 3-3M2.5 10.5v3h11v-3"/>"#,
+            ),
+            Self::Export => (
+                "icons/export.svg",
+                r#"<path d="M8 10V2.5M5 5.500l3-3 3 3M2.5 10.5v3h11v-3"/>"#,
             ),
             Self::Check => ("icons/check.svg", r#"<path d="M3 8.5 6.5 12 13 4.5"/>"#),
             Self::Sun => (

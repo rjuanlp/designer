@@ -33,7 +33,7 @@ const MAX_IDLE: usize = 64;
 
 /// What is done with the blurred items.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Finish {
+pub(crate) enum Finish {
     /// Shown as they are.
     Plain,
     /// Their silhouette in a color, moved. It may leave out what the items
@@ -56,15 +56,15 @@ enum Finish {
 /// the layer it belongs to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
-    items: Vec<DrawItem>,
+    pub(crate) items: Vec<DrawItem>,
     /// Color behind the items.
-    base: Option<Color>,
-    deviation: f64,
-    finish: Finish,
+    pub(crate) base: Option<Color>,
+    pub(crate) deviation: f64,
+    pub(crate) finish: Finish,
     /// What has to be drawn to blur it.
-    source: Rect,
+    pub(crate) source: Rect,
     /// What the picture shows.
-    area: Rect,
+    pub(crate) area: Rect,
     /// How many pictures of what is behind are inside one another.
     depth: usize,
 }

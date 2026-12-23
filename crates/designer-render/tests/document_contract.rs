@@ -508,9 +508,16 @@ fn blurs_soften_the_layer_or_what_is_behind_it() {
 fn gradients_paint_the_colors_the_model_gives() {
     use designer_core::{Gradient, GradientKind, GradientStop};
     let stops = vec![
-        GradientStop::new(0.0, Color::rgb(230, 20, 40)),
-        GradientStop::new(0.4, Color::rgb(20, 200, 60)),
-        GradientStop::new(1.0, Color::rgb(30, 60, 240)),
+        // Before the first color and after the last one there is no change.
+        GradientStop::new(0.2, Color::rgb(230, 20, 40)),
+        GradientStop::new(0.5, Color::rgb(20, 200, 60)),
+        GradientStop::new(
+            0.9,
+            Color {
+                a: 40,
+                ..Color::rgb(30, 60, 240)
+            },
+        ),
     ];
     for kind in [
         GradientKind::Linear,
@@ -537,7 +544,7 @@ fn gradients_paint_the_colors_the_model_gives() {
             ViewTransform::IDENTITY,
             &Default::default(),
         ));
-        for (x, y) in [(20, 30), (64, 30), (100, 90), (40, 100)] {
+        for (x, y) in [(6, 30), (20, 30), (64, 30), (100, 90), (40, 100), (120, 70)] {
             let at = (y * 256 + x) * 4;
             let shown = [pixels[at], pixels[at + 1], pixels[at + 2]];
             let wanted = gradient.color_in(
@@ -546,7 +553,11 @@ fn gradients_paint_the_colors_the_model_gives() {
                 128.0,
                 128.0,
             );
-            let wanted = [wanted.r, wanted.g, wanted.b];
+            let over_white = |channel: u8| {
+                let alpha = u32::from(wanted.a);
+                ((u32::from(channel) * alpha + 255 * (255 - alpha)) / 255) as u8
+            };
+            let wanted = [wanted.r, wanted.g, wanted.b].map(over_white);
             assert!(
                 shown.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 8),
                 "{kind:?} at {x},{y}: {shown:?} instead of {wanted:?}"

@@ -37,6 +37,8 @@ are refused.
 | `open_project` | Open a `.dsg` file in a tab, or go to the tab it already has. Without a path, a new project. |
 | `import_figma_json` | Import a Figma `.fig` file, or structured JSON with the pictures of a folder beside it ([details](figma-migration.md)), replace the current document as one undoable change and return the loss report. |
 | `render_snapshot` | Evaluate a page at an explicit time and return its still document tree without requiring a GPU. |
+| `render_image` | A PNG picture of a page, or of one layer alone (`node_id`), at `time_ms`. Without `scale` it is at most 2,000 pixels wide or high. |
+| `export_file` | Write a page or a layer to an absolute path ending in `.png` or `.svg`. `scale` is for PNG and `editable_text` for SVG. An existing file is kept unless `overwrite` is set. |
 
 `apply_transaction` accepts the current serialized `Operation` enum, including
 node geometry/fill/opacity, keyframes, nested sequences, morph keys and
@@ -100,7 +102,9 @@ it in the same transaction), auto layout, components and instances, color and
 text styles, keyframe animation and prototype states; `describe_capabilities`
 lists every operation. Selection and view state are
 not available. `render_snapshot` takes `page_id` and `time_ms` and returns
-evaluated model data, not a PNG. There is no shell or script execution tool.
+evaluated model data; `render_image` gives the picture.
+Both picture tools need a graphics device, and `notes` in their answer says what
+the file could not hold. There is no shell or script execution tool.
 
 In the preview, pointer events reach the layer under the pointer and every
 ancestor, innermost first, so a transition on a card fires while the pointer

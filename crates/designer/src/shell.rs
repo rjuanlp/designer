@@ -7,6 +7,7 @@ mod color_view;
 mod component_view;
 mod dialogs;
 mod effects_view;
+mod export_view;
 mod floating;
 mod font_view;
 mod header;
@@ -103,6 +104,8 @@ actions!(
         Save,
         /// Save the document to a new file.
         SaveAs,
+        /// Take pictures of what is selected out of the program.
+        Export,
         /// Open a document file.
         Open,
         /// Start a new, empty document.
@@ -402,6 +405,7 @@ pub struct Shell {
     recovery: RecoveryStore,
     recovery_queue: VecDeque<Orphan>,
     autosave_clock: AutosaveClock,
+    exporting: export_view::Exporting,
     autosave_in_flight: bool,
     recovery_clear_pending: bool,
     close_after_autosave: bool,
@@ -651,6 +655,7 @@ impl Shell {
             recovery,
             recovery_queue,
             autosave_clock: AutosaveClock::default(),
+            exporting: export_view::Exporting::new(dialog == Some(Dialog::Export)),
             autosave_in_flight: false,
             recovery_clear_pending: false,
             close_after_autosave: false,
@@ -703,6 +708,7 @@ impl Shell {
                     .update_in(cx, |this, window, cx| {
                         this.autosave_projects(window, cx);
                         this.keep_workspace(window);
+                        this.rest_exporter(cx);
                     })
                     .is_err()
                 {
@@ -1012,6 +1018,18 @@ impl Shell {
                 self.apply_import(window, cx);
                 return;
             }
+            A11Y_EXPORT => {
+                self.show_export(&Export, window, cx);
+                return;
+            }
+            A11Y_EXPORT_GO => {
+                self.export_files(window, cx);
+                return;
+            }
+            A11Y_EXPORT_BASE..=A11Y_EXPORT_LAST => {
+                self.choose_export((target - A11Y_EXPORT_BASE) as usize, cx);
+                return;
+            }
             A11Y_THEME => {
                 self.toggle_theme(&ToggleTheme, window, cx);
                 return;
@@ -1104,6 +1122,7 @@ impl Shell {
             components: self.components_open,
             dialog: self.dialog,
             can_close: self.can_close_dialog(),
+            export: (self.dialog == Some(Dialog::Export)).then(|| self.export_told()),
             accent: self.accent,
             workspaces: if self.dialog == Some(Dialog::Documents) {
                 let cards = self.workspace_cards();
@@ -3459,6 +3478,7 @@ impl Render for Shell {
             self.header_moving(),
             self.bar_moving(),
             self.dialog_moving(),
+            self.export_moving(cx),
         ];
         if moving.contains(&true) {
             window.request_animation_frame();
@@ -3550,6 +3570,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::save_as_action))
+            .on_action(cx.listener(Self::show_export))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::new_document))
             .on_action(cx.listener(Self::next_project))

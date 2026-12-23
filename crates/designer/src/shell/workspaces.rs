@@ -326,6 +326,11 @@ impl Desktop {
 impl Shell {
     fn run(&mut self, errand: Errand, window: &mut Window, cx: &mut Context<Self>) {
         match errand {
+            // It takes a while, so it is answered later.
+            Errand::Ask(PendingRequest {
+                command: SessionRequest::Export(order),
+                reply,
+            }) => self.draw_for_assistant(order, reply, cx),
             Errand::Ask(request) => {
                 let reply = self.handle_mcp_request(request.command, window, cx);
                 // The assistant may have left.

@@ -9,7 +9,7 @@ members = [
     "crates/designer",
 ]
 # Patched third-party source; built as a dependency, never linted as our code.
-exclude = ["vendor/gpui"]
+exclude = ["vendor/gpui", "vendor/vello_encoding", "vendor/vello_shaders"]
 resolver = "3"
 
 [workspace.package]
@@ -42,6 +42,9 @@ anyhow = "1"
 # vendor/README.md. Remove once upstream can composite a GPU texture.
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
+# Finer curves, and room for pages with very many of them.
+vello_encoding = { path = "vendor/vello_encoding" }
+vello_shaders = { path = "vendor/vello_shaders" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

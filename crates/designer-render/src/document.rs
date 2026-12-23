@@ -501,7 +501,7 @@ fn vello_path(path: &PathData, bounds: Rect) -> BezPath {
     result
 }
 
-fn outline(shape: &Shape, bounds: Rect) -> BezPath {
+pub(crate) fn outline(shape: &Shape, bounds: Rect) -> BezPath {
     let Rect {
         x,
         y,
@@ -531,7 +531,7 @@ fn outline(shape: &Shape, bounds: Rect) -> BezPath {
 }
 
 /// The outline a stroke is drawn on, already moved by its alignment.
-fn stroke_outline(shape: &Shape, bounds: Rect, sides: StrokeSides) -> BezPath {
+pub(crate) fn stroke_outline(shape: &Shape, bounds: Rect, sides: StrokeSides) -> BezPath {
     match shape {
         Shape::Rectangle { corner_radius } if !sides.is_all() => {
             side_lines(bounds, *corner_radius, sides)
@@ -540,7 +540,7 @@ fn stroke_outline(shape: &Shape, bounds: Rect, sides: StrokeSides) -> BezPath {
     }
 }
 
-fn shape_rule(shape: &Shape) -> Fill {
+pub(crate) fn shape_rule(shape: &Shape) -> Fill {
     match shape {
         Shape::Path(path) if path.even_odd => Fill::EvenOdd,
         _ => Fill::NonZero,
@@ -767,12 +767,16 @@ fn brush(
             Some(Affine::translate(center.to_vec2()) * Affine::rotate(angle)),
         ),
     };
-    let stops: Vec<peniko::ColorStop> = gradient
-        .stops
-        .iter()
-        .map(|stop| (stop.position as f32, color(stop.color)).into())
-        .collect();
-    (shape.with_stops(stops.as_slice()).into(), transform)
+    // Vello takes the first color as if it were at the start.
+    let start = gradient.stops.first().filter(|stop| stop.position > 0.0);
+    let start = start.map(|stop| (0.0, color(stop.color)).into());
+    let stops =
+        (gradient.stops.iter()).map(|stop| (stop.position as f32, color(stop.color)).into());
+    let stops: Vec<peniko::ColorStop> = start.into_iter().chain(stops).collect();
+    let brush = (shape.with_stops(stops.as_slice()))
+        // As SVG and Figma do, a color does not darken towards a clear one.
+        .with_interpolation_alpha_space(peniko::InterpolationAlphaSpace::Unpremultiplied);
+    (brush.into(), transform)
 }
 
 /// How many items at the start and at the end of two display lists are the

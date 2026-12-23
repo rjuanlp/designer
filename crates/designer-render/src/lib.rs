@@ -6,8 +6,10 @@
 
 pub mod document;
 pub mod effects;
+pub mod export;
 pub mod images;
 mod pictures;
+mod svg;
 pub mod text;
 pub mod visible;
 

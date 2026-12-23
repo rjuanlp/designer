@@ -362,6 +362,17 @@ impl Shell {
                 })),
             )
             .child(
+                item(
+                    "export",
+                    Icon::Export,
+                    strings::export(),
+                    strings::export_keys(),
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.show_export(&Export, window, cx);
+                })),
+            )
+            .child(
                 muted(location, palette)
                     .px(px(metrics::SPACE_S))
                     .py(px(metrics::SPACE_XS))

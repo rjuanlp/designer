@@ -6,15 +6,17 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use designer_core::Operation;
+use designer_core::{ExportOrder, NodeId, Operation, PageId};
 use designer_engine::{
     Session,
     bridge::{SessionReply, SessionRequest, execute_session_request},
+    export::{Made, deliver},
 };
+use designer_render::export::{Exporter, make};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{ServerCapabilities, ServerConfig},
+    model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig},
     schemars, tool, tool_handler, tool_router,
 };
 use serde::Deserialize;
@@ -23,6 +25,8 @@ use serde_json::Value;
 #[derive(Clone)]
 struct DesignerMcp {
     backend: SessionBackend,
+    /// What draws pictures without the application, once it was needed.
+    exporter: Arc<Mutex<Option<Exporter>>>,
     // RMCP's generated handler dispatch accesses this field outside the visible impl.
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
@@ -85,10 +89,43 @@ struct SnapshotInput {
     time_ms: u32,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+struct RenderImageInput {
+    page_id: u64,
+    #[schemars(description = "Draw only this layer and what it holds, without a background.")]
+    node_id: Option<u64>,
+    #[schemars(description = "Moment of the animation; without it, the page as designed.")]
+    time_ms: Option<u32>,
+    #[schemars(
+        description = "Pixels per document unit. By default 1, or less when a side would pass 2000 pixels."
+    )]
+    scale: Option<f64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ExportFileInput {
+    page_id: u64,
+    #[schemars(description = "Export only this layer and what it holds, without a background.")]
+    node_id: Option<u64>,
+    #[schemars(description = "Moment of the animation; without it, the page as designed.")]
+    time_ms: Option<u32>,
+    #[schemars(description = "File to write, ending in .png or .svg.")]
+    path: String,
+    #[schemars(description = "Pixels per document unit of a PNG; 1 by default.")]
+    scale: Option<f64>,
+    #[schemars(
+        description = "Keep the text of an SVG as text, which needs its fonts, instead of outlines."
+    )]
+    editable_text: Option<bool>,
+    #[schemars(description = "Replace the file if there is one.")]
+    overwrite: Option<bool>,
+}
+
 impl DesignerMcp {
     fn new(session: Session) -> Self {
         Self {
             backend: SessionBackend::Local(Arc::new(Mutex::new(session))),
+            exporter: Arc::default(),
             tool_router: Self::tool_router(),
         }
     }
@@ -97,6 +134,7 @@ impl DesignerMcp {
     fn connect_windows_pipe(path: PathBuf) -> Self {
         Self {
             backend: SessionBackend::WindowsPipe(path),
+            exporter: Arc::default(),
             tool_router: Self::tool_router(),
         }
     }
@@ -110,7 +148,15 @@ impl DesignerMcp {
                         None,
                     )
                 })?;
-                execute_session_request(&mut session, request)
+                match request {
+                    SessionRequest::Export(order) => {
+                        // Drawing takes a while, and changes nothing.
+                        let (document, revision) = (session.document().clone(), session.revision());
+                        drop(session);
+                        self.export(&document, revision, &order)
+                    }
+                    request => execute_session_request(&mut session, request),
+                }
             }
             #[cfg(windows)]
             SessionBackend::WindowsPipe(path) => request_pipe(path, request),
@@ -118,6 +164,31 @@ impl DesignerMcp {
         result
             .map(Json)
             .map_err(|error| ErrorData::invalid_params(error, None))
+    }
+
+    fn export(
+        &self,
+        document: &designer_core::Document,
+        revision: u64,
+        order: &ExportOrder,
+    ) -> Result<Value, String> {
+        let mut exporter = (self.exporter.lock()).unwrap_or_else(|broken| broken.into_inner());
+        let made = make(document, order, |subject, assets, scale| {
+            let exporter = match exporter.as_mut() {
+                Some(exporter) => exporter,
+                None => exporter.insert(Exporter::alone()?),
+            };
+            exporter.png(subject, assets, scale, &|_| {})
+        })?;
+        let made = Made {
+            bytes: made.bytes,
+            size: made.size,
+            scale: made.scale,
+            notes: made.notes.iter().map(ToString::to_string).collect(),
+        };
+        let mut answer = deliver(order, &made)?;
+        answer["revision"] = revision.into();
+        Ok(answer)
     }
 }
 
@@ -302,6 +373,50 @@ impl DesignerMcp {
             time_ms: input.time_ms,
         })
     }
+
+    #[tool(
+        description = "Look at a page or a layer: draws it as the canvas does and returns a PNG picture, with its size and the document revision. Needs a graphics card."
+    )]
+    fn render_image(
+        &self,
+        Parameters(input): Parameters<RenderImageInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Json(mut answer) = self.request(SessionRequest::Export(ExportOrder {
+            page: PageId(input.page_id),
+            layer: input.node_id.map(NodeId),
+            time_ms: input.time_ms,
+            scale: input.scale,
+            editable_text: false,
+            path: None,
+            overwrite: false,
+        }))?;
+        let picture = (answer.as_object_mut())
+            .and_then(|answer| answer.remove("png"))
+            .and_then(|picture| picture.as_str().map(str::to_owned))
+            .ok_or_else(|| ErrorData::internal_error("the answer has no picture", None))?;
+        Ok(CallToolResult::success(vec![
+            ContentBlock::image(picture, "image/png"),
+            ContentBlock::text(answer.to_string()),
+        ]))
+    }
+
+    #[tool(
+        description = "Export a page or a layer to a .png or .svg file. A file that exists is only replaced with `overwrite`. The answer notes what an SVG cannot have just as it is on the canvas."
+    )]
+    fn export_file(
+        &self,
+        Parameters(input): Parameters<ExportFileInput>,
+    ) -> Result<Json<Value>, ErrorData> {
+        self.request(SessionRequest::Export(ExportOrder {
+            page: PageId(input.page_id),
+            layer: input.node_id.map(NodeId),
+            time_ms: input.time_ms,
+            scale: input.scale,
+            editable_text: input.editable_text.unwrap_or(false),
+            path: Some(std::path::absolute(&input.path).unwrap_or_else(|_| input.path.into())),
+            overwrite: input.overwrite.unwrap_or(false),
+        }))
+    }
 }
 
 #[tool_handler]
@@ -393,6 +508,8 @@ mod tests {
             "list_projects",
             "activate_project",
             "open_project",
+            "render_image",
+            "export_file",
         ] {
             assert!(
                 names.iter().any(|name| name == expected),

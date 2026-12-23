@@ -64,12 +64,14 @@ pub enum Dialog {
     Import,
     /// Appearance, shortcuts and system.
     Settings,
+    /// Make pictures of the design.
+    Export,
 }
 
 impl Dialog {
     /// Every window, for tests.
     #[cfg(test)]
-    pub const ALL: [Self; 3] = [Self::Documents, Self::Import, Self::Settings];
+    pub const ALL: [Self; 4] = [Self::Documents, Self::Import, Self::Settings, Self::Export];
 
     /// Window title.
     pub fn title(self) -> &'static str {
@@ -77,6 +79,7 @@ impl Dialog {
             Self::Documents => pick("¿Qué quieres hacer?", "What do you want to do?"),
             Self::Import => pick("Importar", "Import"),
             Self::Settings => pick("Configuración", "Settings"),
+            Self::Export => pick("Exportar", "Export"),
         }
     }
 }
@@ -775,6 +778,125 @@ pub fn untitled() -> &'static str {
 pub fn save_as_keys() -> &'static str {
     pick("Ctrl+Mayús+S", "Ctrl+Shift+S")
 }
+pub fn export() -> &'static str {
+    pick("Exportar…", "Export…")
+}
+pub fn export_keys() -> &'static str {
+    pick("Ctrl+Mayús+E", "Ctrl+Shift+E")
+}
+pub fn export_folder() -> &'static str {
+    pick("Exportar en esta carpeta", "Export to this folder")
+}
+pub fn export_preparing() -> &'static str {
+    pick("Preparando la imagen…", "Preparing the picture…")
+}
+pub fn export_nothing() -> &'static str {
+    pick(
+        "No hay nada visible que exportar.",
+        "There is nothing visible to export.",
+    )
+}
+pub fn export_selection(count: usize) -> String {
+    match count {
+        1 => pick("La capa", "The layer").to_owned(),
+        _ => say!("{count} capas", "{count} layers"),
+    }
+}
+pub fn export_page() -> &'static str {
+    pick("La página", "The page")
+}
+pub fn export_format() -> &'static str {
+    pick("Formato", "Format")
+}
+pub fn export_sizes() -> &'static str {
+    pick("Tamaños", "Sizes")
+}
+pub fn export_too_big() -> &'static str {
+    pick(
+        "Pasaría de 16.384 píxeles de lado",
+        "It would pass 16,384 pixels on a side",
+    )
+}
+pub fn export_texts() -> &'static str {
+    pick("Textos", "Text")
+}
+pub fn export_outlines() -> &'static str {
+    pick("Trazos", "Outlines")
+}
+pub fn export_editable() -> &'static str {
+    pick("Editables", "Editable")
+}
+pub fn export_text_hint(editable: bool) -> &'static str {
+    if editable {
+        pick(
+            "Se pueden corregir, pero necesitan la fuente instalada.",
+            "They can be corrected, but need the font installed.",
+        )
+    } else {
+        pick(
+            "Se ven igual en cualquier programa.",
+            "They look the same in every program.",
+        )
+    }
+}
+pub fn export_more(count: usize) -> String {
+    say!("y {count} más", "and {count} more")
+}
+pub fn export_files(count: usize) -> String {
+    match count {
+        0 => pick("Elige al menos un tamaño", "Choose at least one size").to_owned(),
+        1 => pick("Exportar 1 archivo", "Export 1 file").to_owned(),
+        _ => say!("Exportar {count} archivos", "Export {count} files"),
+    }
+}
+pub fn export_working() -> &'static str {
+    pick("Exportando…", "Exporting…")
+}
+pub fn exported(count: usize, place: &std::path::Path) -> String {
+    let name = place.file_name().unwrap_or(place.as_os_str());
+    let place = name.display();
+    match count {
+        1 => say!("Exportado: {place}", "Exported: {place}"),
+        _ => say!(
+            "{count} archivos exportados en «{place}»",
+            "{count} files exported to “{place}”"
+        ),
+    }
+}
+pub fn export_failed(error: &dyn Display) -> String {
+    say!(
+        "No se pudo exportar. Detalle: {error}",
+        "It could not be exported. Detail: {error}"
+    )
+}
+/// What an SVG cannot have just as it is on the canvas.
+pub fn export_note(note: &designer_render::export::Note) -> String {
+    use designer_render::export::Note;
+    match note {
+        Note::NeedsFonts(fonts) => {
+            let fonts = fonts.join(", ");
+            say!(
+                "Necesita estas fuentes: {fonts}",
+                "It needs these fonts: {fonts}"
+            )
+        }
+        Note::ColoredLetters => pick(
+            "Los emojis se quedan como texto y cada programa usa los suyos.",
+            "Emoji stay as text, and each program uses its own.",
+        )
+        .to_owned(),
+        Note::PictureGradient => pick(
+            "Los degradados angulares y libres van como imagen: SVG no los tiene.",
+            "Angular and free gradients are pictures: SVG has none.",
+        )
+        .to_owned(),
+        Note::Filters => pick(
+            "Sombras y desenfoques van como filtros; algún programa los dibuja distinto.",
+            "Shadows and blurs are filters; some programs draw them differently.",
+        )
+        .to_owned(),
+    }
+}
 pub fn not_saved_yet() -> &'static str {
     pick(
         "Todavía no se ha guardado en un archivo.",
@@ -1099,6 +1221,7 @@ pub fn shortcut_groups() -> [(&'static str, Vec<(&'static str, &'static str)>); 
                     pick("Guardar como", "Save as"),
                     pick("Ctrl+Mayús+S", "Ctrl+Shift+S"),
                 ),
+                (pick("Exportar", "Export"), export_keys()),
                 (pick("Abrir un archivo", "Open a file"), "Ctrl+O"),
                 (pick("Nuevo documento", "New document"), "Ctrl+N"),
                 (pick("Ventana nueva", "New window"), new_window_keys()),

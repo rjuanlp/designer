@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use designer_core::{Document, Operation, PageId};
+use designer_core::{Document, ExportOrder, Operation, PageId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -88,6 +88,8 @@ pub enum SessionRequest {
         /// The file to open, if any.
         path: Option<PathBuf>,
     },
+    /// Make a picture of a page or a layer, for the answer or for a file.
+    Export(ExportOrder),
     /// Evaluate a page at the requested time.
     RenderSnapshot {
         /// Page identifier.
@@ -236,6 +238,8 @@ pub fn execute_session_request(
         SessionRequest::OpenWindow { .. } => {
             Err("only the running application opens windows".into())
         }
+        // Whoever has a graphics card answers it before.
+        SessionRequest::Export(_) => Err("pictures cannot be made here".into()),
         SessionRequest::RenderSnapshot { page_id, time_ms } => {
             let page = session
                 .document()

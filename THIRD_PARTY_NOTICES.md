@@ -11,7 +11,8 @@ Direct graphics dependencies:
 - AccessKit — Apache-2.0 OR MIT; https://github.com/AccessKit/accesskit
 - GPUI 0.2.2, only when built with the `gpui-engine` feature — Apache-2.0;
   https://github.com/zed-industries/zed
-- Vello 0.12.0 — Apache-2.0 OR MIT; https://github.com/linebender/vello
+- Vello 0.12.0 — Apache-2.0 OR MIT; https://github.com/linebender/vello;
+  `vello_shaders` and `vello_encoding` are modified, see `vendor/README.md`
 
 Before distributing a binary, generate the complete dependency inventory from
 Cargo.lock, verify licenses of transitive dependencies and embedded fonts/assets,

@@ -1,4 +1,4 @@
-//! Windows that float over the project: documents, import and settings.
+//! Windows that float over the project: documents, import, export and settings.
 
 use super::thumbnails::Recent;
 use super::*;
@@ -17,6 +17,7 @@ fn wanted_size(dialog: Dialog, tab: SettingsTab) -> (f32, f32) {
     match (dialog, tab) {
         (Dialog::Documents, _) => (980.0, 800.0),
         (Dialog::Import, _) => (640.0, 520.0),
+        (Dialog::Export, _) => (980.0, 640.0),
         (Dialog::Settings, SettingsTab::Appearance) => (760.0, 704.0),
         (Dialog::Settings, _) => (760.0, 652.0),
     }
@@ -199,6 +200,7 @@ impl Shell {
             Dialog::Documents => self.documents(palette, cx),
             Dialog::Import => self.import_window(palette, cx),
             Dialog::Settings => self.settings(palette, cx),
+            Dialog::Export => self.export_window(palette, cx),
         };
         let panel = div()
             .id("dialog")
@@ -552,7 +554,12 @@ impl Shell {
     }
 
     /// Title row of a small window.
-    fn dialog_heading(&self, dialog: Dialog, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn dialog_heading(
+        &self,
+        dialog: Dialog,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         div()
             .flex()
             .flex_none()

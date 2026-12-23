@@ -12,6 +12,7 @@
 
 pub mod bridge;
 pub mod dsg;
+pub mod export;
 mod figma_fig;
 mod figma_gradient;
 mod figma_kiwi;

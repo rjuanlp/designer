@@ -19,9 +19,10 @@ status in detail.
 
 Agreed with the project owner on 2026-12-22. Until then releases are previews.
 An alpha is for real work: someone else can make a design from start to finish,
-take it out of the program and not lose it. None of this is done yet.
+take it out of the program and not lose it. Only the first has been started.
 
-1. Export to PNG, and to SVG if possible.
+1. Export to PNG, and to SVG if possible: made, and checked by its authors in one
+   computer; nobody else has used it yet.
 2. Shadows and rotation, also when importing from Figma.
 3. A promise that files saved in the alpha open in every later version, with
    real files of each version kept as tests.

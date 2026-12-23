@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Export a page or a layer to PNG at one, two or three times its size, and to SVG
+  with its texts as outlines or editable: `Ctrl+Shift+E`, the menu of the file or
+  the menu of a layer. The window shows what will come out and says what an SVG
+  cannot hold.
+- MCP: `render_image` gives the assistant a picture of a page or a layer, and
+  `export_file` writes a PNG or an SVG.
+- Curves are smoother on the canvas and in what is exported.
+- Pages with very many letters or shapes in view at once are drawn where they came
+  out blank. There is still a limit, about half as far again.
+- Fix gradients whose first color is not at the start, or with transparent colors:
+  they now look as in Figma and in an SVG.
 - Several windows, each a workspace: its projects, their order and its size come
   back on their own. `Ctrl+Shift+N` opens one, the menu of a tab moves the
   project to another with its undo history, and the documents window lists them

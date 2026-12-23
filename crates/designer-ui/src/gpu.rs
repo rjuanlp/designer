@@ -63,7 +63,16 @@ impl Card {
             "Only a software adapter is available"
         );
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                // Scenes with very many shapes need more than the default.
+                required_limits: wgpu::Limits {
+                    max_storage_buffer_binding_size:
+                        adapter.limits().max_storage_buffer_binding_size,
+                    max_buffer_size: adapter.limits().max_buffer_size,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))?;
         let lost = Arc::new(AtomicBool::new(false));
         device.set_device_lost_callback({
             let lost = lost.clone();

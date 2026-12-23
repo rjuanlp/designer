@@ -1227,3 +1227,62 @@ In a second run the computer was slower: 27.27 and 26.62 with everything in view
 scales.
 
 `scripts\verify.ps1 -Gpu`: exit 0, 591 passed, 0 failed, 13 ignored.
+
+## 2026-12-23: export, and smoother curves
+
+By Claude, on `claude/export`. A page or a layer goes to PNG or SVG through one
+module of `designer-render`, used by the window, by the pipe and by the MCP server
+without a window. Pictures are drawn in blocks of 1,024 pixels, up to 16,384 a side.
+
+Tried in the app of the release profile, own engine, with a data folder for tests:
+
+- an SVG by the save dialog, and three sizes of a transparent layer to a folder;
+  the second time they are named "... 2" and nothing is overwritten;
+- both menus, the shortcut, light and dark;
+- the SVG and the PNG of the same page in Edge: 0.24 % of the pixels differ by more
+  than 8 levels with outlined text and 0.44 % with editable text, all on edges;
+- the page of 10,000 layers: 0.08 s for the picture of an assistant, 0.25 s for a PNG
+  of 3,894 pixels, 0.03 s for the SVG;
+- `render_image` and `export_file` with `designer-mcp` alone: pictures, files, and an
+  error for unknown pages and layers, sizes too large, other extensions and files
+  that exist.
+
+The comparison showed two faults of the canvas, corrected: the place of the first
+color of a gradient was ignored, and transparent colors were mixed premultiplied.
+
+**Memory.** The first export adds about 70 MB (689 to 760), 64 of them memory shared
+with the graphics card. It does not grow with more: 760, 762 and 764 MB after each of
+three rounds of five pictures. But it is not given back either: 759 MB after 70 s
+at rest, although the exporter is freed. From its source,
+the likely cause is the allocator of wgpu (`gpu-allocator`): it takes memory to read
+from the card in blocks and always keeps the last one, for the next time. This was read,
+not tried without it.
+
+**Curves.** Vello cut curves in lines up to 0.25 pixels away from them; with the
+copies in `vendor/` it is 0.05. Against the exact circle, the edge is wrong by
+5 to 7 levels of 255 on average instead of 29 to 35. When its buffers are full
+Vello draws nothing, and finer curves fill them sooner, so they double for scenes with
+many segments. Letters in view at once in the last scene that was drawn:
+
+| Text | Before | Only finer | Finer, larger buffers |
+| --- | --- | --- | --- |
+| 9 px | 55,000 | 40,000 | 80,000 |
+| 24 px | 45,000 | under 40,000 | 60,000 |
+
+Beyond that a page still comes out blank.
+
+`--benchmark` with 10,000 layers and 200 frames, the version before and this one,
+two runs each, median and p99 in ms:
+
+| View | Before | Now |
+| --- | --- | --- |
+| Everything | 19.83, 27.31 and 21.30, 42.28 | 20.56, 27.06 and 22.43, 35.23 |
+| 50 % | 7.01, 6.77 and 7.92, 8.64 | 7.03, 6.86 and 8.20, 8.66 |
+| 100 % | 7.00, 6.96 and 8.18, 8.99 | 7.02, 6.92 and 8.48, 8.83 |
+| 400 % | 7.01, 7.02 and 8.06, 8.54 | 6.93, 6.97 and 8.81, 8.56 |
+
+Six more runs of everything in view: the three at full speed of the version before
+took 19.79 to 20.00 ms and the two of this one 20.01 and 20.13; the slow ones 26.74 to
+27.07 and 26.92 to 27.65. It costs 0.2 to 0.4 ms there, and nothing seen closer.
+
+`scripts\verify.ps1 -Gpu`: exit 0, 604 passed, 0 failed, 14 ignored.

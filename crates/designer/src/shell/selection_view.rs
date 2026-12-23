@@ -100,6 +100,7 @@ enum Command {
     Fit,
     AutoLayout,
     Component,
+    Export,
     Delete,
 }
 
@@ -977,7 +978,11 @@ impl Shell {
             return Vec::new();
         };
         let Some(node) = self.selection.and_then(|id| page.node(id)) else {
-            return vec![vec![Command::Paste], vec![Command::SelectAll, Command::Fit]];
+            return vec![
+                vec![Command::Paste],
+                vec![Command::SelectAll, Command::Fit],
+                vec![Command::Export],
+            ];
         };
         let one = !self.many_selected();
         let whole = !layers::roots(&page.nodes, &self.selected_set()).is_empty();
@@ -1025,8 +1030,9 @@ impl Shell {
         if layers::nested(&page.nodes) {
             tree.extend([Command::FoldAll, Command::UnfoldAll]);
         }
+        let export = vec![Command::Export];
         let delete = whole.then_some(Command::Delete).into_iter().collect();
-        [edit, group, order, state, build, tree, delete]
+        [edit, group, order, state, build, tree, export, delete]
             .into_iter()
             .filter(|group: &Vec<Command>| !group.is_empty())
             .collect()
@@ -1066,6 +1072,7 @@ impl Shell {
             ),
             Command::AutoLayout => (Icon::AutoLayout, strings::menu_add_auto_layout(), "Mayús+A"),
             Command::Component => (Icon::Component, strings::make_component(), "Ctrl+Alt+K"),
+            Command::Export => (Icon::Export, strings::export(), strings::export_keys()),
             Command::Delete => (Icon::Trash, strings::delete(), "Supr"),
         }
     }
@@ -1087,6 +1094,7 @@ impl Shell {
             Command::Group => return self.group_layers(cx),
             Command::Ungroup => return self.ungroup_layers(cx),
             Command::Order(to) => return self.order_selection(to, cx),
+            Command::Export => return self.show_export(&Export, window, cx),
             Command::Delete => return self.delete_layers(cx),
             Command::FoldAll => return self.fold_all(true),
             Command::UnfoldAll => return self.fold_all(false),
