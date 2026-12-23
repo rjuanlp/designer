@@ -34,7 +34,7 @@ pub use layout::{
     AutoLayout, HorizontalConstraint, LayoutAlign, LayoutDirection, LayoutJustify, NodeLayout,
     Padding, VerticalConstraint,
 };
-pub use styles::{ColorStyle, StyleId, StyleRefs, StyleSlot, Styles, TextStyleDef};
+pub use styles::{ColorStyle, Look, Preset, StyleId, StyleRefs, StyleSlot, Styles, TextStyleDef};
 pub use text::*;
 
 pub use animation::{

@@ -31,6 +31,7 @@ fn doc() -> Document {
             Operation::AddColorStyle {
                 name: "Primario".into(),
                 color: Color::rgb(10, 20, 30),
+                gradient: None,
             },
             Operation::AddTextStyle {
                 name: "Título/Grande".into(),
@@ -93,6 +94,7 @@ fn linked_layers_follow_their_styles_until_edited_by_hand() {
             style: color,
             name: "Primario/500".into(),
             color: Color::rgb(200, 0, 0),
+            gradient: None,
         }],
     );
     assert_eq!(
@@ -115,6 +117,7 @@ fn linked_layers_follow_their_styles_until_edited_by_hand() {
             style: color,
             name: "Primario/500".into(),
             color: Color::rgb(0, 200, 0),
+            gradient: None,
         }],
     );
     assert_eq!(
@@ -164,6 +167,7 @@ fn links_are_checked() {
         Operation::AddColorStyle {
             name: " ".into(),
             color: Color::rgb(0, 0, 0),
+            gradient: None,
         },
         Operation::DeleteStyle { style: StyleId(42) },
     ] {
@@ -225,8 +229,119 @@ fn instances_follow_styles_and_keep_linked_overrides() {
             style: StyleId(1),
             name: "Primario".into(),
             color: Color::rgb(9, 9, 9),
+            gradient: None,
         }],
     );
     assert_eq!(copy(&doc).fill, Some(Color::rgb(9, 9, 9)));
     doc.validate().unwrap();
+}
+
+fn look(doc: &Document, id: u64) -> Look {
+    Look::of(doc.pages[0].node(NodeId(id)).unwrap())
+}
+
+#[test]
+fn a_saved_gradient_fills_the_layers_that_link_to_it() {
+    let (red, blue) = (Color::rgb(200, 0, 0), Color::rgb(0, 0, 200));
+    let gradient = Gradient::between(GradientKind::Linear, 90.0, red, blue);
+    let doc = apply(
+        &doc(),
+        &[
+            Operation::AddColorStyle {
+                name: "Atardecer".into(),
+                color: Color::rgb(9, 9, 9),
+                gradient: Some(gradient.clone()),
+            },
+            Operation::LinkStyle {
+                page: PAGE,
+                node: NodeId(1),
+                slot: StyleSlot::Fill,
+                style: Some(StyleId(3)),
+            },
+        ],
+    );
+    let node = doc.pages[0].node(NodeId(1)).unwrap();
+    assert_eq!(node.gradient, Some(gradient));
+    assert_eq!(node.fill, Some(red), "the color is where it starts");
+    // Turning it into a color takes the gradient away from the layers too.
+    let update = Operation::UpdateColorStyle {
+        style: StyleId(3),
+        name: "Atardecer".into(),
+        color: blue,
+        gradient: None,
+    };
+    let doc = apply(&doc, &[update]);
+    let node = doc.pages[0].node(NodeId(1)).unwrap();
+    assert_eq!((node.fill, &node.gradient), (Some(blue), &None));
+    doc.validate().unwrap();
+}
+
+#[test]
+fn a_preset_gives_its_look_and_nothing_else() {
+    let mut wanted = look(&doc(), 1);
+    wanted.fill = Some(Color::rgb(7, 7, 7));
+    wanted.corner_radius = Some(12.0);
+    wanted.opacity = 0.5;
+    let (page, preset) = (PAGE, StyleId(3));
+    let give = |node| Operation::ApplyPreset {
+        page,
+        node: NodeId(node),
+        preset,
+    };
+    let before = doc();
+    let doc = apply(
+        &before,
+        &[
+            Operation::AddPreset {
+                name: "Tarjeta".into(),
+                look: wanted.clone(),
+            },
+            give(1),
+            give(2),
+        ],
+    );
+    assert_eq!(look(&doc, 1), wanted);
+    let text = doc.pages[0].node(NodeId(2)).unwrap();
+    let old = before.pages[0].node(NodeId(2)).unwrap();
+    // A text has no corners, and keeps its typography and its box.
+    assert_eq!((text.fill, text.opacity), (wanted.fill, 0.5));
+    assert_eq!((&text.kind, text.bounds), (&old.kind, old.bounds));
+    let users = |doc: &Document| styles::preset_users(doc, preset).len();
+    assert_eq!(users(&doc), 2);
+
+    // Writing the same value changes nothing; another one lets it go.
+    let opacity = |opacity| Operation::SetOpacity {
+        page,
+        node: NodeId(1),
+        opacity,
+    };
+    assert_eq!(users(&apply(&doc, &[opacity(0.5)])), 2);
+    assert_eq!(users(&apply(&doc, &[opacity(0.9)])), 1);
+
+    // Changing the preset leaves the layers alone, unless they are asked to.
+    let mut other = wanted.clone();
+    other.fill = Some(Color::rgb(90, 0, 0));
+    let update = Operation::UpdatePreset {
+        preset,
+        name: "Tarjeta".into(),
+        look: other.clone(),
+    };
+    let alone = apply(&doc, std::slice::from_ref(&update));
+    assert_eq!(look(&alone, 1), wanted);
+    assert_eq!(users(&alone), 0);
+    let all = apply(&doc, &[update, give(1), give(2)]);
+    assert_eq!(look(&all, 1), other);
+    assert_eq!(users(&all), 2);
+
+    let renamed = Operation::UpdatePreset {
+        preset,
+        name: "Ficha".into(),
+        look: wanted,
+    };
+    assert_eq!(users(&apply(&doc, &[renamed])), 2);
+    let deleted = apply(&doc, &[Operation::DeleteStyle { style: preset }]);
+    assert_eq!(users(&deleted), 0);
+    deleted.validate().unwrap();
+    let json = serde_json::to_string(&doc).unwrap();
+    assert_eq!(serde_json::from_str::<Document>(&json).unwrap(), doc);
 }

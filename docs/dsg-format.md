@@ -1,10 +1,10 @@
-# DSG format — schema 9
+# DSG format — schema 10
 
 A `.dsg` file is a ZIP archive with:
 
 | Entry | Content |
 | --- | --- |
-| `manifest.json` | `format: "designer-dsg"`, `schema_version: 9` and a generator string. |
+| `manifest.json` | `format: "designer-dsg"`, `schema_version: 10` and a generator string. |
 | `document.json` | The document in UTF-8. Identifiers survive save and open. |
 | `assets/<sha256>.png`, `.jpg` | Images used by the document. |
 | `fonts/<sha256>.ttf`, `.otf` | Embedded fonts used by the document. |
@@ -12,7 +12,7 @@ A `.dsg` file is a ZIP archive with:
 Details are in [text and images](text-images-format.md),
 [layout](layout-format.md) and [components and styles](components-format.md).
 
-Writes always use schema 9. Versions 1 to 8 remain readable; missing fields
+Writes always use schema 10. Versions 1 to 9 remain readable; missing fields
 take defaults that keep older documents looking the same. A newer schema is
 refused. **The format is not frozen**: until it is, a new version may write
 files that older builds cannot open. Do not use simultaneous writers.
@@ -40,7 +40,8 @@ the first color: `{ "kind", "angle", "stops" }`. `kind` is `linear`, `radial`,
 right. There are 2 to 16 `stops` in order, `{ "position", "color", "x", "y" }`,
 all from 0 to 1. A `free` gradient ignores `position` and blends the colors by
 their distance to `x` and `y`, which the other kinds ignore. Strokes, the
-canvas, saved colors and prototype states have plain colors only.
+canvas and prototype states have plain colors only; saved colors can have a
+gradient since schema 10 (see [components and styles](components-format.md)).
 
 ## Effects (schema 9)
 

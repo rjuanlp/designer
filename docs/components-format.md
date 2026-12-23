@@ -53,6 +53,28 @@ a linked fill, stroke or text style by hand unlinks it; deleting a style
 keeps the layers' values and removes the links. In an instance, linking a
 copy is an override and the link travels with it.
 
+## Saved gradients and presets (schema 10)
+
+A color style can have a `gradient`, which the fills linked to it take; its
+`color` is then the first color, which is what strokes take. Updating a style
+without a gradient makes it a plain color.
+
+`styles.presets` holds `{ name, look }`, with ids shared with the other kinds.
+A `look` is what a layer looks like whatever its size, place and content:
+`fill`, `gradient`, `stroke`, `corner_radius`, `effects`, `opacity` and, from
+a text, its `text` style. Giving it to a layer (`apply_preset`) copies what the
+layer can have and removes its links to other styles.
+
+A layer's `styles.preset` says which preset it looks like. It is not a live
+link: changing the preset leaves the layer as it is and removes the mark, and so
+does changing the look of the layer by hand. To change them all, send
+`update_preset` and an `apply_preset` for each one in the same transaction.
+
+Operations: `add_preset`, `update_preset`, `apply_preset`; `delete_style` also
+deletes presets.
+
+## Operations
+
 Operations: `add_color_style`, `add_text_style`, `update_color_style`,
 `update_text_style`, `delete_style`, `link_style` (with `style: null` to
 unlink).

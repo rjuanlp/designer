@@ -75,6 +75,7 @@ fn layouts_styles_and_instances_do_not_copy_what_they_leave_alone() {
         Operation::AddColorStyle {
             name: "Marca".into(),
             color: Color::rgb(9, 9, 9),
+            gradient: None,
         },
     );
     let style = *base.styles.colors.keys().next().unwrap();

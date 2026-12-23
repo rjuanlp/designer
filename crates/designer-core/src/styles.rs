@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Color, NodeKind, SharedNode, TextStyle};
+use crate::{Color, Effect, Gradient, Node, NodeKind, SharedNode, Stroke, TextStyle};
 
 /// Most styles of each kind in a document.
 pub const MAX_STYLES: usize = 512;
@@ -22,13 +22,109 @@ pub const MAX_STYLE_NAME_CHARS: usize = 100;
 #[serde(transparent)]
 pub struct StyleId(pub u64);
 
-/// A named color.
+/// A named color, or a named gradient.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ColorStyle {
     /// Name shown to the user, such as "Primario/500".
     pub name: String,
-    /// The color.
+    /// The color: the first one of a gradient, which is what a stroke takes.
     pub color: Color,
+    /// The gradient a fill takes instead of the color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Gradient>,
+}
+
+/// How a layer looks, whatever its size and place.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Look {
+    /// Fill color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Color>,
+    /// Gradient of the fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Gradient>,
+    /// Outline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<Stroke>,
+    /// Corner radius, from a layer that has corners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<f64>,
+    /// Shadows and blurs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
+    /// Opacity, from 0 to 1.
+    pub opacity: f64,
+    /// Typography, from a text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextStyle>,
+}
+
+impl Look {
+    /// How a layer looks now.
+    pub fn of(node: &Node) -> Self {
+        Self {
+            fill: node.fill,
+            gradient: node.gradient.clone(),
+            stroke: node.stroke,
+            corner_radius: node.kind.corner_radius(),
+            effects: node.effects.clone(),
+            opacity: node.opacity,
+            text: match &node.kind {
+                NodeKind::Text { style, .. } => Some(style.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// Whether every value is acceptable.
+    pub fn is_valid(&self) -> bool {
+        self.gradient
+            .as_ref()
+            .is_none_or(|gradient| gradient.is_valid() && self.fill.is_some())
+            && self.stroke.is_none_or(|stroke| stroke.is_valid())
+            && self
+                .corner_radius
+                .is_none_or(|radius| radius.is_finite() && radius >= 0.0)
+            && self.effects.len() <= crate::MAX_EFFECTS
+            && self.effects.iter().all(Effect::is_valid)
+            && (0.0..=1.0).contains(&self.opacity)
+            && self.text.as_ref().is_none_or(TextStyle::is_valid)
+    }
+
+    /// Give a layer this look, as far as its kind has the properties. The
+    /// links to styles go, as the values no longer come from them.
+    pub(crate) fn give(&self, node: &mut Node) {
+        node.opacity = self.opacity;
+        node.effects.clone_from(&self.effects);
+        if !matches!(node.kind, NodeKind::Group) {
+            node.stroke = self.stroke;
+            node.styles.stroke = None;
+        }
+        if !matches!(node.kind, NodeKind::Group | NodeKind::Image { .. }) {
+            node.fill = self.fill;
+            node.gradient.clone_from(&self.gradient);
+            node.styles.fill = None;
+        }
+        if let (Some(radius), Some(corner)) = (self.corner_radius, node.kind.corner_radius_mut()) {
+            *corner = radius;
+        }
+        if let (Some(text), NodeKind::Text { style, .. }) = (&self.text, &mut node.kind) {
+            // The text box mode belongs to the layer.
+            let sizing = style.sizing;
+            style.clone_from(text);
+            style.sizing = sizing;
+            node.styles.text = None;
+        }
+    }
+}
+
+/// A named look that can be given to any layer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    /// Name shown to the user.
+    pub name: String,
+    /// The look.
+    pub look: Look,
 }
 
 /// A named text style.
@@ -49,12 +145,15 @@ pub struct Styles {
     /// Text styles.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub texts: BTreeMap<StyleId, TextStyleDef>,
+    /// Presets.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub presets: BTreeMap<StyleId, Preset>,
 }
 
 impl Styles {
     /// Whether there are no styles.
     pub fn is_empty(&self) -> bool {
-        self.colors.is_empty() && self.texts.is_empty()
+        self.colors.is_empty() && self.texts.is_empty() && self.presets.is_empty()
     }
 
     /// The next free identifier.
@@ -63,6 +162,7 @@ impl Styles {
             .colors
             .keys()
             .chain(self.texts.keys())
+            .chain(self.presets.keys())
             .map(|id| id.0)
             .max()
             .unwrap_or(0);
@@ -74,12 +174,24 @@ impl Styles {
         let name = |n: &str| !n.trim().is_empty() && n.chars().count() <= MAX_STYLE_NAME_CHARS;
         self.colors.len() <= MAX_STYLES
             && self.texts.len() <= MAX_STYLES
-            && self.colors.values().all(|s| name(&s.name))
+            && self.presets.len() <= MAX_STYLES
+            && self
+                .colors
+                .values()
+                .all(|s| name(&s.name) && s.gradient.as_ref().is_none_or(Gradient::is_valid))
+            && self
+                .presets
+                .values()
+                .all(|s| name(&s.name) && s.look.is_valid())
             && self
                 .texts
                 .values()
                 .all(|s| name(&s.name) && s.style.is_valid())
             && !self.colors.keys().any(|id| self.texts.contains_key(id))
+            && !self
+                .presets
+                .keys()
+                .any(|id| self.colors.contains_key(id) || self.texts.contains_key(id))
     }
 }
 
@@ -107,6 +219,10 @@ pub struct StyleRefs {
     /// Text style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<StyleId>,
+    /// The preset the layer got its look from, while it keeps it. Unlike the
+    /// others, changing the preset does not change the layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<StyleId>,
 }
 
 impl StyleRefs {
@@ -151,7 +267,7 @@ pub(crate) fn apply(nodes: &mut [SharedNode], styles: &Styles) {
         let node = &mut **node;
         if let Some(style) = node.styles.fill.and_then(|id| styles.colors.get(&id)) {
             node.fill = Some(style.color);
-            node.gradient = None;
+            node.gradient.clone_from(&style.gradient);
         }
         if let (Some(style), Some(stroke)) = (
             node.styles.stroke.and_then(|id| styles.colors.get(&id)),
@@ -183,6 +299,9 @@ pub(crate) fn unlink(nodes: &mut [SharedNode], id: StyleId) {
                 node.styles.set(slot, None);
             }
         }
+        if node.styles.preset == Some(id) {
+            node.styles.preset = None;
+        }
         unlink(&mut node.children, id);
     }
 }
@@ -199,6 +318,9 @@ pub(crate) fn links_valid(nodes: &[SharedNode], styles: &Styles) -> bool {
             && n.styles
                 .text
                 .is_none_or(|id| styles.texts.contains_key(&id))
+            && n.styles
+                .preset
+                .is_none_or(|id| styles.presets.contains_key(&id))
             && links_valid(&n.children, styles)
     })
 }
@@ -213,4 +335,34 @@ pub fn usage(nodes: &[SharedNode], counts: &mut BTreeMap<StyleId, usize>) {
         }
         usage(&node.children, counts);
     }
+}
+
+/// The layers that keep the look a preset gave them, in every page. Layers
+/// inside an instance are left out: they follow their main.
+pub fn preset_users(
+    document: &crate::Document,
+    preset: StyleId,
+) -> Vec<(crate::PageId, crate::NodeId)> {
+    fn walk(
+        page: crate::PageId,
+        nodes: &[SharedNode],
+        preset: StyleId,
+        found: &mut Vec<(crate::PageId, crate::NodeId)>,
+    ) {
+        use crate::ComponentRole::{Copy, Instance};
+        for node in nodes {
+            if matches!(node.component, Some(Copy { .. } | Instance { .. })) {
+                continue;
+            }
+            if node.styles.preset == Some(preset) {
+                found.push((page, node.id));
+            }
+            walk(page, &node.children, preset, found);
+        }
+    }
+    let mut found = Vec::new();
+    for page in &document.pages {
+        walk(page.id, &page.nodes, preset, &mut found);
+    }
+    found
 }

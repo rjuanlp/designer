@@ -120,6 +120,36 @@ pub enum Operation {
         name: String,
         /// Color.
         color: Color,
+        /// The gradient a fill takes instead, which starts with the color.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gradient: Option<crate::Gradient>,
+    },
+    /// Add a preset; it gets the next free style identifier.
+    AddPreset {
+        /// Name.
+        name: String,
+        /// The look it gives.
+        look: crate::Look,
+    },
+    /// Rename a preset or change its look. The layers that had it keep the
+    /// look they have, and no longer count as using it if it changed.
+    UpdatePreset {
+        /// The preset.
+        preset: crate::StyleId,
+        /// New name.
+        name: String,
+        /// New look.
+        look: crate::Look,
+    },
+    /// Give a layer the look of a preset, as far as it has the properties.
+    /// Its size, place and content stay.
+    ApplyPreset {
+        /// Target page.
+        page: PageId,
+        /// Target layer.
+        node: NodeId,
+        /// The preset.
+        preset: crate::StyleId,
     },
     /// Add a text style; it gets the next free style identifier.
     AddTextStyle {
@@ -136,6 +166,9 @@ pub enum Operation {
         name: String,
         /// New color.
         color: Color,
+        /// The gradient a fill takes instead, which starts with the color.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gradient: Option<crate::Gradient>,
     },
     /// Rename a text style or change its typography; linked layers follow.
     UpdateTextStyle {
@@ -626,8 +659,11 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 52] = [
+    pub const NAMES: [&'static str; 55] = [
         "add_color_style",
+        "add_preset",
+        "update_preset",
+        "apply_preset",
         "add_text_style",
         "update_color_style",
         "update_text_style",
@@ -1008,6 +1044,7 @@ impl Document {
         node.styles.fill = node.styles.fill.filter(colors);
         node.styles.stroke = node.styles.stroke.filter(colors);
         node.styles.text = (node.styles.text).filter(|id| self.styles.texts.contains_key(id));
+        node.styles.preset = (node.styles.preset).filter(|id| self.styles.presets.contains_key(id));
         for child in &mut node.children {
             self.settle_links(child);
         }
@@ -1019,7 +1056,16 @@ impl Document {
         affected: &mut Vec<NodeId>,
     ) -> Result<(), CommandError> {
         self.check_instance_structure(operation)?;
+        // A layer that no longer looks like its preset stops counting as one
+        // that uses it.
+        let preset = self.preset_look(operation);
         self.apply_inner(operation, affected)?;
+        if let Some((page, node, before)) = preset
+            && let Ok(target) = self.node_mut(page, node)
+            && crate::Look::of(target) != before
+        {
+            target.styles.preset = None;
+        }
         // Editing a linked property by hand unlinks it from its style.
         let unlinked = match operation {
             Operation::SetFill { page, node, .. } | Operation::SetGradient { page, node, .. } => {
@@ -1046,6 +1092,38 @@ impl Document {
         Ok(())
     }
 
+    /// The look of the layer an operation is about to change, if it has the
+    /// one of a preset.
+    fn preset_look(&self, operation: &Operation) -> Option<(PageId, NodeId, crate::Look)> {
+        let (page, node) = match operation {
+            Operation::SetFill { page, node, .. }
+            | Operation::SetGradient { page, node, .. }
+            | Operation::SetStroke { page, node, .. }
+            | Operation::SetEffects { page, node, .. }
+            | Operation::SetOpacity { page, node, .. }
+            | Operation::SetCornerRadius { page, node, .. }
+            | Operation::SetTextStyle { page, node, .. } => (*page, *node),
+            Operation::LinkStyle {
+                page,
+                node,
+                style: Some(style),
+                ..
+            } => {
+                let target = self.page(*page)?.node(*node)?;
+                target.styles.preset?;
+                // The value of the style comes later: any link counts.
+                let mut before = crate::Look::of(target);
+                before.opacity = -1.0;
+                let _ = style;
+                return Some((*page, *node, before));
+            }
+            _ => return None,
+        };
+        let target = self.page(page)?.node(node)?;
+        target.styles.preset?;
+        Some((page, node, crate::Look::of(target)))
+    }
+
     fn apply_inner(
         &mut self,
         operation: &Operation,
@@ -1054,6 +1132,9 @@ impl Document {
         use CommandError::{UnknownNode, UnknownPage};
         match operation {
             Operation::AddColorStyle { .. }
+            | Operation::AddPreset { .. }
+            | Operation::UpdatePreset { .. }
+            | Operation::ApplyPreset { .. }
             | Operation::AddTextStyle { .. }
             | Operation::UpdateColorStyle { .. }
             | Operation::UpdateTextStyle { .. }
@@ -1711,14 +1792,73 @@ impl Document {
         };
         let unknown = |id: crate::StyleId| CommandError::UnknownStyle(id);
         match operation {
-            Operation::AddColorStyle { name, color } => {
+            Operation::AddPreset { name, look } => {
+                check_name(name)?;
+                let id = self.styles.next_id();
+                let name = name.trim().to_owned();
+                let look = look.clone();
+                self.styles.presets.insert(id, crate::Preset { name, look });
+            }
+            Operation::UpdatePreset { preset, name, look } => {
+                check_name(name)?;
+                let known = self.styles.presets.get_mut(preset);
+                let target = known.ok_or(unknown(*preset))?;
+                target.name = name.trim().to_owned();
+                if target.look != *look {
+                    target.look = look.clone();
+                    for page in &mut self.pages {
+                        crate::styles::unlink(&mut page.nodes, *preset);
+                    }
+                }
+            }
+            Operation::ApplyPreset { page, node, preset } => {
+                let known = self.styles.presets.get(preset);
+                let look = known.ok_or(unknown(*preset))?.look.clone();
+                let copy = matches!(self.role(*page, *node), Some(ComponentRole::Copy { .. }));
+                let target = self.node_mut(*page, *node)?;
+                let before = target.clone();
+                look.give(target);
+                if copy {
+                    // The shape of a layer inside an instance is its main's.
+                    if let (Some(radius), Some(corner)) =
+                        (before.kind.corner_radius(), target.kind.corner_radius_mut())
+                    {
+                        *corner = radius;
+                    }
+                }
+                target.styles.preset = Some(*preset);
+                use crate::Overridable as O;
+                let text = |node: &Node| crate::Look::of(node).text;
+                let changed = [
+                    (
+                        O::Fill,
+                        (before.fill, &before.gradient) != (target.fill, &target.gradient),
+                    ),
+                    (O::Stroke, before.stroke != target.stroke),
+                    (O::Effects, before.effects != target.effects),
+                    (O::Opacity, before.opacity != target.opacity),
+                    (O::TextStyle, text(&before) != text(target)),
+                ];
+                for (property, _) in changed.into_iter().filter(|(_, changed)| *changed) {
+                    crate::components::mark_override(target, property);
+                }
+                affected.push(*node);
+            }
+            Operation::AddColorStyle {
+                name,
+                color,
+                gradient,
+            } => {
                 check_name(name)?;
                 let id = self.styles.next_id();
                 self.styles.colors.insert(
                     id,
                     crate::ColorStyle {
                         name: name.trim().to_owned(),
-                        color: *color,
+                        color: gradient
+                            .as_ref()
+                            .map_or(*color, crate::Gradient::first_color),
+                        gradient: gradient.clone(),
                     },
                 );
             }
@@ -1733,11 +1873,19 @@ impl Document {
                     },
                 );
             }
-            Operation::UpdateColorStyle { style, name, color } => {
+            Operation::UpdateColorStyle {
+                style,
+                name,
+                color,
+                gradient,
+            } => {
                 check_name(name)?;
                 let target = self.styles.colors.get_mut(style).ok_or(unknown(*style))?;
                 target.name = name.trim().to_owned();
-                target.color = *color;
+                target.color = gradient
+                    .as_ref()
+                    .map_or(*color, crate::Gradient::first_color);
+                target.gradient.clone_from(gradient);
             }
             Operation::UpdateTextStyle { style, name, text } => {
                 check_name(name)?;
@@ -1747,6 +1895,7 @@ impl Document {
             }
             Operation::DeleteStyle { style } => {
                 if self.styles.colors.remove(style).is_none()
+                    && self.styles.presets.remove(style).is_none()
                     && self.styles.texts.remove(style).is_none()
                 {
                     return Err(unknown(*style));
@@ -2187,6 +2336,9 @@ impl Operation {
         "update_text_style",
         "delete_style",
         "link_style",
+        "add_preset",
+        "update_preset",
+        "apply_preset",
         "add_instance",
         "detach_instance",
         "reset_overrides",
@@ -2231,6 +2383,9 @@ impl Operation {
             Self::UpdateColorStyle { .. } => "update_color_style",
             Self::UpdateTextStyle { .. } => "update_text_style",
             Self::DeleteStyle { .. } => "delete_style",
+            Self::AddPreset { .. } => "add_preset",
+            Self::UpdatePreset { .. } => "update_preset",
+            Self::ApplyPreset { .. } => "apply_preset",
             Self::LinkStyle { .. } => "link_style",
             Self::CreateComponent { .. } => "create_component",
             Self::AddInstance { .. } => "add_instance",
@@ -2891,6 +3046,21 @@ mod tests {
             Operation::AddColorStyle {
                 name: "Primario".into(),
                 color: Color::rgb(1, 2, 3),
+                gradient: None,
+            },
+            Operation::AddPreset {
+                name: "Tarjeta".into(),
+                look: crate::Look::of(&crate::sample_document().pages[0].nodes[0]),
+            },
+            Operation::UpdatePreset {
+                preset: crate::StyleId(3),
+                name: "Tarjeta".into(),
+                look: crate::Look::of(&crate::sample_document().pages[0].nodes[0]),
+            },
+            Operation::ApplyPreset {
+                page: PAGE,
+                node: NodeId(1),
+                preset: crate::StyleId(3),
             },
             Operation::AddTextStyle {
                 name: "Título".into(),
@@ -2900,6 +3070,7 @@ mod tests {
                 style: crate::StyleId(1),
                 name: "Primario".into(),
                 color: Color::rgb(1, 2, 3),
+                gradient: None,
             },
             Operation::UpdateTextStyle {
                 style: crate::StyleId(2),

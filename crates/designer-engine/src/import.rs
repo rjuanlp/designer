@@ -2026,10 +2026,14 @@ impl ImportContext {
                         }
                         (StyleSlot::Fill, _) if node.gradient.is_some() => false,
                         (StyleSlot::Fill, _) => node.fill.is_some_and(|color| {
-                            document
-                                .styles
-                                .colors
-                                .insert(id, ColorStyle { name, color });
+                            document.styles.colors.insert(
+                                id,
+                                ColorStyle {
+                                    name,
+                                    color,
+                                    gradient: None,
+                                },
+                            );
                             true
                         }),
                         (StyleSlot::Stroke, _) => node.stroke.is_some_and(|s| {
@@ -2038,6 +2042,7 @@ impl ImportContext {
                                 ColorStyle {
                                     name,
                                     color: s.color,
+                                    gradient: None,
                                 },
                             );
                             true

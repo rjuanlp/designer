@@ -136,10 +136,12 @@ impl Shell {
         let op = if let Some(style) = styles.colors.get(&id) {
             let mut name = style.name.clone();
             let mut color = style.color;
+            let mut gradient = style.gradient.clone();
             match field {
                 StyleField::Name => name = text.trim().to_owned(),
                 StyleField::Color => match crate::inspector::parse_color(text) {
-                    Some(c) => color = c,
+                    Some(c) if c != color => (color, gradient) = (c, None),
+                    Some(_) => {}
                     None => {
                         self.status = Some(strings::invalid_property().into());
                         cx.notify();
@@ -151,6 +153,7 @@ impl Shell {
                 style: id,
                 name,
                 color,
+                gradient,
             }
         } else if let Some(style) = styles.texts.get(&id) {
             Operation::UpdateTextStyle {
@@ -388,7 +391,7 @@ impl Shell {
             frame = frame.child(
                 line()
                     .child(
-                        inspector_view::paint_swatch(c, None, palette)
+                        inspector_view::paint_swatch(c, style.gradient.clone(), palette)
                             .id(("style-swatch", id.0))
                             .occlude()
                             .cursor_pointer()

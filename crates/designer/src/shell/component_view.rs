@@ -420,6 +420,7 @@ impl Shell {
                 Some(color) => Operation::AddColorStyle {
                     name: strings::new_style_name("Color", document.styles.colors.len() + 1),
                     color,
+                    gradient: node.gradient.clone(),
                 },
                 None => return,
             },
@@ -427,6 +428,7 @@ impl Shell {
                 Some(stroke) => Operation::AddColorStyle {
                     name: strings::new_style_name("Color", document.styles.colors.len() + 1),
                     color: stroke.color,
+                    gradient: None,
                 },
                 None => return,
             },

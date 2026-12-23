@@ -53,6 +53,13 @@ enum Paint {
 }
 
 impl Paint {
+    fn gradient(&self) -> Option<Gradient> {
+        match self {
+            Self::Solid(_) => None,
+            Self::Gradient(gradient) => Some(gradient.clone()),
+        }
+    }
+
     /// The color being edited: the only one, or that of a stop.
     fn color(&self, stop: usize) -> Color {
         match self {
@@ -381,7 +388,10 @@ impl Shell {
             }
             PickTarget::Style(id) => {
                 let style = self.session.document().styles.colors.get(id)?;
-                Some(Paint::Solid(style.color))
+                Some(match &style.gradient {
+                    Some(gradient) => Paint::Gradient(gradient.clone()),
+                    None => Paint::Solid(style.color),
+                })
             }
         }
     }
@@ -412,6 +422,7 @@ impl Shell {
                             style: *style,
                             name: known.name.clone(),
                             color,
+                            gradient: paint.gradient(),
                         }])
                     }
                     PickTarget::Effect(layers, index) => {
@@ -789,7 +800,7 @@ impl Shell {
                 .is_some_and(|_| target.nodes == this.selected_nodes()),
             PickTarget::Draft => this.typing_new_text(),
             PickTarget::Canvas(_) => this.selection.is_none(),
-            PickTarget::Style(_) => this.components_open,
+            PickTarget::Style(_) => this.screen.edits(),
         };
         let open = !self.covered() && (self.picker.as_ref()).is_some_and(|p| still(self, p));
         let paint = self.shown_paint().filter(|_| open);
@@ -828,9 +839,8 @@ impl Shell {
 
     /// Use a saved color: layers follow it from then on.
     fn use_saved_color(&mut self, style: StyleId, color: Color, cx: &mut Context<Self>) {
-        let solid = matches!(self.shown_paint(), Some(Paint::Solid(_)));
         let links = self.picker.as_ref().and_then(|picker| {
-            let (target, slot) = saved_slot(&picker.target).filter(|_| solid)?;
+            let (target, slot) = saved_slot(&picker.target)?;
             Some(link_operations(target, slot, style))
         });
         match links {
@@ -847,11 +857,10 @@ impl Shell {
         let styles = &self.session.document().styles;
         let mut operations = vec![Operation::AddColorStyle {
             name: strings::new_style_name("Color", styles.colors.len() + 1),
-            color: paint.color(picker.stop),
+            color: paint.color(0),
+            gradient: paint.gradient(),
         }];
-        if matches!(paint, Paint::Solid(_))
-            && let Some((target, slot)) = saved_slot(&picker.target)
-        {
+        if let Some((target, slot)) = saved_slot(&picker.target) {
             operations.extend(link_operations(target, slot, styles.next_id()));
         }
         self.apply_edit(&operations, cx);
@@ -929,7 +938,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         // Prototype states only change the plain color.
-        if !matches!(&picker.target, PickTarget::Fill(target) if target.state.is_none()) {
+        let blends = match &picker.target {
+            PickTarget::Fill(target) => target.state.is_none(),
+            PickTarget::Style(_) => true,
+            _ => false,
+        };
+        if !blends {
             return None;
         }
         let current = match paint {
@@ -1339,7 +1353,10 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let swatch = |name: (&'static str, usize), color: Color, label: SharedString| {
+        let swatch = |name: (&'static str, usize),
+                      color: Color,
+                      gradient: Option<Gradient>,
+                      label: SharedString| {
             div()
                 .id(name)
                 .flex_none()
@@ -1351,7 +1368,7 @@ impl Shell {
                 .cursor_pointer()
                 .hover(|style| style.border_color(rgb(palette.accent)))
                 .tooltip(tooltip(label, palette))
-                .child(paint_sample(color, None, CELL, palette))
+                .child(paint_sample(color, gradient, CELL, palette))
         };
         let group =
             |title: Option<&'static str>, action: Option<AnyElement>, items: Vec<AnyElement>| {
@@ -1378,9 +1395,14 @@ impl Shell {
             };
         let plain = |name: &'static str, colors: Vec<Color>, cx: &mut Context<Self>| {
             let items = colors.into_iter().enumerate().map(|(index, color)| {
-                swatch((name, index), color, inspector::color_text(color).into())
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_color(color, cx)))
-                    .into_any_element()
+                swatch(
+                    (name, index),
+                    color,
+                    None,
+                    inspector::color_text(color).into(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_color(color, cx)))
+                .into_any_element()
             });
             items.collect::<Vec<_>>()
         };
@@ -1401,6 +1423,7 @@ impl Shell {
                     swatch(
                         ("saved-color", id.0 as usize),
                         color,
+                        style.gradient.clone(),
                         style.name.clone().into(),
                     )
                     .on_click(
