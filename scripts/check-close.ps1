@@ -21,6 +21,18 @@ public static class Win {
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32")] static extern int GetWindowTextLength(IntPtr window);
+    /// The window with a title: .NET may take for the main one another that
+    /// nobody sees.
+    public static IntPtr Titled(uint wanted) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, data) => {
+            uint process; GetWindowThreadProcessId(window, out process);
+            if (process != wanted || !IsWindowVisible(window) || GetWindowTextLength(window) == 0) return true;
+            found = window; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
     public static IntPtr Dialog(uint wanted) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((window, data) => {
@@ -61,12 +73,12 @@ try {
     }
     Start-Sleep 14
     foreach ($app in $running) {
-        $app.Refresh()
+        $window = [Win]::Titled($app.Id)
         # Delete removes the selected layer, which leaves unsaved changes.
-        [void][Win]::PostMessage($app.MainWindowHandle, 0x100, [IntPtr]0x2E, [IntPtr]0x1530001)
-        [void][Win]::PostMessage($app.MainWindowHandle, 0x101, [IntPtr]0x2E, [IntPtr]::new(-1051525119))
+        [void][Win]::PostMessage($window, 0x100, [IntPtr]0x2E, [IntPtr]0x1530001)
+        [void][Win]::PostMessage($window, 0x101, [IntPtr]0x2E, [IntPtr]::new(-1051525119))
         Start-Sleep -Milliseconds 500
-        [void]$app.CloseMainWindow()
+        [void][Win]::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
     }
     foreach ($app in $running) {
         $dialog = [IntPtr]::Zero
@@ -76,7 +88,7 @@ try {
             Start-Sleep -Milliseconds 100
             $dialog = [Win]::Dialog($app.Id)
             if ($dialog -eq 0) {
-                try { $button = Get-DiscardButton $app.MainWindowHandle } catch { $button = $null }
+                try { $button = Get-DiscardButton ([Win]::Titled($app.Id)) } catch { $button = $null }
             }
         }
         # Without the question, nothing was edited and the run proves nothing.

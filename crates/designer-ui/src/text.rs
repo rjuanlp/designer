@@ -3,7 +3,10 @@
 use std::{cell::RefCell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
 
 use parley::{FontContext, FontFamilyName, GenericFamily, Layout, LayoutContext, StyleProperty};
-use vello::kurbo::{Affine, Diagonal2};
+use vello::{
+    kurbo::{Affine, BezPath, Diagonal2, Rect, Stroke},
+    peniko::Fill,
+};
 
 use crate::{
     App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement,
@@ -74,12 +77,24 @@ impl From<String> for SharedString {
     }
 }
 
-/// A line under a text. Kept for the shape of [`TextRun`]; not drawn yet.
-#[derive(Clone, Debug, PartialEq)]
-pub struct UnderlineStyle {}
-/// A line through a text. Kept for the shape of [`TextRun`]; not drawn yet.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StrikethroughStyle {}
+/// A line under a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UnderlineStyle {
+    /// How thick it is.
+    pub thickness: Pixels,
+    /// Its color, if it is not that of the text.
+    pub color: Option<Hsla>,
+    /// Whether it goes up and down, as under a word with mistakes.
+    pub wavy: bool,
+}
+/// A line through a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StrikethroughStyle {
+    /// How thick it is.
+    pub thickness: Pixels,
+    /// Its color, if it is not that of the text.
+    pub color: Option<Hsla>,
+}
 
 /// A stretch of text with one look.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,27 +105,68 @@ pub struct TextRun {
     pub font: Font,
     /// Its color.
     pub color: Hsla,
-    /// Color behind it; not drawn yet.
+    /// Color behind it.
     pub background_color: Option<Hsla>,
-    /// Line under it; not drawn yet.
+    /// Line under it.
     pub underline: Option<UnderlineStyle>,
-    /// Line through it; not drawn yet.
+    /// Line through it.
     pub strikethrough: Option<StrikethroughStyle>,
+}
+
+/// What changes the shape of the letters.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Face {
+    family: SharedString,
+    weight: u32,
+    style: FontStyle,
+}
+
+impl From<&Font> for Face {
+    fn from(font: &Font) -> Self {
+        Self {
+            family: font.family.clone(),
+            weight: font.weight.0.to_bits(),
+            style: font.style,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     text: SharedString,
-    family: SharedString,
+    face: Face,
+    /// The runs after the first one, with the byte where each begins.
+    more: Vec<(usize, Face)>,
     size: u32,
-    weight: u32,
-    style: FontStyle,
     width: Option<u32>,
 }
 
+/// How a run is drawn. It does not change the shape of its letters.
+#[derive(Clone, Copy, Debug)]
+struct Look {
+    color: Hsla,
+    background: Option<Hsla>,
+    underline: Option<UnderlineStyle>,
+    strikethrough: Option<StrikethroughStyle>,
+}
+
+impl Look {
+    fn plain(color: Hsla) -> Self {
+        Self {
+            color,
+            background: None,
+            underline: None,
+            strikethrough: None,
+        }
+    }
+}
+
+/// The number of a run, which goes with its letters through the layout.
+type RunIndex = u32;
+
 /// A text ready to be drawn.
 pub(crate) struct Shaped {
-    layout: Layout<()>,
+    layout: Layout<RunIndex>,
     width: f32,
     /// Where each character begins in the first line, and its end.
     stops: Vec<(usize, f32)>,
@@ -125,7 +181,7 @@ impl Shaped {
 #[derive(Default)]
 struct Shaper {
     fonts: FontContext,
-    layouts: LayoutContext<()>,
+    layouts: LayoutContext<RunIndex>,
     /// Texts of this frame and of the one before.
     current: HashMap<Key, Rc<Shaped>>,
     previous: HashMap<Key, Rc<Shaped>>,
@@ -149,28 +205,29 @@ impl TextSystem {
         size: Pixels,
         width: Option<f32>,
     ) -> Rc<Shaped> {
-        let key = Key {
+        self.shape_key(Key {
             text: text.clone(),
-            family: font.family.clone(),
+            face: font.into(),
+            more: Vec::new(),
             size: size.0.to_bits(),
-            weight: font.weight.0.to_bits(),
-            style: font.style,
             width: width.map(f32::to_bits),
-        };
+        })
+    }
+
+    fn shape_key(&self, key: Key) -> Rc<Shaped> {
         let shaper = &mut *self.0.borrow_mut();
         if let Some(known) = shaper.current.get(&key) {
             return known.clone();
         }
         let shaped = match shaper.previous.remove(&key) {
             Some(known) => known,
-            None => Rc::new(shaper.build(text, font, size, width)),
+            None => Rc::new(shaper.build(&key)),
         };
         shaper.current.insert(key, shaped.clone());
         shaped
     }
 
-    /// Prepare a text that breaks into lines. The font and color of the first
-    /// run are used for all.
+    /// Prepare a text that breaks into lines, with the look of each run.
     pub fn shape_text(
         &self,
         text: SharedString,
@@ -179,16 +236,11 @@ impl TextSystem {
         wrap: Option<Pixels>,
         _most_lines: Option<usize>,
     ) -> anyhow::Result<Vec<WrappedLine>> {
-        let line = self.shape_line(text, size, runs, None);
-        let font = runs.first().map(|run| run.font.clone());
-        let font = font.unwrap_or_else(|| TextStyle::default().font());
-        Ok(vec![WrappedLine {
-            shaped: self.shape(&line.text, &font, size, wrap.map(|width| width.0)),
-            color: line.color,
-        }])
+        let (shaped, looks) = self.shape_runs(&text, size, runs, wrap);
+        Ok(vec![WrappedLine { shaped, looks }])
     }
 
-    /// Prepare a line. The font and color of the first run are used for all.
+    /// Prepare a line, with the look of each run.
     pub fn shape_line(
         &self,
         text: SharedString,
@@ -196,35 +248,88 @@ impl TextSystem {
         runs: &[TextRun],
         _force_width: Option<Pixels>,
     ) -> ShapedLine {
-        let plain = TextStyle::default();
-        let (font, color) = runs.first().map_or((plain.font(), plain.color), |run| {
-            (run.font.clone(), run.color)
-        });
+        let (shaped, looks) = self.shape_runs(&text, size, runs, None);
         ShapedLine {
-            shaped: self.shape(&text, &font, size, None),
+            shaped,
             text,
-            color,
+            looks,
         }
+    }
+
+    fn shape_runs(
+        &self,
+        text: &SharedString,
+        size: Pixels,
+        runs: &[TextRun],
+        width: Option<Pixels>,
+    ) -> (Rc<Shaped>, Rc<[Look]>) {
+        let Some(first) = runs.first() else {
+            let plain = TextStyle::default();
+            let shaped = self.shape(text, &plain.font(), size, width.map(|width| width.0));
+            return (shaped, Rc::new([Look::plain(plain.color)]));
+        };
+        let mut start = first.len;
+        let more = runs[1..].iter().map(|run| {
+            let from = text.floor_char_boundary(start);
+            start += run.len;
+            (from, Face::from(&run.font))
+        });
+        let shaped = self.shape_key(Key {
+            text: text.clone(),
+            face: (&first.font).into(),
+            more: more.collect(),
+            size: size.0.to_bits(),
+            width: width.map(|width| width.0.to_bits()),
+        });
+        let looks = runs.iter().map(|run| Look {
+            color: run.color,
+            background: run.background_color,
+            underline: run.underline,
+            strikethrough: run.strikethrough,
+        });
+        (shaped, looks.collect())
     }
 }
 
 impl Shaper {
-    fn build(&mut self, text: &str, font: &Font, size: Pixels, width: Option<f32>) -> Shaped {
+    fn build(&mut self, key: &Key) -> Shaped {
+        let text = &*key.text;
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, text, 1.0, false);
-        let families = [
-            FontFamilyName::named(&font.family),
-            FontFamilyName::Generic(GenericFamily::SansSerif),
-        ];
-        builder.push_default(StyleProperty::FontFamily(families.as_slice().into()));
-        builder.push_default(StyleProperty::FontSize(size.0));
-        builder.push_default(StyleProperty::FontWeight(parley::FontWeight::new(
-            font.weight.0,
-        )));
-        if font.style == FontStyle::Italic {
-            builder.push_default(StyleProperty::FontStyle(parley::FontStyle::Italic));
+        let families = |face: &Face| {
+            let own = FontFamilyName::named(&face.family).into_owned();
+            [own, FontFamilyName::Generic(GenericFamily::SansSerif)]
+        };
+        let slant = |style| match style {
+            FontStyle::Italic => parley::FontStyle::Italic,
+            _ => parley::FontStyle::Normal,
+        };
+        let weight = |bits| parley::FontWeight::new(f32::from_bits(bits));
+        let first = families(&key.face);
+        builder.push_default(StyleProperty::FontFamily(first.as_slice().into()));
+        builder.push_default(StyleProperty::FontSize(f32::from_bits(key.size)));
+        builder.push_default(StyleProperty::FontWeight(weight(key.face.weight)));
+        builder.push_default(StyleProperty::FontStyle(slant(key.face.style)));
+        for (index, (start, face)) in key.more.iter().enumerate() {
+            let end = key.more.get(index + 1).map_or(text.len(), |next| next.0);
+            if *start >= end {
+                continue;
+            }
+            let range = *start..end;
+            let names = families(face);
+            builder.push(
+                StyleProperty::FontFamily(names.as_slice().into()),
+                range.clone(),
+            );
+            builder.push(
+                StyleProperty::FontWeight(weight(face.weight)),
+                range.clone(),
+            );
+            builder.push(StyleProperty::FontStyle(slant(face.style)), range.clone());
+            builder.push(StyleProperty::Brush(index as RunIndex + 1), range);
         }
+        let width = key.width.map(f32::from_bits);
         let mut layout = builder.build(text);
         layout.break_all_lines(width);
         let mut stops = Vec::new();
@@ -251,7 +356,7 @@ impl Shaper {
 pub struct ShapedLine {
     shaped: Rc<Shaped>,
     text: SharedString,
-    color: Hsla,
+    looks: Rc<[Look]>,
 }
 
 impl ShapedLine {
@@ -286,7 +391,7 @@ impl ShapedLine {
         _cx: &mut App,
     ) -> anyhow::Result<()> {
         let room = (TextAlign::Left, 0.0);
-        paint(&self.shaped, origin, line_height, self.color, room, window);
+        paint(&self.shaped, origin, line_height, &self.looks, room, window);
         Ok(())
     }
 }
@@ -295,7 +400,7 @@ impl ShapedLine {
 #[derive(Clone)]
 pub struct WrappedLine {
     shaped: Rc<Shaped>,
-    color: Hsla,
+    looks: Rc<[Look]>,
 }
 
 impl WrappedLine {
@@ -318,7 +423,7 @@ impl WrappedLine {
     ) -> anyhow::Result<()> {
         let width = bounds.map_or(self.shaped.width, |bounds| bounds.size.width.0);
         let room = (align, width);
-        paint(&self.shaped, origin, line_height, self.color, room, window);
+        paint(&self.shaped, origin, line_height, &self.looks, room, window);
         Ok(())
     }
 }
@@ -327,7 +432,7 @@ fn paint(
     shaped: &Shaped,
     origin: Point<Pixels>,
     line_height: Pixels,
-    color: Hsla,
+    looks: &[Look],
     (align, room): (TextAlign, f32),
     window: &mut Window,
 ) {
@@ -335,12 +440,7 @@ fn paint(
         return;
     }
     let scale = f64::from(window.scale_factor());
-    let brush = crate::paint::faded(color, window.opacity);
-    // Light letters on a dark background look thinner than they are, and small
-    // ones thinner than the system draws them. This makes up for it, always
-    // by the same part of a pixel.
-    let more = (0.07 + 0.07 * f64::from(color.l)) / scale;
-    let bold = vello::FontEmbolden::new(Diagonal2::new(more, more * 0.7));
+    let opacity = window.opacity;
     // The box of the text starts on a whole pixel, as those around it do.
     let start = (origin.y.0 * window.scale_factor()).round() / window.scale_factor();
     for (index, line) in shaped.layout.lines().enumerate() {
@@ -362,10 +462,34 @@ fn paint(
                 TextAlign::Right => free,
             };
         let place = Affine::translate((f64::from(left) * scale, baseline)) * Affine::scale(scale);
-        for item in line.items() {
-            let parley::PositionedLayoutItem::GlyphRun(glyphs) = item else {
-                continue;
-            };
+        let runs = || {
+            line.items().filter_map(|item| {
+                let parley::PositionedLayoutItem::GlyphRun(glyphs) = item else {
+                    return None;
+                };
+                let look = looks.get(glyphs.style().brush as usize)?;
+                Some((glyphs, look))
+            })
+        };
+        // What is behind goes first, or it would cover the end of the letters
+        // before it.
+        let up = f64::from(top) - baseline / scale;
+        for (glyphs, look) in runs() {
+            if let Some(color) = look.background {
+                let from = f64::from(glyphs.offset());
+                let to = from + f64::from(glyphs.advance());
+                let area = Rect::new(from, up, to, up + f64::from(line_height.0));
+                let brush = crate::paint::faded(color, opacity);
+                (window.scene).fill(Fill::NonZero, place, brush, None, &area);
+            }
+        }
+        for (glyphs, look) in runs() {
+            let brush = crate::paint::faded(look.color, opacity);
+            // Light letters on a dark background look thinner than they are,
+            // and small ones thinner than the system draws them. This makes up
+            // for it, always by the same part of a pixel.
+            let more = (0.07 + 0.07 * f64::from(look.color.l)) / scale;
+            let bold = vello::FontEmbolden::new(Diagonal2::new(more, more * 0.7));
             let (run, line_baseline) = (glyphs.run(), glyphs.baseline());
             let coords: Vec<_> = run
                 .normalized_coords()
@@ -382,15 +506,66 @@ fn paint(
                 .transform(place)
                 .brush(brush)
                 .draw(
-                    vello::peniko::Fill::NonZero,
+                    Fill::NonZero,
                     glyphs.positioned_glyphs().map(|glyph| vello::Glyph {
                         id: glyph.id,
                         x: glyph.x,
                         y: glyph.y - line_baseline,
                     }),
                 );
+            let metrics = glyphs.run().font_metrics();
+            let mut rule = |offset: f32, thickness: Pixels, color: Option<Hsla>, wavy| {
+                let from = f64::from(glyphs.offset());
+                let to = from + f64::from(glyphs.advance());
+                let brush = crate::paint::faded(color.unwrap_or(look.color), opacity);
+                // Never thinner than a pixel, and on whole ones.
+                let thick = (f64::from(thickness.0) * scale).round().max(1.0) / scale;
+                let y = (f64::from(-offset) * scale).round() / scale;
+                if wavy {
+                    let path = wave(from, to, y + thick, thick);
+                    (window.scene).stroke(&Stroke::new(thick), place, brush, None, &path);
+                } else {
+                    let line = Rect::new(from, y, to, y + thick);
+                    (window.scene).fill(Fill::NonZero, place, brush, None, &line);
+                }
+            };
+            if let Some(line) = look.underline {
+                rule(
+                    metrics.underline_offset,
+                    line.thickness,
+                    line.color,
+                    line.wavy,
+                );
+            }
+            if let Some(line) = look.strikethrough {
+                rule(
+                    metrics.strikethrough_offset,
+                    line.thickness,
+                    line.color,
+                    false,
+                );
+            }
         }
     }
+}
+
+/// A line that goes up and down between two places. Its waves are where they
+/// would be if it began at zero, so those of two runs join.
+fn wave(from: f64, to: f64, y: f64, thick: f64) -> BezPath {
+    let step = thick * 2.0;
+    let height = |x: f64| {
+        let turn = (x / step).rem_euclid(2.0);
+        y + thick * (1.0 - 2.0 * (turn - 1.0).abs())
+    };
+    let mut path = BezPath::new();
+    path.move_to((from, height(from)));
+    let mut x = ((from / step).floor() + 1.0) * step;
+    while x < to {
+        path.line_to((x, height(x)));
+        x += step;
+    }
+    path.line_to((to, height(to)));
+    path
 }
 
 /// The element for a string.
@@ -516,7 +691,7 @@ impl Element for TextElement {
             &shaped,
             bounds.origin,
             style.text_line_height(),
-            color,
+            &[Look::plain(color)],
             room,
             window,
         );
@@ -565,5 +740,98 @@ mod tests {
         system.finish_frame();
         system.finish_frame();
         assert!(!Rc::ptr_eq(&first.shaped, &line(&system, "uno").shaped));
+    }
+
+    fn run(len: usize, weight: f32) -> TextRun {
+        let plain = TextStyle::default();
+        TextRun {
+            len,
+            font: Font {
+                weight: crate::FontWeight(weight),
+                ..plain.font()
+            },
+            color: plain.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }
+    }
+
+    #[test]
+    fn each_run_of_a_line_has_its_own_letters() {
+        let system = TextSystem::default();
+        let text = SharedString::from("milímetro milímetro");
+        let half = text.find(' ').unwrap();
+        let shape = |runs: &[TextRun]| system.shape_line(text.clone(), px(20.0), runs, None);
+        let light = shape(&[run(text.len(), 400.0)]);
+        let heavy = shape(&[run(text.len(), 700.0)]);
+        let both = shape(&[run(half, 400.0), run(text.len() - half, 700.0)]);
+        assert!(light.width() < both.width() && both.width() < heavy.width());
+        assert_eq!(both.x_for_index(half), light.x_for_index(half));
+        // Lengths that are too long, or that end inside a letter, are not a
+        // reason to stop.
+        shape(&[run(4, 400.0), run(900, 700.0), run(3, 400.0)]);
+        shape(&[run(0, 400.0), run(4, 700.0)]);
+    }
+
+    #[test]
+    fn the_same_text_with_other_colors_is_shaped_once() {
+        let system = TextSystem::default();
+        let shape = |color| {
+            let runs = [
+                run(1, 400.0),
+                TextRun {
+                    color,
+                    ..run(2, 400.0)
+                },
+            ];
+            system.shape_line("uno".into(), px(13.0), &runs, None)
+        };
+        let [red, blue] = [0xff0000, 0x0000ff].map(|color| shape(crate::rgb(color).into()));
+        assert!(Rc::ptr_eq(&red.shaped, &blue.shaped));
+        assert!(red.looks[1].color != blue.looks[1].color);
+    }
+
+    #[test]
+    fn lines_and_backgrounds_are_drawn_only_where_they_go() {
+        let (app, _) = &mut (App::new_app(crate::task::Tasks::new(|| ()).0), ());
+        let mut shapes = |change: &dyn Fn(&mut TextRun)| {
+            let mut window = Window::new(size(px(200.0), px(100.0)), 1.0);
+            let mut runs = [run(3, 400.0), run(4, 400.0)];
+            change(&mut runs[1]);
+            let system = window.text_system().clone();
+            let line = system.shape_line("uno dos".into(), px(13.0), &runs, None);
+            let origin = crate::point(px(0.0), px(0.0));
+            line.paint(origin, px(20.0), &mut window, app).unwrap();
+            window.scene.encoding().n_paths
+        };
+        let plain = shapes(&|_| ());
+        let thickness = px(1.0);
+        for wavy in [false, true] {
+            let line = UnderlineStyle {
+                thickness,
+                wavy,
+                color: None,
+            };
+            assert_eq!(shapes(&|run| run.underline = Some(line)), plain + 1);
+        }
+        let line = StrikethroughStyle {
+            thickness,
+            color: None,
+        };
+        assert_eq!(shapes(&|run| run.strikethrough = Some(line)), plain + 1);
+        assert_eq!(
+            shapes(&|run| run.background_color = Some(run.color)),
+            plain + 1
+        );
+    }
+
+    #[test]
+    fn a_wave_covers_its_line_and_stays_near_it() {
+        use vello::kurbo::Shape as _;
+        let area = wave(3.0, 50.0, 10.0, 1.0).bounding_box();
+        assert_eq!((area.x0, area.x1), (3.0, 50.0));
+        assert!(area.y0 >= 9.0 && area.y1 <= 11.0);
+        assert!(!wave(3.0, 3.0, 10.0, 1.0).is_empty());
     }
 }

@@ -3,14 +3,13 @@
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     marker::PhantomData,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::Arc,
-    time::Instant,
 };
 
 use futures_channel::oneshot;
@@ -70,9 +69,12 @@ pub struct App {
     entities: HashMap<u64, Box<dyn Any>>,
     dropped: Dropped,
     next_id: u64,
-    pub(crate) later: Vec<Later>,
-    /// Whether an entity changed since the last frame.
-    pub(crate) notified: bool,
+    /// Work for when nothing is being updated, each for a window.
+    later: Vec<(u64, Later)>,
+    /// Entities that changed since the windows knew.
+    pub(crate) notified: Vec<u64>,
+    /// Entities used by the frame being built, if there is one.
+    seen: RefCell<Option<HashSet<u64>>>,
     pub(crate) quitting: bool,
     pub(crate) propagate: bool,
     pub(crate) opening: Vec<(WindowOptions, crate::window::BuildRoot)>,
@@ -91,8 +93,6 @@ pub struct App {
     pub(crate) keymap: Keymap,
     assets: Option<Box<dyn AssetSource>>,
     drawings: HashMap<SharedString, Option<Rc<Drawing>>>,
-    /// When a frame is needed even if nothing changes.
-    pub(crate) frame_at: Option<Instant>,
     /// The window that dialogs go over.
     pub(crate) native: Option<std::sync::Weak<winit::window::Window>>,
 }
@@ -150,6 +150,7 @@ impl<T: 'static> Entity<T> {
     }
     /// Look at the entity.
     pub fn read<'a>(&self, cx: &'a App) -> &'a T {
+        cx.saw(self.handle.id);
         cx.entities
             .get(&self.handle.id)
             .and_then(|entity| entity.downcast_ref())
@@ -242,6 +243,7 @@ impl AppContext for App {
         entity: &Entity<T>,
         update: impl FnOnce(&mut T, &mut Context<T>) -> R,
     ) -> R {
+        self.saw(entity.handle.id);
         // It leaves the map meanwhile, so the update can use the whole app.
         let mut value = self
             .entities
@@ -280,7 +282,8 @@ impl App {
             dropped: Dropped::default(),
             next_id: 0,
             later: Vec::new(),
-            notified: false,
+            notified: Vec::new(),
+            seen: RefCell::default(),
             quitting: false,
             propagate: true,
             opening: Vec::new(),
@@ -296,9 +299,32 @@ impl App {
             keymap: Keymap::default(),
             assets: None,
             drawings: HashMap::new(),
-            frame_at: None,
             native: None,
         }
+    }
+
+    /// Something uses an entity. If it is for a frame, the window has to know
+    /// when it changes.
+    fn saw(&self, entity: u64) {
+        if let Some(seen) = &mut *self.seen.borrow_mut() {
+            seen.insert(entity);
+        }
+    }
+    /// Build a frame, and tell which entities it uses.
+    pub(crate) fn watch(&mut self, build: impl FnOnce(&mut Self)) -> HashSet<u64> {
+        *self.seen.get_mut() = Some(HashSet::new());
+        build(self);
+        self.seen.take().unwrap_or_default()
+    }
+
+    /// Do something in a window once this is over.
+    pub(crate) fn push_later(&mut self, window: u64, later: Later) {
+        self.later.push((window, later));
+    }
+    /// What was left for a window.
+    pub(crate) fn take_later(&mut self, window: u64) -> Vec<Later> {
+        let ready = self.later.extract_if(.., |(of, _)| *of == window);
+        ready.map(|(_, later)| later).collect()
     }
 
     pub(crate) fn set_assets(&mut self, assets: Box<dyn AssetSource>) {
@@ -361,6 +387,7 @@ impl App {
 
     pub(crate) fn window_closed(&mut self, id: u64) {
         self.windows.retain(|window| *window != id);
+        self.later.retain(|(window, _)| *window != id);
         let mut closed = std::mem::take(&mut self.closed);
         closed.retain_mut(|(alive, listener)| {
             if alive.get() {
@@ -396,7 +423,7 @@ impl App {
     }
     /// Say that an entity changed, so it is drawn again.
     pub fn notify(&mut self, entity: EntityId) {
-        self.notified = true;
+        self.notified.push(entity.0);
         self.changed.push(entity.0);
     }
     /// Give commands to keys. The latest come first.

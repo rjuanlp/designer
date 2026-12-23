@@ -64,7 +64,7 @@ Development and testing have only been done on Windows 11.
 - [Migration from Figma](docs/figma-migration.md)
 - [Document format](docs/dsg-format.md): [text and images](docs/text-images-format.md),
   [layout](docs/layout-format.md), [components and styles](docs/components-format.md)
-- [Architecture](replica/architecture.md) and [GPU interop](docs/gpu-interop.md)
+- [Architecture](replica/architecture.md), [interface engine](docs/interface-engine.md) and [GPU interop](docs/gpu-interop.md)
 - [Benchmark](docs/benchmark.md)
 - [Release procedure](docs/releases.md)
 - [Forking and maintaining a derivative](docs/forking.md)

@@ -36,7 +36,7 @@ pub(crate) struct Tip {
 
 impl Window {
     /// The pointer moved: its explanation changes with the element under it.
-    pub(crate) fn follow_tip(&mut self, cx: &mut App) {
+    pub(crate) fn follow_tip(&mut self) {
         let under = self.tip_under();
         if self.tip.as_ref().map(|tip| tip.of) == under {
             return;
@@ -44,7 +44,7 @@ impl Window {
         self.dirty |= self.tip.as_ref().is_some_and(|tip| tip.shown.is_some());
         self.tip = under.map(|of| {
             let since = Instant::now();
-            cx.frame_at = Some(since + REST);
+            self.frame_at = Some(since + REST);
             Tip {
                 of,
                 since,

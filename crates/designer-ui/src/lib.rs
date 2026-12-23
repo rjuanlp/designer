@@ -5,9 +5,8 @@
 //! is behind is different: the window, its text and the canvas are one Vello
 //! scene, drawn at once on one device.
 //!
-//! It does not have what Designer does not use. Of what it has, an underline
-//! or a text with several looks in one line are not drawn, and the questions
-//! over a window are not in the tree of assistive technology.
+//! It does not have what Designer does not use. Its parts, and how to add to
+//! them or change one, are in `docs/interface-engine.md`.
 
 mod action;
 mod app;
@@ -17,6 +16,7 @@ mod div;
 mod element;
 mod events;
 mod geometry;
+mod gpu;
 mod image;
 mod list;
 mod overlay;

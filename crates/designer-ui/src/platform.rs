@@ -4,16 +4,11 @@ use std::{
     cell::RefCell,
     path::PathBuf,
     rc::Rc,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
-use anyhow::{Context as _, Result, ensure};
-use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
+use anyhow::Result;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
@@ -24,14 +19,14 @@ use winit::{
 };
 
 use crate::{
-    App, AssetSource, ExternalPaths, Graphics, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollWheelEvent, Window, WindowBounds, WindowOptions,
-    compositor::Compositor,
+    App, AssetSource, ExternalPaths, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    Window, WindowBounds, WindowOptions,
     events::DropEvent,
+    gpu::{Gpu, SharedCard},
     point, px, size,
     task::Tasks,
-    window::{Access, BuildRoot, Layer},
+    window::{Access, BuildRoot},
 };
 
 /// The program.
@@ -86,6 +81,7 @@ impl Application {
             queue,
             start: Some(Box::new(start)),
             hosts: Vec::new(),
+            card: SharedCard::default(),
             wake,
         };
         if let Err(error) = event_loop.run_app(&mut runner) {
@@ -113,6 +109,7 @@ struct Runner {
     queue: mpsc::Receiver<async_task::Runnable>,
     start: Option<Start>,
     hosts: Vec<Host>,
+    card: SharedCard,
     wake: EventLoopProxy<Wake>,
 }
 
@@ -125,6 +122,7 @@ struct Host {
     native: Arc<winit::window::Window>,
     /// Nothing while it cannot be made again after it was lost.
     gpu: Option<Gpu>,
+    card: SharedCard,
     /// How many times in a row it could not be made again.
     failures: u32,
     id: u64,
@@ -144,217 +142,6 @@ struct Host {
     clicks: usize,
     /// Files that were dropped and nobody knows yet.
     dropped: Vec<PathBuf>,
-}
-
-struct Gpu {
-    graphics: Graphics,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    target: wgpu::TextureView,
-    compositor: Compositor,
-}
-
-impl Gpu {
-    fn new(window: Arc<winit::window::Window>, software: bool) -> Result<Self> {
-        // Direct3D is the first choice on Windows, but only with its modern
-        // compiler: the one in the system takes seconds on every start.
-        // Vulkan drivers take the shaders as they are.
-        let mut ways = Vec::new();
-        if let Some(dxc) = modern_compiler() {
-            ways.push((wgpu::Backends::DX12, dxc, false));
-        }
-        ways.push((wgpu::Backends::VULKAN, wgpu::Dx12Compiler::Auto, false));
-        ways.push((wgpu::Backends::DX12, wgpu::Dx12Compiler::Auto, false));
-        // Without a graphics card, Windows draws with the processor. It is
-        // slow, but the documents can be opened.
-        if software {
-            let compiler = modern_compiler().unwrap_or(wgpu::Dx12Compiler::Auto);
-            ways.push((wgpu::Backends::DX12, compiler, true));
-        }
-        if let Some(wanted) = wgpu::Backends::from_env() {
-            ways.retain(|(backends, ..)| wanted.contains(*backends));
-        }
-        let mut last = None;
-        for (backends, compiler, software) in ways {
-            match Self::with(window.clone(), backends, compiler, software) {
-                Ok(gpu) => return Ok(gpu),
-                Err(error) => {
-                    log::warn!("The window cannot use {backends:?}: {error:#}");
-                    last = Some(error);
-                }
-            }
-        }
-        Err(last.context("There is nothing to draw the window with")?)
-    }
-
-    fn with(
-        window: Arc<winit::window::Window>,
-        backends: wgpu::Backends,
-        compiler: wgpu::Dx12Compiler,
-        software: bool,
-    ) -> Result<Self> {
-        let PhysicalSize { width, height } = window.inner_size();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends,
-            backend_options: wgpu::BackendOptions {
-                dx12: wgpu::Dx12BackendOptions {
-                    shader_compiler: compiler,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let surface = instance.create_surface(window)?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: software,
-            compatible_surface: Some(&surface),
-            apply_limit_buckets: false,
-        }))
-        .context("No compatible adapter was found")?;
-        let info = adapter.get_info();
-        ensure!(
-            software || info.device_type != wgpu::DeviceType::Cpu,
-            "Only a software adapter is available"
-        );
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
-        let lost = Arc::new(AtomicBool::new(false));
-        device.set_device_lost_callback({
-            let lost = lost.clone();
-            move |reason, message| {
-                // Letting go of it is no loss.
-                if !message.contains("Device dropped") {
-                    log::warn!("The graphics device was lost ({reason:?}): {message}");
-                }
-                lost.store(true, Ordering::Release);
-            }
-        });
-        // By default the program would end.
-        device.on_uncaptured_error(Arc::new(|error: wgpu::Error| {
-            log::error!("The graphics device refused something: {error}");
-        }));
-        let mut config = surface
-            .get_default_config(&adapter, width.max(1), height.max(1))
-            .context("The window cannot be drawn with this adapter")?;
-        // Vello writes finished sRGB values; the window must not encode them
-        // again.
-        config.format = config.format.remove_srgb_suffix();
-        config.view_formats.clear();
-        config.present_mode = wgpu::PresentMode::AutoVsync;
-        config.desired_maximum_frame_latency = 1;
-        surface.configure(&device, &config);
-        let renderer = Renderer::new(
-            &device,
-            RendererOptions {
-                antialiasing_support: AaSupport::area_only(),
-                ..RendererOptions::default()
-            },
-        )?;
-        Ok(Self {
-            target: target(&device, config.width, config.height),
-            compositor: Compositor::new(&device, config.format),
-            graphics: Graphics {
-                device,
-                queue,
-                lost,
-                renderer: Rc::new(RefCell::new(renderer)),
-                driver: format!("{} {}", info.driver, info.driver_info)
-                    .trim()
-                    .to_owned(),
-                adapter: info.name,
-            },
-            surface,
-            config,
-        })
-    }
-
-    fn resize(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 || (width, height) == (self.config.width, self.config.height) {
-            return;
-        }
-        (self.config.width, self.config.height) = (width, height);
-        self.target = target(&self.graphics.device, width, height);
-        self.surface.configure(&self.graphics.device, &self.config);
-    }
-
-    /// Show a scene over some textures. Returns whether it has to be tried
-    /// again.
-    fn present(&mut self, scene: &vello::Scene, layers: &[Layer]) -> Result<bool> {
-        let (device, queue) = (&self.graphics.device, &self.graphics.queue);
-        use wgpu::CurrentSurfaceTexture as Current;
-        let (frame, stale) = match self.surface.get_current_texture() {
-            Current::Success(frame) => (frame, false),
-            Current::Suboptimal(frame) => (frame, true),
-            Current::Lost => {
-                self.graphics.lost.store(true, Ordering::Release);
-                return Ok(true);
-            }
-            Current::Outdated => {
-                self.surface.configure(device, &self.config);
-                return Ok(true);
-            }
-            Current::Timeout => return Ok(true),
-            // It is asked to draw again when it can be seen.
-            Current::Occluded => return Ok(false),
-            Current::Validation => anyhow::bail!("The window refused its configuration"),
-        };
-        self.graphics.renderer.borrow_mut().render_to_texture(
-            device,
-            queue,
-            scene,
-            &self.target,
-            &RenderParams {
-                base_color: Color::TRANSPARENT,
-                width: self.config.width,
-                height: self.config.height,
-                antialiasing_method: AaConfig::Area,
-            },
-        )?;
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let view = frame.texture.create_view(&Default::default());
-        let window = (&view, self.config.width, self.config.height);
-        self.compositor
-            .compose(device, &mut encoder, layers, &self.target, window);
-        queue.submit([encoder.finish()]);
-        queue.present(frame);
-        // Lets wgpu recycle finished resources. Never blocks.
-        device.poll(wgpu::PollType::Poll)?;
-        if stale {
-            self.surface.configure(device, &self.config);
-        }
-        Ok(false)
-    }
-}
-
-/// The compiler that comes with the program, if it does.
-fn modern_compiler() -> Option<wgpu::Dx12Compiler> {
-    let library = std::env::current_exe()
-        .ok()?
-        .with_file_name("dxcompiler.dll");
-    library.is_file().then(|| wgpu::Dx12Compiler::DynamicDxc {
-        dxc_path: library.to_string_lossy().into_owned(),
-    })
-}
-
-fn target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("window"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        })
-        .create_view(&Default::default())
 }
 
 struct Reader(Arc<Mutex<Access>>);
@@ -385,6 +172,7 @@ impl Host {
         build: BuildRoot,
         app: &mut App,
         wake: EventLoopProxy<Wake>,
+        card: SharedCard,
     ) -> Result<Self> {
         let mut attributes = winit::window::Window::default_attributes().with_visible(false);
         #[cfg(windows)]
@@ -429,12 +217,13 @@ impl Host {
             Actor(window.access.clone(), wake),
             Leaver,
         );
-        let gpu = Gpu::new(native.clone(), true)?;
+        let gpu = Gpu::new(&native, &card, true)?;
         window.graphics = Some(gpu.graphics.clone());
         window.dark = native.theme() == Some(winit::window::Theme::Dark);
         app.native = Some(Arc::downgrade(&native));
         let id = app.next_id();
         app.windows.push(id);
+        window.id = id;
         let window = Rc::new(RefCell::new(window));
         {
             let shared = &mut *window.borrow_mut();
@@ -444,6 +233,7 @@ impl Host {
         let mut host = Self {
             native,
             gpu: Some(gpu),
+            card,
             failures: 0,
             id,
             window: window.clone(),
@@ -470,7 +260,7 @@ impl Host {
         let Some(gpu) = &mut self.gpu else {
             // What was on screen stays there until the next try.
             window.dirty = false;
-            app.frame_at = Some(Instant::now() + Duration::from_secs(1));
+            window.frame_at = Some(Instant::now() + Duration::from_secs(1));
             return;
         };
         window.draw(app);
@@ -479,7 +269,7 @@ impl Host {
             Err(error) => {
                 log::error!("The window could not be drawn: {error:#}");
                 // This is when it tells whether it was lost.
-                let _ = gpu.graphics.device.poll(wgpu::PollType::Poll);
+                gpu.check();
             }
         }
         // The next frame begins with another device.
@@ -513,7 +303,7 @@ impl Host {
         self.gpu = None;
         // The card can take some seconds to come back. Drawing with the
         // processor before that would leave the window slow for good.
-        match Gpu::new(self.native.clone(), self.failures >= PATIENCE) {
+        match Gpu::new(&self.native, &self.card, self.failures >= PATIENCE) {
             Ok(gpu) => {
                 self.failures = 0;
                 window.graphics = Some(gpu.graphics.clone());
@@ -537,8 +327,12 @@ impl Host {
         let window = &mut *shared.borrow_mut();
         self.drop_files(window, app);
         app.flush();
-        while !app.later.is_empty() {
-            for later in std::mem::take(&mut app.later) {
+        loop {
+            let ready = app.take_later(self.id);
+            if ready.is_empty() {
+                break;
+            }
+            for later in ready {
                 later(window, app);
             }
             app.flush();
@@ -626,6 +420,10 @@ impl Host {
                 window.dirty = true;
             }
             WindowEvent::Focused(active) => {
+                if active {
+                    // Dialogs go over the window in use.
+                    app.native = Some(Arc::downgrade(&self.native));
+                }
                 window.active = active;
                 window.dismiss_tip();
                 window.dirty = true;
@@ -638,7 +436,7 @@ impl Host {
                 );
                 self.pointer = position;
                 window.move_mouse(position);
-                window.follow_tip(app);
+                window.follow_tip();
                 let event = MouseMoveEvent {
                     position,
                     pressed_button: self.pressed,
@@ -649,7 +447,7 @@ impl Host {
             }
             WindowEvent::CursorLeft { .. } if self.pressed.is_none() => {
                 window.move_mouse(point(px(-1.0), px(-1.0)));
-                window.follow_tip(app);
+                window.follow_tip();
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
@@ -801,14 +599,22 @@ impl Runner {
                 let app = &mut *self.app.borrow_mut();
                 app.flush();
                 for (options, build) in std::mem::take(&mut app.opening) {
-                    match Host::open(event_loop, options, build, app, self.wake.clone()) {
+                    match Host::open(
+                        event_loop,
+                        options,
+                        build,
+                        app,
+                        self.wake.clone(),
+                        self.card.clone(),
+                    ) {
                         Ok(host) => self.hosts.push(host),
                         Err(error) => log::error!("The window could not open: {error:#}"),
                     }
                 }
-                if std::mem::take(&mut app.notified) {
+                let changed = std::mem::take(&mut app.notified);
+                if !changed.is_empty() {
                     for host in &self.hosts {
-                        host.window.borrow_mut().dirty = true;
+                        host.window.borrow_mut().follow_changes(&changed);
                     }
                 }
                 for host in &mut self.hosts {
@@ -821,7 +627,7 @@ impl Runner {
             for runnable in ready {
                 runnable.run();
             }
-            if idle && !self.app.borrow().notified {
+            if idle && self.app.borrow().notified.is_empty() {
                 break;
             }
         }
@@ -901,16 +707,15 @@ impl ApplicationHandler<Wake> for Runner {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let (timer, frame) = {
-            let app = &mut *self.app.borrow_mut();
-            let due = app.frame_at.take_if(|at| *at <= Instant::now());
-            if due.is_some() {
-                self.refresh();
-            }
-            (app.tasks.wake_due(), app.frame_at)
-        };
+        let now = Instant::now();
+        for host in &self.hosts {
+            let window = &mut *host.window.borrow_mut();
+            window.dirty |= window.frame_at.take_if(|at| *at <= now).is_some();
+        }
+        let timer = self.app.borrow().tasks.wake_due();
         self.settle(event_loop);
-        event_loop.set_control_flow(match timer.into_iter().chain(frame).min() {
+        let frames = (self.hosts.iter()).filter_map(|host| host.window.borrow().frame_at);
+        event_loop.set_control_flow(match frames.chain(timer).min() {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });

@@ -983,5 +983,44 @@ at once, press and release, are lost by winit; keys from a keyboard are not
 affected as far as its code shows.
 
 `scripts\verify.ps1 -Gpu`: exit 0 (532 passed, 0 failed, 10 ignored; the ignored ones that need a GPU ran and
-passed after it). `scripts\soak.ps1`, new, half a minute each: GPUI 1,417 actions
-and this engine 2,364 in 48 s, neither with errors nor growing.
+passed after it). `scripts\soak.ps1` is new; its first figures for this engine were
+of a window that nobody sees and are not kept. The good ones are in the next
+entry.
+
+## 2026-12-22 — `designer-ui`: independent windows, one card, styled text
+
+Branch `claude/ui-engine`, by Claude. What limited the engine:
+
+- A change draws again only the windows whose last frame used what changed. Each
+  window has its own next frame and its own work left for later, which before
+  was done by whichever window came first.
+- All windows share one device and one renderer (`gpu.rs`), also after losing it.
+- Several fonts, weights and colors in one line, underlines (straight and wavy),
+  lines through a text and colors behind it. The application does not use them
+  yet, so they are only covered by tests.
+- `window.rs` went from 1,466 lines to 380 and six modules. `docs/interface-engine.md`
+  explains the parts. Tests of the crate: 27 to 36.
+
+`scripts\verify.ps1 -Gpu`: exit 0, 541 passed.
+
+Real application, with a temporary build that opens two windows and counts
+frames: what happened in one drew only that one; removing the device brought
+both back; closing one left the other. `check-close.ps1`, twice with each
+engine: ok.
+
+`soak.ps1`, same seed, half a minute each. It sent its messages to a hidden
+window of winit at first; that was corrected and these are from the visible one:
+
+| | This engine | GPUI |
+| --- | --- | --- |
+| Memory at the end | 637 MB | 761 MB |
+| Median answer | 0.2 ms | 0.3 ms |
+| p99 answer | 13.8 ms | 7.7 ms |
+
+The p99 is the wait for the screen: with a temporary build that does not wait it
+is 7.3 ms. Dragging and typing answer sooner than with GPUI; resizing and
+changing mode, later. The runs of thirty minutes are in the next entry.
+
+The proposal for projects in tabs and workspaces is `propuestas/workspaces.dsg`,
+made through `designer-mcp`. Its nine pages, four animations and prototype were
+tried in the application. It waits for approval; nothing of it is programmed.

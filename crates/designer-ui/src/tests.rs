@@ -204,9 +204,9 @@ fn an_explanation_waits_for_the_pointer_to_rest() {
         }))
     });
     window.move_mouse(point(px(5.0), px(5.0)));
-    window.follow_tip(&mut app);
+    window.follow_tip();
     window.draw(&mut app);
-    assert!(log.take().is_empty() && app.frame_at > Some(Instant::now()));
+    assert!(log.take().is_empty() && window.frame_at > Some(Instant::now()));
     std::thread::sleep(Duration::from_millis(520));
     window.draw(&mut app);
     window.draw(&mut app);
@@ -261,4 +261,137 @@ fn asking_for_a_frame_while_drawing_gets_one() {
     assert!(window.dirty);
     window.draw(&mut app);
     assert!(!window.dirty && *frames.borrow() == 2);
+}
+
+#[test]
+fn a_change_only_draws_the_windows_that_show_it() {
+    let mut app = app();
+    let [here, there] = [1, 2].map(|number| app.new(|_| number));
+    let mut windows = [here.clone(), there.clone()].map(|shown| {
+        open(&mut app, move |_, cx| {
+            div().child(shown.read(cx).to_string())
+        })
+    });
+    let mut dirty = |app: &mut App| {
+        let changed = std::mem::take(&mut app.notified);
+        windows.each_mut().map(|window| {
+            window.follow_changes(&changed);
+            let dirty = window.dirty;
+            window.draw(app);
+            dirty
+        })
+    };
+    dirty(&mut app);
+    assert_eq!(dirty(&mut app), [false, false]);
+    here.update(&mut app, |number, cx| {
+        *number = 3;
+        cx.notify();
+    });
+    assert_eq!(dirty(&mut app), [true, false]);
+    let unseen = app.new(|_| 0);
+    unseen.update(&mut app, |_, cx| cx.notify());
+    assert_eq!(dirty(&mut app), [false, false]);
+    there.update(&mut app, |_, cx| cx.notify());
+    assert_eq!(dirty(&mut app), [false, true]);
+}
+
+#[test]
+fn what_is_left_for_later_waits_for_its_window() {
+    let (mut app, log) = (app(), Log::default());
+    let mut windows = ["first", "second"].map(|_| open(&mut app, |_, _| div()));
+    for (id, window) in windows.iter_mut().enumerate() {
+        window.id = id as u64;
+    }
+    let seen = log.clone();
+    windows[1].defer(&mut app, move |window, _| {
+        assert_eq!(window.id, 1);
+        write(&seen, "second");
+    });
+    assert!(app.take_later(0).is_empty());
+    for later in app.take_later(1) {
+        later(&mut windows[1], &mut app);
+    }
+    assert_eq!(log.take(), ["second"]);
+    windows[1].defer(&mut app, |_, _| panic!("it closed"));
+    app.window_closed(1);
+    assert!(app.take_later(1).is_empty());
+}
+
+#[test]
+fn the_tab_key_goes_around_the_places_that_want_it() {
+    let mut app = app();
+    let places: Vec<FocusHandle> = (0..4).map(|_| app.focus_handle()).collect();
+    let shown = places.clone();
+    let mut window = open(&mut app, move |_, _| {
+        let place = |at: usize, index| {
+            let handle = shown[at].clone().tab_index(index);
+            div().track_focus(&handle.tab_stop(at != 3))
+        };
+        div().children([place(0, 2), place(1, 0), place(2, 1), place(3, 1)])
+    });
+    let mut visit = |forward| {
+        if forward {
+            window.focus_next();
+        } else {
+            window.focus_prev();
+        }
+        window.draw(&mut app);
+        places.iter().position(|place| place.is_focused(&window))
+    };
+    assert_eq!([true; 4].map(&mut visit), [1, 2, 0, 1].map(Some));
+    assert_eq!([false; 2].map(&mut visit), [0, 2].map(Some));
+}
+
+#[test]
+fn who_asked_knows_when_the_focus_moves_or_the_window_loses_it() {
+    let (mut app, log) = (app(), Log::default());
+    let mut window = open(&mut app, |_, _| div());
+    let place = app.focus_handle();
+    let (seen, id) = (log.clone(), place.id());
+    let listening = window.on_focus_change(Box::new(move |before, now, _, _| {
+        write(
+            &seen,
+            match (before == Some(id), now == Some(id)) {
+                (false, true) => "in",
+                (true, false) => "out",
+                _ => "elsewhere",
+            },
+        );
+        true
+    }));
+    window.active = true;
+    window.focus(&place);
+    window.draw(&mut app);
+    window.draw(&mut app);
+    window.active = false;
+    window.draw(&mut app);
+    window.active = true;
+    window.draw(&mut app);
+    assert_eq!(log.take(), ["in", "out", "in"]);
+    drop(listening);
+    window.focus(&app.focus_handle());
+    window.draw(&mut app);
+    assert!(log.take().is_empty());
+}
+
+#[test]
+fn a_view_that_leaves_the_window_no_longer_draws_it() {
+    let mut app = app();
+    let part = app.new(|_| 1);
+    let shows = Rc::new(std::cell::Cell::new(true));
+    let (inside, seen) = (part.clone(), shows.clone());
+    let mut window = open(&mut app, move |_, cx| {
+        let text = seen.get().then(|| inside.read(cx).to_string());
+        div().children(text)
+    });
+    let change = |app: &mut App, window: &mut Window| {
+        part.update(app, |_, cx| cx.notify());
+        window.follow_changes(&std::mem::take(&mut app.notified));
+        std::mem::take(&mut window.dirty)
+    };
+    app.notified.clear();
+    assert!(change(&mut app, &mut window));
+    shows.set(false);
+    window.draw(&mut app);
+    assert!(!change(&mut app, &mut window));
 }

@@ -37,6 +37,22 @@ public class Soak {
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Area area);
     [DllImport("user32")] static extern bool ClientToScreen(IntPtr window, ref Spot spot);
     [DllImport("user32")] static extern uint GetGuiResources(IntPtr process, uint kind);
+    delegate bool Each(IntPtr window, IntPtr with);
+    [DllImport("user32")] static extern bool EnumWindows(Each each, IntPtr with);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32")] static extern int GetWindowTextLength(IntPtr window);
+    [DllImport("user32", EntryPoint = "GetWindowThreadProcessId")] static extern uint OwnerOf(IntPtr window, out uint process);
+    /// The window with a title. The program has another one that nobody sees,
+    /// and .NET may take it for the main one.
+    public static IntPtr Find(int process) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, with) => {
+            uint owner; OwnerOf(window, out owner);
+            if (owner != process || !IsWindowVisible(window) || GetWindowTextLength(window) == 0) return true;
+            found = window; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
     [StructLayout(LayoutKind.Sequential)] struct Area { public int left, top, right, bottom; }
     [StructLayout(LayoutKind.Sequential)] struct Spot { public int x, y; }
 
@@ -139,10 +155,10 @@ try {
     $app = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $data 'log.txt') -ArgumentList '--page 0 --screen design --size 1440x900'
     $null = $app.Handle
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    while ($app.MainWindowHandle -eq 0 -and $clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 100; $app.Refresh() }
-    if ($app.MainWindowHandle -eq 0) { throw 'The window did not open' }
+    while (($window = [Soak]::Find($app.Id)) -eq [IntPtr]::Zero -and $clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 100 }
+    if ($window -eq [IntPtr]::Zero) { throw 'The window did not open' }
     Start-Sleep 3
-    $soak = New-Object Soak($app, $app.MainWindowHandle, $Seed)
+    $soak = New-Object Soak($app, $window, $Seed)
     $soak.Run($Minutes * 60)
     $app.Refresh()
     if ($soak.Hung) { $problems += 'the window stopped answering' }
