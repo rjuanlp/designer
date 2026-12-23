@@ -1126,6 +1126,100 @@ pub fn exported(count: usize, place: &std::path::Path) -> String {
         ),
     }
 }
+/// How the PDF is made.
+pub fn pdf_paper() -> &'static str {
+    pick("Hojas", "Sheets")
+}
+pub fn pdf_each() -> &'static str {
+    pick("Una por marco", "One per frame")
+}
+pub fn pdf_one() -> &'static str {
+    pick("Todo en una", "All in one")
+}
+pub fn pdf_no_frames() -> &'static str {
+    pick("No hay marcos en la página", "The page has no frames")
+}
+pub fn pdf_sheets(count: usize) -> String {
+    match count {
+        1 => pick("1 hoja", "1 sheet").to_owned(),
+        _ => say!("{count} hojas", "{count} sheets"),
+    }
+}
+pub fn pdf_summary(count: usize) -> String {
+    match count {
+        0 => pick("Todas las hojas están fuera", "Every sheet is left out").to_owned(),
+        1 => pick("1 hoja en 1 archivo", "1 sheet in 1 file").to_owned(),
+        _ => say!("{count} hojas en 1 archivo", "{count} sheets in 1 file"),
+    }
+}
+pub fn pdf_go(count: usize) -> String {
+    match count {
+        0 => pdf_summary(0),
+        1 => pick("Exportar 1 hoja", "Export 1 sheet").to_owned(),
+        _ => say!("Exportar {count} hojas", "Export {count} sheets"),
+    }
+}
+pub fn pdf_making(at: usize, count: usize) -> String {
+    say!("Hoja {at} de {count}", "Sheet {at} of {count}")
+}
+pub fn pdf_stop() -> &'static str {
+    pick("Cancelar", "Cancel")
+}
+pub fn pdf_stopped() -> &'static str {
+    pick(
+        "Cancelado: no se guardó nada",
+        "Cancelled: nothing was saved",
+    )
+}
+pub fn pdf_open_folder() -> &'static str {
+    pick("Abrir la carpeta", "Open the folder")
+}
+pub fn pdf_text() -> &'static str {
+    pick("Texto", "Text")
+}
+pub fn pdf_text_hint(outlined: bool) -> &'static str {
+    if outlined {
+        pick(
+            "Se ve igual, pero no se puede copiar.",
+            "It looks the same, but cannot be copied.",
+        )
+    } else {
+        pick(
+            "Se puede seleccionar y buscar.",
+            "It can be selected and searched.",
+        )
+    }
+}
+pub fn pdf_loose() -> &'static str {
+    pick(
+        "Lo suelto, en una hoja al final",
+        "What is loose, in a last sheet",
+    )
+}
+pub fn pdf_loose_hint(count: usize) -> String {
+    match count {
+        1 => pick("1 capa está fuera de los marcos", "1 layer is in no frame").to_owned(),
+        _ => say!(
+            "{count} capas están fuera de los marcos",
+            "{count} layers are in no frame"
+        ),
+    }
+}
+pub fn pdf_loose_name() -> &'static str {
+    pick("Lo suelto", "What is loose")
+}
+pub fn pdf_leave_out() -> &'static str {
+    pick("Dejar fuera", "Leave out")
+}
+pub fn pdf_put_back() -> &'static str {
+    pick("Volver a poner", "Put back")
+}
+pub fn pdf_see_all() -> &'static str {
+    pick("Ver todas las hojas", "See every sheet")
+}
+pub fn pdf_see_one() -> &'static str {
+    pick("Ver una hoja", "See one sheet")
+}
 pub fn export_failed(error: &dyn Display) -> String {
     say!(
         "No se pudo exportar. Detalle: {error}",
@@ -1222,6 +1316,11 @@ pub fn export_note(note: &designer_render::export::Note) -> String {
         Note::Filters => pick(
             "Sombras y desenfoques van como filtros; algún programa los dibuja distinto.",
             "Shadows and blurs are filters; some programs draw them differently.",
+        )
+        .to_owned(),
+        Note::SoftPictures => pick(
+            "Sombras y desenfoques van como imagen; lo demás, como formas y letras.",
+            "Shadows and blurs are pictures; everything else is shapes and letters.",
         )
         .to_owned(),
     }

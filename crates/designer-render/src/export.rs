@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, fmt, time::Duration};
 
 use designer_core::{
-    AssetId, Color, Document, ExportFormat, ExportOrder, ImageAsset, NodeId, Page, Rect,
+    AssetId, Color, Document, ExportFormat, ExportOrder, ImageAsset, NodeId, NodeKind, Page, Rect,
 };
 use vello::{AaConfig, RenderParams, Renderer, RendererOptions, peniko, wgpu};
 
@@ -12,6 +12,7 @@ use crate::{
     RenderContext,
     document::{DrawItem, Shape, ViewTransform, collect, items_scene},
     effects::{EffectPainter, Tools, common, painted, union},
+    pdf::{Draw, Sheet, Sheets},
     svg::{Layers, Writer},
 };
 
@@ -39,6 +40,8 @@ pub enum Note {
     PictureGradient,
     /// Shadows and blurs are filters, which some programs draw their own way.
     Filters,
+    /// Shadows and blurs are pictures in a PDF.
+    SoftPictures,
 }
 
 impl fmt::Display for Note {
@@ -54,6 +57,7 @@ impl fmt::Display for Note {
             Self::Filters => f.write_str(
                 "shadows and blurs are SVG filters; some programs draw them differently",
             ),
+            Self::SoftPictures => f.write_str("shadows and blurs are pictures in the PDF"),
         }
     }
 }
@@ -84,6 +88,56 @@ impl Subject {
         })
     }
 
+    /// A layer as a sheet of paper: a frame is just its box, and what sticks
+    /// out of it, as its shadow, is left out.
+    pub fn sheet(page: &Page, layer: NodeId, context: &mut RenderContext) -> Option<Self> {
+        let node = page.node(layer)?;
+        let place = crate::document::absolute_bounds(page, layer)?;
+        if !matches!(node.kind, NodeKind::Frame { .. }) || place.width <= 0.0 || place.height <= 0.0
+        {
+            return Self::new(page, Some(layer), context);
+        }
+        let mut sheet = Self::in_area(page, Some(layer), place, None);
+        sheet.items.retain(|item| {
+            let falls = matches!(&item.shape, Shape::BoxShadow { place, .. }
+                if *place != crate::document::ShadowPlace::Inside);
+            item.node != layer || !falls
+        });
+        Some(sheet)
+    }
+
+    /// Several layers together where they are, with `margin` around them.
+    /// `None` when they show nothing.
+    pub fn together(
+        page: &Page,
+        layers: &[NodeId],
+        background: Option<Color>,
+        margin: f64,
+        context: &mut RenderContext,
+    ) -> Option<Self> {
+        let mut items = Vec::new();
+        for layer in layers {
+            items.extend(drawn_items(page, Some(*layer), background)?.0);
+        }
+        let area = crate::pdf::around(items.iter().filter_map(|item| inked(item, context)))?;
+        Some(Self {
+            layers: Layers::default(),
+            items,
+            area: designer_core::effects::grown(whole(area, None), margin),
+            background,
+        })
+    }
+
+    /// One of its items, in a part of the page.
+    pub(crate) fn only(&self, item: DrawItem, area: Rect) -> Self {
+        Self {
+            items: vec![item],
+            area,
+            background: None,
+            layers: Layers::default(),
+        }
+    }
+
     /// What shows in a part of the page, whatever its layers take.
     pub(crate) fn in_area(
         page: &Page,
@@ -103,6 +157,14 @@ impl Subject {
     /// The part of the page it takes.
     pub fn area(&self) -> Rect {
         self.area
+    }
+
+    /// Whether it has shadows or blurs, which a PDF has as pictures.
+    pub fn has_blurs(&self) -> bool {
+        self.items.iter().any(|item| match &item.shape {
+            Shape::BoxShadow { deviation, .. } => *deviation > 0.0,
+            shape => matches!(shape, Shape::Effect { .. }),
+        })
     }
 
     /// Width and height in units of the document.
@@ -218,6 +280,8 @@ pub struct Export {
     pub size: (u32, u32),
     /// Pixels for each unit of the document.
     pub scale: f64,
+    /// Sheets of a PDF.
+    pub sheets: Option<usize>,
     /// What it could not have just as it is on the canvas.
     pub notes: Vec<Note>,
 }
@@ -227,19 +291,24 @@ pub struct Export {
 pub fn make(
     document: &Document,
     order: &ExportOrder,
-    draw: impl FnOnce(&Subject, &Assets, f64) -> Result<Vec<u8>, String>,
+    draw: &mut Draw<'_>,
 ) -> Result<Export, String> {
     let format = order.format()?;
     let page = (document.page(order.page)).ok_or(format!("unknown page id {}", order.page.0))?;
-    if let Some(layer) = order.layer.filter(|layer| page.node(*layer).is_none()) {
+    let wanted = order.layer.iter().chain(&order.sheets);
+    if let Some(layer) = wanted.copied().find(|layer| page.node(*layer).is_none()) {
         return Err(format!("unknown node id {}", layer.0));
     }
     for (id, font) in &document.fonts {
         crate::text::register_font(&id.to_string(), &font.family, font.data.clone());
     }
     let moment = order.time_ms.map(|time| page.at_time(time));
+    let page = moment.as_ref().unwrap_or(page);
     let mut context = RenderContext::default();
-    let subject = Subject::new(moment.as_ref().unwrap_or(page), order.layer, &mut context)
+    if format == ExportFormat::Pdf {
+        return make_pdf(document, page, order, &mut context, draw);
+    }
+    let subject = Subject::new(page, order.layer, &mut context)
         .ok_or("there is nothing visible to export")?;
     if format == ExportFormat::Svg {
         let (file, notes) = subject.svg(&document.assets, order.editable_text, &mut context);
@@ -247,6 +316,7 @@ pub fn make(
             bytes: file.into_bytes(),
             size: subject.pixels(1.0),
             scale: 1.0,
+            sheets: None,
             notes,
         });
     }
@@ -259,7 +329,65 @@ pub fn make(
         bytes: draw(&subject, &document.assets, scale)?,
         size: subject.pixels(scale),
         scale,
+        sheets: None,
         notes: Vec::new(),
+    })
+}
+
+/// Make the PDF of an order: a layer, the sheets it says, or each frame.
+fn make_pdf(
+    document: &Document,
+    page: &Page,
+    order: &ExportOrder,
+    context: &mut RenderContext,
+    draw: &mut Draw<'_>,
+) -> Result<Export, String> {
+    let mut layers = order.sheets.clone();
+    if layers.is_empty() {
+        layers.extend(order.layer);
+    }
+    let subjects: Vec<Subject> = if order.one_sheet && !layers.is_empty() {
+        (Subject::together(page, &layers, None, 0.0, context).into_iter()).collect()
+    } else {
+        if layers.is_empty() && !order.one_sheet {
+            layers = Sheets::of(page).frames;
+        }
+        if layers.is_empty() {
+            // A page without frames is one sheet.
+            (Subject::new(page, None, context).into_iter()).collect()
+        } else {
+            let sheets = layers.iter();
+            sheets
+                .filter_map(|layer| Subject::sheet(page, *layer, context))
+                .collect()
+        }
+    };
+    let size = (subjects.first())
+        .ok_or("there is nothing visible to export")?
+        .pixels(1.0);
+    let sheets: Vec<Sheet<'_>> = (subjects.iter().enumerate())
+        .map(|(index, subject)| Sheet {
+            name: (layers.get(index).filter(|_| subjects.len() > 1))
+                .and_then(|layer| page.node(*layer))
+                .map_or(&page.name, |node| &node.name),
+            subject,
+        })
+        .collect();
+    let (bytes, notes) = crate::pdf::write(
+        &document.name,
+        &sheets,
+        &document.assets,
+        !order.editable_text,
+        context,
+        draw,
+        &|_| true,
+    )?;
+    Ok(Export {
+        bytes,
+        size,
+        scale: 1.0,
+        sheets: Some(sheets.len()),
+        notes,
     })
 }
 

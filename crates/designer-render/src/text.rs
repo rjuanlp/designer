@@ -369,6 +369,98 @@ pub(crate) fn lines(
         .collect()
 }
 
+/// Letters of one font on a line, for files that place each letter.
+pub(crate) struct GlyphRun {
+    /// The file of the font.
+    pub file: parley::fontique::Blob<u8>,
+    /// Which font of the file.
+    pub index: u32,
+    /// How the shape of a variable font is changed.
+    pub variations: Vec<([u8; 4], f32)>,
+    /// Size of the letters.
+    pub size: f32,
+    /// Where the first one starts, from the corner of the box.
+    pub x: f32,
+    /// Where they stand.
+    pub y: f32,
+    /// The letters, and which part of the text each one says.
+    pub glyphs: Vec<krilla::text::KrillaGlyph>,
+}
+
+impl GlyphRun {
+    /// The variations, to tell fonts apart.
+    pub fn key(&self) -> Vec<([u8; 4], u32)> {
+        let bits = self.variations.iter();
+        bits.map(|(tag, value)| (*tag, value.to_bits())).collect()
+    }
+
+    pub fn font(&self) -> Option<krilla::text::Font> {
+        let file: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> =
+            std::sync::Arc::new(self.file.clone());
+        let variations: Vec<_> = (self.variations.iter())
+            .map(|(tag, value)| (krilla::text::Tag::new(tag), *value))
+            .collect();
+        krilla::text::Font::new_variable(file.into(), self.index, &variations)
+    }
+}
+
+/// Every letter of a text in its place.
+pub(crate) fn glyph_runs(
+    ctx: &mut crate::RenderContext,
+    content: &str,
+    style: &TextStyle,
+    bounds_width: f64,
+) -> Vec<GlyphRun> {
+    let layout = (ctx.text).layout(content, style, layout_width(style, bounds_width));
+    let mut runs = Vec::new();
+    for item in layout.lines().flat_map(|line| line.items()) {
+        let parley::PositionedLayoutItem::GlyphRun(letters) = item else {
+            continue;
+        };
+        let run = letters.run();
+        let size = run.font_size();
+        // The text has one style, so these are the letters of the whole run.
+        let said = run.visual_clusters().flat_map(|cluster| {
+            let range = cluster.text_range();
+            cluster.glyphs().map(move |_| range.clone())
+        });
+        let placed: Vec<_> = letters.positioned_glyphs().zip(said).collect();
+        let Some((first, _)) = placed.first() else {
+            continue;
+        };
+        let (start, baseline) = (first.x, letters.baseline());
+        let glyphs = (placed.iter().enumerate())
+            .map(|(index, (glyph, range))| {
+                let next = (placed.get(index + 1)).map_or(glyph.x + glyph.advance, |(n, _)| n.x);
+                krilla::text::KrillaGlyph {
+                    glyph_id: krilla::text::GlyphId::new(glyph.id),
+                    text_range: range.clone(),
+                    x_advance: (next - glyph.x) / size,
+                    x_offset: 0.0,
+                    // Letters grow upwards.
+                    y_offset: (baseline - glyph.y) / size,
+                    y_advance: 0.0,
+                    location: None,
+                }
+            })
+            .collect();
+        let data = run.font();
+        let synthesis = run.synthesis();
+        runs.push(GlyphRun {
+            file: data.data.clone(),
+            index: data.index,
+            variations: (synthesis.variation_settings().iter())
+                .map(|(tag, value)| (tag.to_be_bytes(), *value))
+                .collect(),
+            size,
+            x: start,
+            y: baseline,
+            glyphs,
+        });
+    }
+    runs
+}
+
 /// Turns the outline of a letter into a path. Letters grow upwards; pages,
 /// downwards.
 struct Pen {

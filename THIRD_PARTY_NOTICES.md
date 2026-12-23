@@ -13,6 +13,8 @@ Direct graphics dependencies:
   https://github.com/zed-industries/zed
 - Vello 0.12.0 — Apache-2.0 OR MIT; https://github.com/linebender/vello;
   `vello_shaders` and `vello_encoding` are modified, see `vendor/README.md`
+- krilla 0.8.2, which writes the PDF files — Apache-2.0 OR MIT;
+  https://github.com/LaurenzV/krilla
 
 Before distributing a binary, generate the complete dependency inventory from
 Cargo.lock, verify licenses of transitive dependencies and embedded fonts/assets,

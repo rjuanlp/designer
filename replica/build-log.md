@@ -1437,3 +1437,30 @@ changes of size up to 3840 x 2100 (787 at most, 755 back at 1440 x 900).
 
 The warning of Windows (RADAR_PRE_LEAK_64) near the time Juan's window closed says little:
 in two days it named Explorer, rustdoc and rust-analyzer too. The cause is still unknown.
+
+## 2026-12-23: a page as a PDF
+
+By Claude, from the approved drawing (`propuestas/exportar-pdf.dsg`). `krilla` 0.8.2 writes
+the file; `hayro` 0.10.0 reads it back, only in the tests.
+
+- A test draws the PDF with `hayro` and compares it with the canvas in squares of 8 x 8,
+  with texts as letters and as outlines: 14 levels of difference at most.
+- A page with six frames and two loose layers, exported from the window (release, own
+  engine, windows off the screen): six sheets with the sizes of the frames, in the order
+  they were dragged to, without the one left out and with the loose ones last. Drawn by
+  Windows (`Windows.Data.Pdf`) it looks right, variable fonts too, and `pdftotext` finds
+  its texts. With outlines it finds none.
+- By MCP: the six sheets, everything in one, and with outlines.
+- Twenty frames: the strip turns, all of them are seen at once. Cancelled half way there is
+  no file. With layers selected each is a sheet; dark and light.
+
+Found while trying it, and corrected: the marks of a saved file stayed on another page, a
+cancel near the end came after the file was written, and the layers inside of a chosen
+frame had their own sheets.
+
+A sheet held at the edge of the strip turns it, from the first place to the 20th, and
+sheets move in the view of all of them too.
+
+Not tried: Acrobat, printing, the GPUI engine by hand and a screen reader.
+
+`verify.ps1 -Gpu` with both engines: exit 0, 711 passed, 0 failed, 17 ignored.

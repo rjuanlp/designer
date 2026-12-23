@@ -24,6 +24,7 @@ mod library_view;
 mod pages_view;
 mod panels;
 mod path_view;
+mod pdf_view;
 mod pieces;
 mod pieces_body;
 mod project_bar;

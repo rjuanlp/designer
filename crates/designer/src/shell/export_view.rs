@@ -2,7 +2,7 @@
 
 use std::sync::{
     Arc, Mutex, PoisonError,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 use super::*;
@@ -29,7 +29,7 @@ pub(super) const COLUMN: f32 = 292.0;
 /// How long what draws is kept after its last use.
 const KEEP: Duration = Duration::from_secs(60);
 /// The least the sweep over the picture takes, so that it can be seen.
-const SWEEP: Duration = Duration::from_millis(520);
+pub(super) const SWEEP: Duration = Duration::from_millis(520);
 /// A picture comes in.
 const APPEAR: Duration = Duration::from_millis(220);
 /// Layers listed by name; the others are counted.
@@ -38,50 +38,79 @@ const LISTED: usize = 5;
 pub(super) type Shared = Arc<Mutex<Option<Exporter>>>;
 
 /// A page or a layer that can be exported.
-struct Thing {
+pub(super) struct Thing {
     name: String,
+    /// The layer it is; without it, the whole page.
+    pub layer: Option<NodeId>,
     /// Shared with the work that is in progress.
     subject: Arc<Subject>,
     /// What an SVG lacks, with outlines and with editable text.
     notes: [Vec<Note>; 2],
 }
 
-struct Preview {
-    image: Arc<RenderImage>,
-    since: Instant,
+pub(super) struct Preview {
+    pub image: Arc<RenderImage>,
+    pub since: Instant,
 }
 
 /// Files being made.
-struct Running {
-    since: Instant,
+pub(super) struct Running {
+    pub since: Instant,
+    /// The least it takes to be seen.
+    pub length: Duration,
     /// Thousandths that are done.
-    done: Arc<AtomicU32>,
+    pub done: Arc<AtomicU32>,
+    /// Asks the work to stop.
+    pub stop: Arc<AtomicBool>,
     /// What to tell when the sweep arrives, once they are all there.
-    result: Option<String>,
+    pub result: Option<String>,
+}
+
+/// Kinds of files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Format {
+    #[default]
+    Png,
+    Svg,
+    Pdf,
+}
+
+impl Format {
+    const ALL: [Self; 3] = [Self::Png, Self::Svg, Self::Pdf];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Svg => "SVG",
+            Self::Pdf => "PDF",
+        }
+    }
 }
 
 /// What the export window has open.
 #[derive(Default)]
 pub(super) struct Exporting {
-    svg: bool,
+    pub format: Format,
     /// Which of [`SCALES`] are wanted.
     scales: [bool; SCALES.len()],
     editable_text: bool,
     /// The whole page, although some layers are selected.
     page: bool,
     things: Vec<Thing>,
+    /// The sheets of a PDF.
+    pub papers: pdf_view::Papers,
     /// The pictures those had when they were read.
-    assets: Assets,
+    pub assets: Assets,
     /// It was asked for before there was a graphics card.
-    wanted: bool,
+    pub wanted: bool,
     /// Whether what is there to export is still being looked at.
-    reading: bool,
+    pub reading: bool,
     /// Tells the latest reading from those before.
-    ticket: u64,
+    pub ticket: u64,
     preview: Option<Preview>,
-    running: Option<Running>,
+    pub running: Option<Running>,
     /// Where the last files went.
-    told: Option<String>,
+    pub told: Option<String>,
     /// The other face of the window.
     pub film: film_view::Filming,
     /// Also draws the files that are imported.
@@ -113,23 +142,36 @@ impl Exporting {
     }
 
     fn files(&self) -> usize {
-        let each = if self.svg {
-            1
-        } else {
-            self.chosen_scales().count()
-        };
-        self.things.len() * each
+        match self.format {
+            Format::Png => self.things.len() * self.chosen_scales().count(),
+            Format::Svg => self.things.len(),
+            Format::Pdf => usize::from(self.papers.count() > 0),
+        }
     }
 
-    fn is_ready(&self) -> bool {
+    /// Whether what was read is the whole page.
+    pub fn things_are_page(&self) -> bool {
+        pdf_view::is_page(&self.things)
+    }
+
+    /// The picture of the first thing, on squares.
+    pub fn picture(&self) -> Option<&Arc<RenderImage>> {
+        self.preview.as_ref().map(|preview| &preview.image)
+    }
+
+    pub fn has_picture(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    pub fn is_ready(&self) -> bool {
         !self.reading && self.files() > 0 && self.running.is_none()
     }
 
     /// How far the sweep is, from 0 to 1.
-    fn sweep(&self) -> Option<f32> {
+    pub fn sweep(&self) -> Option<f32> {
         let running = self.running.as_ref()?;
         let real = running.done.load(Ordering::Relaxed) as f32 / 1000.0;
-        let length = motion::duration(SWEEP).as_secs_f32();
+        let length = motion::duration(running.length).as_secs_f32();
         let shown = motion::sweep(running.since.elapsed().as_secs_f32() / length);
         Some(real.min(shown))
     }
@@ -193,6 +235,20 @@ pub(super) fn free_path(folder: &Path, name: &str, ending: &str, taken: &[PathBu
         })
         .find(|path| !path.exists() && !taken.iter().any(|other| same(other, path)))
         .unwrap_or_else(|| folder.join(name))
+}
+
+/// A file as it was named, with the extension it needs, and whether the
+/// question of the system about replacing one was about that name.
+pub(super) fn free_extension(place: &Path, extension: &str) -> (PathBuf, bool) {
+    let right = (place.extension()).is_some_and(|e| e.eq_ignore_ascii_case(extension));
+    let mut path = place.as_os_str().to_owned();
+    if !right {
+        path.push(".");
+        path.push(extension);
+    }
+    let path = PathBuf::from(path);
+    let same = path == place;
+    (path, same)
 }
 
 /// Do something with what draws, which is made if there is none.
@@ -259,6 +315,7 @@ fn read(page: &Page, layers: &[NodeId], name: &str) -> Vec<Thing> {
             };
             Some(Thing {
                 name,
+                layer,
                 subject: Arc::new(subject),
                 notes,
             })
@@ -321,6 +378,24 @@ impl Shell {
         )
     }
 
+    /// The name of the files of the page, or of the document.
+    pub(super) fn export_name(&self, page: bool) -> String {
+        let name = self.document_name();
+        let pages = &self.session.document().pages;
+        match pages.iter().find(|known| known.id == self.page) {
+            Some(known) if page && pages.len() > 1 => format!("{name} - {}", known.name),
+            _ => name,
+        }
+    }
+
+    /// The folder that is offered first.
+    pub(super) fn export_folder(&self) -> PathBuf {
+        let path = self.session.path();
+        (path.and_then(Path::parent).map(Path::to_owned))
+            .or_else(std::env::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
     /// Look at what there is, for the face of the window that shows.
     pub(super) fn read_shown(&mut self, cx: &mut Context<Self>) {
         self.exporting.wanted = false;
@@ -340,12 +415,7 @@ impl Shell {
         } else {
             self.selected_nodes()
         };
-        let name = self.document_name();
-        let name = if self.session.document().pages.len() > 1 {
-            format!("{name} - {}", page.name)
-        } else {
-            name
-        };
+        let name = self.export_name(true);
         let assets = self.session.document().assets.clone();
         let state = &mut self.exporting;
         state.ticket += 1;
@@ -359,16 +429,18 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let work = cx.background_spawn(async move {
                 let things = read(&page, &layers, &name);
+                let papers = pdf_view::read(&page, &layers);
                 let subject = things.first().map(|thing| thing.subject.clone());
-                (things, subject, assets, shared, device)
+                (things, papers, subject, assets, shared, device)
             });
-            let (things, subject, assets, shared, device) = work.await;
+            let (things, papers, subject, assets, shared, device) = work.await;
             // The names and sizes come first; the picture takes longer.
             let shown = this.update(cx, |this, cx| {
                 let state = &mut this.exporting;
                 if state.ticket == ticket {
                     state.things = things;
                     state.reading = false;
+                    this.take_papers(papers, cx);
                 }
                 cx.notify();
                 state_is(this, ticket)
@@ -436,7 +508,10 @@ impl Shell {
         }
         let appearing = (state.preview.as_ref())
             .is_some_and(|preview| motion::enabled() && preview.since.elapsed() < APPEAR);
-        filming || self.dialog == Some(Dialog::Export) && (state.running.is_some() || appearing)
+        let sheets = state.papers.moving();
+        filming
+            || self.dialog == Some(Dialog::Export)
+                && (state.running.is_some() || appearing || sheets)
     }
 
     /// Free what the window used, a while after its last use.
@@ -444,6 +519,7 @@ impl Shell {
         if self.dialog != Some(Dialog::Export) && self.exporting.running.is_none() {
             self.drop_export_preview(cx);
             self.rest_film(cx);
+            self.drop_papers(cx);
             self.exporting.things.clear();
             self.exporting.assets.clear();
         }
@@ -469,8 +545,11 @@ impl Shell {
         if !self.exporting.is_ready() {
             return;
         }
+        if self.exporting.format == Format::Pdf {
+            return self.export_pdf(window, cx);
+        }
         let state = &self.exporting;
-        let outputs: Vec<Output> = if state.svg {
+        let outputs: Vec<Output> = if state.format == Format::Svg {
             vec![Output::Svg {
                 editable_text: state.editable_text,
             }]
@@ -488,13 +567,7 @@ impl Shell {
             _ => None,
         };
         let one = single.is_some();
-        let folder = (self
-            .session
-            .path()
-            .and_then(Path::parent)
-            .map(Path::to_owned))
-        .or_else(std::env::home_dir)
-        .unwrap_or_else(|| PathBuf::from("."));
+        let folder = self.export_folder();
         let (file, files) = match single {
             Some(name) => (Some(cx.prompt_for_new_path(&folder, Some(&name))), None),
             None => {
@@ -553,24 +626,16 @@ impl Shell {
         let mut jobs = Vec::new();
         for (name, subject, output) in wanted {
             let ending = output.ending();
-            let path = if one {
+            let (path, overwrite) = if one {
                 let extension = if ending.ends_with("svg") {
                     "svg"
                 } else {
                     "png"
                 };
-                let right = (place.extension()).is_some_and(|e| e.eq_ignore_ascii_case(extension));
-                let mut path = place.as_os_str().to_owned();
-                if !right {
-                    path.push(".");
-                    path.push(extension);
-                }
-                PathBuf::from(path)
+                free_extension(place, extension)
             } else {
-                free_path(place, &name, &ending, &taken)
+                (free_path(place, &name, &ending, &taken), false)
             };
-            // The question of the system was about the name that was typed.
-            let overwrite = one && path == place;
             taken.push(path.clone());
             jobs.push((path, subject, output, overwrite));
         }
@@ -579,7 +644,9 @@ impl Shell {
         state.told = None;
         state.running = Some(Running {
             since: Instant::now(),
+            length: SWEEP,
             done: done.clone(),
+            stop: Arc::default(),
             result: None,
         });
         let shared = state.exporter.clone();
@@ -645,8 +712,8 @@ impl Shell {
         let device = self.canvas.borrow().device();
         cx.spawn(async move |this, cx| {
             let work = cx.background_spawn(async move {
-                let made = make(&document, &order, |subject, assets, scale| {
-                    with_exporter(&shared, device, |exporter| {
+                let made = make(&document, &order, &mut |subject, assets, scale| {
+                    with_exporter(&shared, device.clone(), |exporter| {
                         exporter.png(subject, assets, scale, &|_| {})
                     })
                 })?;
@@ -654,6 +721,7 @@ impl Shell {
                     bytes: made.bytes,
                     size: made.size,
                     scale: made.scale,
+                    sheets: made.sheets,
                     notes: made.notes.iter().map(ToString::to_string).collect(),
                 };
                 deliver(&order, &made)
@@ -696,9 +764,14 @@ impl Shell {
                     .px(px(28.0))
                     .pt(px(metrics::SPACE_M))
                     .pb(px(28.0))
-                    .child(self.export_stage(palette))
+                    .child(if self.exporting.format == Format::Pdf {
+                        self.pdf_stage(palette, cx)
+                    } else {
+                        self.export_stage(palette)
+                    })
                     .child(self.export_choices(palette, cx)),
             )
+            .children(self.paper_grip(cx))
     }
 
     /// The picture as it comes out. While the files are made, the colors of
@@ -822,6 +895,43 @@ impl Shell {
             .child(icon_image(icon, 0xffffff).size(px(22.0)))
     }
 
+    /// What is selected or the whole page, when something is selected.
+    pub(super) fn export_what(&self, palette: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        if self.exporting.film.shown {
+            return None;
+        }
+        let state = &self.exporting;
+        let selected = self.selected_nodes().len();
+        let options = [
+            (strings::export_selection(selected), false),
+            (strings::export_page().to_owned(), true),
+        ];
+        let tabs = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, (label, page))| {
+                segment(("export-what", index), palette, state.page == page)
+                    .flex_1()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.exporting.page != page && this.exporting.running.is_none() {
+                            this.exporting.page = page;
+                            this.exporting.told = None;
+                            this.read_export(cx);
+                        }
+                    }))
+            });
+        (selected > 0).then(|| {
+            div()
+                .flex()
+                .w(px(320.0))
+                .p(px(2.0))
+                .rounded(px(7.0))
+                .bg(rgb(palette.well))
+                .children(tabs)
+        })
+    }
+
     fn export_choices(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let state = &self.exporting;
         let busy = state.running.is_some();
@@ -838,43 +948,13 @@ impl Shell {
                 .rounded(px(7.0))
                 .bg(rgb(palette.well))
         };
-        let selected = self.selected_nodes().len();
-        let what = (selected > 0).then(|| {
-            let options = [
-                (strings::export_selection(selected), false),
-                (strings::export_page().to_owned(), true),
-            ];
-            well().children(
-                options
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (label, page))| {
-                        segment(("export-what", index), palette, state.page == page)
-                            .flex_1()
-                            .child(label)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.exporting.page != page && this.exporting.running.is_none() {
-                                    this.exporting.page = page;
-                                    this.exporting.told = None;
-                                    this.read_export(cx);
-                                }
-                            }))
-                    }),
-            )
-        });
-        let formats = [("PNG", false), ("SVG", true)];
-        let formats = well().children(formats.into_iter().enumerate().map(
-            |(index, (label, svg))| {
-                segment(("export-format", index), palette, state.svg == svg)
+        let formats =
+            well().children(Format::ALL.into_iter().enumerate().map(|(index, format)| {
+                segment(("export-format", index), palette, state.format == format)
                     .flex_1()
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.exporting.svg = svg;
-                        this.exporting.told = None;
-                        cx.notify();
-                    }))
-            },
-        ));
+                    .child(format.name())
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_format(format, cx)))
+            }));
         let pixels = |scale: f64| match state.things.as_slice() {
             [thing] => {
                 let (width, height) = thing.subject.pixels(scale);
@@ -882,7 +962,10 @@ impl Shell {
             }
             _ => String::new(),
         };
-        let details = if state.svg {
+        let pdf = state.format == Format::Pdf;
+        let details = if pdf {
+            self.pdf_choices(palette, cx)
+        } else if state.format == Format::Svg {
             let options = [
                 (Icon::Pen, strings::export_outlines(), false),
                 (Icon::Text, strings::export_editable(), true),
@@ -950,7 +1033,10 @@ impl Shell {
                 ))
         };
         let mut notes: Vec<Note> = Vec::new();
-        if state.svg {
+        if pdf && state.papers.has_blurs() {
+            notes.push(Note::SoftPictures);
+        }
+        if state.format == Format::Svg {
             let kind = usize::from(state.editable_text);
             notes = (state.things.iter())
                 .flat_map(|thing| thing.notes[kind].iter().cloned())
@@ -958,7 +1044,8 @@ impl Shell {
             notes.sort();
             notes.dedup();
         }
-        let names = state.things.iter().take(LISTED).map(|thing| {
+        let listed = if pdf { 0 } else { LISTED };
+        let names = state.things.iter().take(listed).map(|thing| {
             let size = thing.subject.pixels(1.0);
             div()
                 .flex()
@@ -976,7 +1063,11 @@ impl Shell {
                         .text_size(px(metrics::TEXT_S)),
                 )
         });
-        let more = state.things.len().saturating_sub(LISTED);
+        let more = if pdf {
+            0
+        } else {
+            state.things.len().saturating_sub(LISTED)
+        };
         let files = state.files();
         let ready = state.is_ready();
         let label = strings::export_files(files);
@@ -993,12 +1084,21 @@ impl Shell {
             .w(px(COLUMN))
             .h_full()
             .children(self.film_or_picture(palette, cx))
-            .children(what)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(metrics::SPACE_XS))
+                    .when(pdf, |this| {
+                        let name = self.export_name(state.things_are_page());
+                        this.child(
+                            div()
+                                .flex()
+                                .gap(px(metrics::SPACE_S))
+                                .child(div().flex_1().min_w_0().truncate().child(name))
+                                .child(muted(Format::Pdf.name(), palette).flex_none()),
+                        )
+                    })
                     .children(names)
                     .when(more > 0, |this| {
                         this.child(
@@ -1045,7 +1145,9 @@ impl Shell {
                             )
                     })),
             )
-            .child(
+            .child(if pdf {
+                self.pdf_foot(palette, cx)
+            } else {
                 div()
                     .flex()
                     .flex_none()
@@ -1062,8 +1164,8 @@ impl Shell {
                                 (None, _) => label,
                             }),
                     )
-                    .child(go),
-            )
+                    .child(go)
+            })
     }
 
     /// What an assistive program is told of the window.
@@ -1072,14 +1174,23 @@ impl Shell {
         if state.film.shown {
             return self.film_told();
         }
-        let names: Vec<&str> = (state.things.iter()).map(|thing| &*thing.name).collect();
-        let told = (state.told.clone()).unwrap_or_else(|| strings::export_files(state.files()));
-        let mut choices = vec![("PNG", !state.svg), ("SVG", state.svg)];
-        if !state.svg {
+        let mut choices: Vec<_> = (Format::ALL.into_iter())
+            .map(|format| (format.name(), state.format == format))
+            .collect();
+        let summary = if state.format == Format::Pdf {
+            let (summary, more) = self.papers_told();
+            choices.extend(more);
+            summary
+        } else {
+            let names: Vec<&str> = (state.things.iter()).map(|thing| &*thing.name).collect();
+            let told = (state.told.clone()).unwrap_or_else(|| strings::export_files(state.files()));
+            format!("{}. {told}", names.join(", "))
+        };
+        if state.format == Format::Png {
             choices.extend(["1x", "2x", "3x"].into_iter().zip(state.scales));
         }
         ExportTold {
-            summary: format!("{}. {told}", names.join(", ")),
+            summary,
             choices: (choices.into_iter().enumerate())
                 .map(|(index, (label, on))| (A11Y_EXPORT_BASE + index as u64, label, on))
                 .chain(self.kinds_told())
@@ -1088,13 +1199,27 @@ impl Shell {
         }
     }
 
+    /// Change the kind of file.
+    fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
+        if self.exporting.running.is_some() || self.exporting.format == format {
+            return;
+        }
+        self.exporting.format = format;
+        self.exporting.told = None;
+        if format == Format::Pdf {
+            self.open_papers(cx);
+        }
+        cx.notify();
+    }
+
     /// Change a choice from an assistive program: the formats and then the
-    /// scales.
+    /// scales, or what a PDF has.
     pub(super) fn choose_export(&mut self, index: usize, cx: &mut Context<Self>) {
         match index {
-            0 | 1 => self.exporting.svg = index == 1,
+            0..3 => self.set_format(Format::ALL[index], cx),
+            index if self.exporting.format == Format::Pdf => self.choose_papers(index - 3, cx),
             index => {
-                if let Some(chosen) = self.exporting.scales.get_mut(index - 2) {
+                if let Some(chosen) = self.exporting.scales.get_mut(index - 3) {
                     *chosen = !*chosen;
                 }
             }
@@ -1164,7 +1289,9 @@ mod tests {
         assert_eq!(state.files(), 3);
         state.scales = [false; 3];
         assert!(!state.is_ready());
-        state.svg = true;
+        state.format = Format::Svg;
         assert_eq!(state.files(), 1);
+        state.format = Format::Pdf;
+        assert_eq!(state.files(), 0);
     }
 }

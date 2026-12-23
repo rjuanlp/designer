@@ -103,9 +103,9 @@ pub(crate) const A11Y_EXPORT_GO: u64 = 3043;
 pub(crate) const A11Y_EXPORT_SUMMARY: u64 = 3044;
 
 /// First of the choices of the export window; the others follow.
-pub(crate) const A11Y_EXPORT_BASE: u64 = 3045;
+pub(crate) const A11Y_EXPORT_BASE: u64 = 3580;
 /// Last of them.
-pub(crate) const A11Y_EXPORT_LAST: u64 = 3049;
+pub(crate) const A11Y_EXPORT_LAST: u64 = 3599;
 
 /// Picture or animation, and then the choices of the animation.
 pub(crate) const A11Y_FILM_BASE: u64 = 3520;
@@ -1408,6 +1408,7 @@ mod tests {
             A11Y_ACCENT_BASE..A11Y_ACCENT_BASE + Accent::ALL.len() as u64,
             A11Y_INTERFACE_BASE..A11Y_INTERFACE_BASE + Interface::ALL.len() as u64,
             A11Y_FILM_BASE..A11Y_FILM_LAST + 1,
+            A11Y_EXPORT_BASE..A11Y_EXPORT_LAST + 1,
             A11Y_TASK_BASE..A11Y_TASK_BASE + Screen::ALL.len() as u64,
             A11Y_RECENT_BASE..A11Y_RECENT_BASE + designer_engine::preferences::MAX_RECENT as u64,
         ] {

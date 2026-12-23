@@ -548,26 +548,11 @@ impl<'a> Writer<'a> {
 
     fn gradient_picture(&mut self, gradient: &Gradient, bounds: Rect) -> String {
         self.notes.insert(Note::PictureGradient);
-        let longest = bounds.width.max(bounds.height).max(1.0);
-        let side = |length: f64| match gradient.kind {
-            GradientKind::Free => crate::images::FREE_GRADIENT_SIDE,
-            _ => ((length / longest * GRADIENT_SIDE).ceil() as u32).max(1),
-        };
-        let size = (side(bounds.width), side(bounds.height));
-        let picture = image::RgbaImage::from_fn(size.0, size.1, |x, y| {
-            let place = |pixel: u32, side: u32| (f64::from(pixel) + 0.5) / f64::from(side);
-            let (x, y) = (place(x, size.0), place(y, size.1));
-            let color = gradient.color_in(x, y, bounds.width, bounds.height);
-            image::Rgba([color.r, color.g, color.b, color.a])
-        });
-        let mut file = Cursor::new(Vec::new());
-        // Writing to memory does not fail.
-        let _ =
-            image::DynamicImage::ImageRgba8(picture).write_to(&mut file, image::ImageFormat::Png);
+        let file = gradient_png(gradient, bounds);
         format!(
             "<image{} preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,{}\"/>",
             self.rect(bounds),
-            STANDARD.encode(file.into_inner())
+            STANDARD.encode(file)
         )
     }
 
@@ -706,6 +691,26 @@ impl<'a> Writer<'a> {
         self.items(&items, false);
         self.body.push_str("</g></g>\n");
     }
+}
+
+/// A picture of a gradient that files with shapes have no name for.
+pub(crate) fn gradient_png(gradient: &Gradient, bounds: Rect) -> Vec<u8> {
+    let longest = bounds.width.max(bounds.height).max(1.0);
+    let side = |length: f64| match gradient.kind {
+        GradientKind::Free => crate::images::FREE_GRADIENT_SIDE,
+        _ => ((length / longest * GRADIENT_SIDE).ceil() as u32).max(1),
+    };
+    let size = (side(bounds.width), side(bounds.height));
+    let picture = image::RgbaImage::from_fn(size.0, size.1, |x, y| {
+        let place = |pixel: u32, side: u32| (f64::from(pixel) + 0.5) / f64::from(side);
+        let (x, y) = (place(x, size.0), place(y, size.1));
+        let color = gradient.color_in(x, y, bounds.width, bounds.height);
+        image::Rgba([color.r, color.g, color.b, color.a])
+    });
+    let mut file = Cursor::new(Vec::new());
+    // Writing to memory does not fail.
+    let _ = image::DynamicImage::ImageRgba8(picture).write_to(&mut file, image::ImageFormat::Png);
+    file.into_inner()
 }
 
 /// A number with a few decimals and no zeros at its end.

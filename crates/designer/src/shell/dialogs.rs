@@ -267,6 +267,13 @@ impl Shell {
                     }
                 }))
             })
+            .when(dialog == Dialog::Export, |this| {
+                this.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if this.paper_key(event, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+            })
             .child(body);
         let layer = div().absolute().left_0().right_0().bottom_0().top(px(top));
         let place = div().absolute().inset_0();
@@ -627,6 +634,11 @@ impl Shell {
                         dialog.title()
                     }),
             )
+            .children(if dialog == Dialog::Export {
+                self.export_what(palette, cx)
+            } else {
+                None
+            })
             .children(self.close_button(palette, cx))
     }
 

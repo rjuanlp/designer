@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Export a page to PDF, each frame in a sheet of its own size, in the same window as
+  PNG and SVG. Drag the sheets to change their order, press the number of one to leave
+  it out, see them all at once, or put the whole page in a single sheet. What is in no
+  frame can go in a last sheet. Shapes stay sharp at any size and the texts can be
+  selected and searched, or go as outlines. Shadows and blurs go as pictures.
+- MCP: `export_file` also writes a PDF, with `sheets` for the frames and their order
+  and `one_sheet` for everything in one.
 - A new import window. Drop a Figma file or choose it, look at its pages before
   opening them, and see each font arrive in its own letters while the drawing
   changes with it. For a font that is in no catalog you choose which one to see it

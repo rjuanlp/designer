@@ -9,6 +9,7 @@ use designer_core::{
 use designer_render::{
     RenderContext,
     export::{Exporter, Note, Subject},
+    pdf::{Sheet, Sheets},
 };
 
 type Assets = BTreeMap<AssetId, ImageAsset>;
@@ -349,6 +350,213 @@ fn a_layer_is_taken_alone_with_its_shadow_and_whole_edges() {
     assert!(Subject::new(&page, Some(NodeId(9_999)), context).is_none());
 }
 
+/// What a reader finds in a PDF.
+#[derive(Default)]
+struct Reader {
+    text: String,
+    shapes: usize,
+    pictures: usize,
+}
+
+impl hayro::hayro_interpret::Device<'_> for Reader {
+    fn draw_path(
+        &mut self,
+        _: &hayro::kurbo::BezPath,
+        _: hayro::hayro_interpret::DrawProps<'_>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+        self.shapes += 1;
+    }
+    fn push_clip_path(&mut self, _: &hayro::hayro_interpret::ClipPath) {}
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<hayro::hayro_interpret::SoftMask<'_>>,
+        _: hayro::hayro_interpret::BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+    fn draw_glyph_run(
+        &mut self,
+        run: &hayro::hayro_interpret::font::GlyphRun<'_, '_>,
+        _: hayro::hayro_interpret::DrawProps<'_>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+        use hayro::hayro_interpret::hayro_cmap::BfString;
+        for glyph in run.glyphs() {
+            match glyph.as_unicode() {
+                Some(BfString::Char(letter)) => self.text.push(letter),
+                Some(BfString::String(letters)) => self.text.push_str(&letters),
+                None => self.text.push('\u{fffd}'),
+            }
+        }
+    }
+    fn draw_image(
+        &mut self,
+        _: hayro::hayro_interpret::Image<'_, '_>,
+        _: hayro::hayro_interpret::ImageDrawProps<'_>,
+    ) {
+        self.pictures += 1;
+    }
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// The size of each sheet and what is in it.
+fn read_pdf(file: &[u8]) -> Vec<((f32, f32), Reader)> {
+    use hayro::hayro_interpret::{Context, InterpreterCache, InterpreterSettings, interpret_page};
+    let pdf = hayro::hayro_syntax::Pdf::new(file.to_vec()).expect("a valid PDF");
+    let cache = InterpreterCache::new();
+    (pdf.pages().iter())
+        .map(|page| {
+            let size = page.render_dimensions();
+            let mut state = Context::new(
+                hayro::kurbo::Affine::IDENTITY,
+                hayro::kurbo::Rect::new(0.0, 0.0, 20_000.0, 20_000.0),
+                &cache,
+                page.xref(),
+                InterpreterSettings::default(),
+            );
+            let mut reader = Reader::default();
+            interpret_page(page, &mut state, &mut reader);
+            (size, reader)
+        })
+        .collect()
+}
+
+fn no_picture(_: &Subject, _: &Assets, _: f64) -> Result<Vec<u8>, String> {
+    Err("nothing asked for a picture".into())
+}
+
+fn pdf_of(subjects: &[&Subject], assets: &Assets, outlined: bool) -> Vec<u8> {
+    let sheets: Vec<_> = (subjects.iter())
+        .map(|subject| Sheet {
+            name: "Sheet",
+            subject,
+        })
+        .collect();
+    let context = &mut RenderContext::default();
+    // One transparent pixel stands for what needs a card.
+    let mut dot = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(1, 1)
+        .write_to(&mut dot, image::ImageFormat::Png)
+        .expect("encode");
+    let dot = dot.into_inner();
+    let mut draw = |_: &Subject, _: &Assets, _: f64| Ok(dot.clone());
+    let write = designer_render::pdf::write;
+    write(
+        "Test",
+        &sheets,
+        assets,
+        outlined,
+        context,
+        &mut draw,
+        &|_| true,
+    )
+    .expect("a PDF")
+    .0
+}
+
+#[test]
+fn a_pdf_has_shapes_and_letters_that_can_be_read() {
+    let (page, assets) = everything();
+    let whole = subject(&page, None);
+    let read = read_pdf(&pdf_of(&[&whole], &assets, false));
+    let [(size, sheet)] = read.as_slice() else {
+        panic!("one sheet");
+    };
+    assert_eq!(*size, (whole.size().0 as f32, whole.size().1 as f32));
+    for text in [
+        "Hola, ¿qué tal?",
+        "Segunda línea",
+        "Un texto largo",
+        "Sombra",
+    ] {
+        assert!(sheet.text.contains(text), "{text:?} in {:?}", sheet.text);
+    }
+    assert!(!sheet.text.contains('\u{fffd}'), "{:?}", sheet.text);
+    assert!(sheet.shapes >= 15, "{}", sheet.shapes);
+    // Two pictures, two gradients without a name, and what is blurred.
+    assert_eq!(sheet.pictures, 4 + 5);
+    let outlined = read_pdf(&pdf_of(&[&whole], &assets, true));
+    assert_eq!(outlined[0].1.text, "");
+    assert!(outlined[0].1.shapes > sheet.shapes);
+}
+
+#[test]
+fn sheets_have_the_size_of_their_frames_and_can_be_stopped() {
+    let mut board = Board {
+        nodes: Vec::new(),
+        next: 0,
+    };
+    let frame = || NodeKind::Frame {
+        clips_content: false,
+        corner_radius: 0.0,
+    };
+    let mut add = |name: &str, kind: NodeKind, bounds: Rect| {
+        let mut node = board.node(name, kind, bounds);
+        // A shadow and a layer that stick out make no sheet larger.
+        node.effects = vec![effect(EffectKind::DropShadow, 14.0, 6.0, 8.0, 4.0)];
+        if matches!(node.kind, NodeKind::Frame { .. }) {
+            let out = board.node("Out", box_kind(), Rect::new(-50.0, 10.0, 400.0, 20.0));
+            node.children.push(out.into());
+        }
+        board.nodes.push(node.into());
+    };
+    add("Second", frame(), Rect::new(500.0, 0.0, 120.0, 200.0));
+    add("Third", frame(), Rect::new(0.0, 400.0, 300.5, 100.0));
+    add("First", frame(), Rect::new(0.0, 10.0, 300.0, 200.0));
+    add("Loose", box_kind(), Rect::new(800.0, 0.0, 40.0, 40.0));
+    let page = Page {
+        nodes: board.nodes,
+        ..Page::clone(&sample_document().pages[0])
+    };
+    let sheets = Sheets::of(&page);
+    let names = ["First", "Second", "Third"].map(|name| named(&page, name));
+    assert_eq!(
+        (sheets.frames.as_slice(), sheets.loose.len()),
+        (&names[..], 1)
+    );
+    let context = &mut RenderContext::default();
+    let subjects: Vec<_> = (sheets.frames.iter())
+        .map(|frame| Subject::sheet(&page, *frame, context).expect("a sheet"))
+        .collect();
+    let all: Vec<_> = (subjects.iter())
+        .map(|subject| Sheet {
+            name: "Sheet",
+            subject,
+        })
+        .collect();
+    let write = designer_render::pdf::write;
+    let none = &Assets::new();
+    // The shadow of a frame is out of its sheet, so nothing needs a card.
+    let (file, notes) = write("Test", &all, none, false, context, &mut no_picture, &|_| {
+        true
+    })
+    .expect("a PDF");
+    assert!(notes.is_empty());
+    let sizes: Vec<_> = read_pdf(&file).into_iter().map(|(size, _)| size).collect();
+    assert_eq!(sizes, [(300.0, 200.0), (120.0, 200.0), (300.5, 100.0)]);
+    let began = std::cell::RefCell::new(Vec::new());
+    let stopped = write(
+        "Test",
+        &all,
+        none,
+        false,
+        context,
+        &mut no_picture,
+        &|index| {
+            began.borrow_mut().push(index);
+            index < 1
+        },
+    );
+    assert!(stopped.is_err() && *began.borrow() == [0, 1]);
+    let loose = Subject::together(&page, &sheets.loose, None, 24.0, context).expect("loose");
+    assert!(loose.size().0 > 40.0 + 48.0);
+    assert!(Subject::together(&page, &[], None, 24.0, context).is_none());
+}
+
 fn pixels(png: &[u8]) -> image::RgbaImage {
     image::load_from_memory(png).expect("a PNG").into_rgba8()
 }
@@ -401,6 +609,83 @@ fn a_png_has_the_pixels_of_the_canvas_across_its_tiles() {
     assert_eq!(middle.0, [250, 240, 220, 255]);
     assert!(exporter.png(&alone, &assets, 1e4, &|_| {}).is_err());
     assert!(exporter.png(&alone, &assets, f64::NAN, &|_| {}).is_err());
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn a_pdf_looks_like_the_canvas() {
+    let (page, assets) = everything();
+    let mut exporter = Exporter::alone().expect("graphics card");
+    let whole = subject(&page, None);
+    let canvas = pixels(
+        &exporter
+            .png(&whole, &assets, 2.0, &|_| {})
+            .expect("picture"),
+    );
+    let context = &mut RenderContext::default();
+    let mut draw = |subject: &Subject, assets: &Assets, scale: f64| {
+        exporter.png(subject, assets, scale, &|_| {})
+    };
+    let sheet = Sheet {
+        name: "Sheet",
+        subject: &whole,
+    };
+    let write = designer_render::pdf::write;
+    for outlined in [false, true] {
+        let (file, notes) = write(
+            "Test",
+            std::slice::from_ref(&sheet),
+            &assets,
+            outlined,
+            context,
+            &mut draw,
+            &|_| true,
+        )
+        .expect("a PDF");
+        assert_eq!(notes, [Note::SoftPictures]);
+        let name = if outlined { "outlined" } else { "text" };
+        dump(&format!("{name}.pdf"), &file);
+        let pdf = hayro::hayro_syntax::Pdf::new(file).expect("a valid PDF");
+        let shown = hayro::render(
+            &pdf.pages()[0],
+            &hayro::RenderCache::new(),
+            &Default::default(),
+            &hayro::RenderSettings {
+                hinting: false,
+                ..Default::default()
+            },
+            &hayro::PixmapSettings {
+                x_scale: 2.0,
+                y_scale: 2.0,
+                bg_color: hayro::vello_cpu::color::palette::css::WHITE,
+            },
+        );
+        let file = shown.into_png().expect("encode");
+        dump(&format!("{name}.png"), &file);
+        let shown = pixels(&file);
+        assert_eq!(shown.dimensions(), canvas.dimensions());
+        // Each program softens the edges its own way, so small squares are
+        // compared by what they add up to.
+        const SIDE: u32 = 8;
+        let square = |picture: &image::RgbaImage, x: u32, y: u32| {
+            let mut sum = [0u32; 3];
+            for (x, y) in (0..SIDE * SIDE).map(|i| (x + i % SIDE, y + i / SIDE)) {
+                for (sum, value) in sum.iter_mut().zip(picture.get_pixel(x, y).0) {
+                    *sum += u32::from(value);
+                }
+            }
+            sum.map(|sum| sum / (SIDE * SIDE))
+        };
+        let mut worst = (0, 0, 0);
+        for y in (0..canvas.height() - SIDE).step_by(SIDE as usize) {
+            for x in (0..canvas.width() - SIDE).step_by(SIDE as usize) {
+                let (a, b) = (square(&canvas, x, y), square(&shown, x, y));
+                let far = (a.iter().zip(b)).map(|(a, b)| a.abs_diff(b)).max();
+                worst = worst.max((far.unwrap_or_default(), x, y));
+            }
+        }
+        assert!(worst.0 <= 14, "{name}: {worst:?}");
+    }
 }
 
 #[test]

@@ -14,6 +14,8 @@ pub struct Made {
     pub size: (u32, u32),
     /// Pixels for each unit of the document.
     pub scale: f64,
+    /// Sheets of a PDF.
+    pub sheets: Option<usize>,
     /// What it could not have just as it is on the canvas.
     pub notes: Vec<String>,
 }
@@ -44,6 +46,9 @@ pub fn deliver(order: &ExportOrder, made: &Made) -> Result<Value, String> {
         "scale": made.scale,
         "notes": made.notes,
     });
+    if let Some(sheets) = made.sheets {
+        answer["sheets"] = sheets.into();
+    }
     match &order.path {
         Some(path) => {
             write(path, &made.bytes, order.overwrite)?;
@@ -67,6 +72,7 @@ mod tests {
             bytes: bytes.to_vec(),
             size: (2, 1),
             scale: 2.0,
+            sheets: None,
             notes: vec!["note".into()],
         };
         let mut order = ExportOrder {
@@ -75,6 +81,8 @@ mod tests {
             time_ms: None,
             scale: None,
             editable_text: false,
+            sheets: Vec::new(),
+            one_sheet: false,
             path: Some(folder.join("a.png")),
             overwrite: false,
         };

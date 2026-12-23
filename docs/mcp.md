@@ -38,7 +38,7 @@ are refused.
 | `import_figma_json` | Import a Figma `.fig` file, or structured JSON with the pictures of a folder beside it ([details](figma-migration.md)), replace the current document as one undoable change and return the loss report, whose warnings say their `kind` and the `node` they are about. The window then looks for missing fonts, and adding them changes the revision once more. |
 | `render_snapshot` | Evaluate a page at an explicit time and return its still document tree without requiring a GPU. |
 | `render_image` | A PNG picture of a page, or of one layer alone (`node_id`), at `time_ms`. Without `scale` it is at most 2,000 pixels wide or high. |
-| `export_file` | Write a page or a layer to an absolute path ending in `.png` or `.svg`. `scale` is for PNG and `editable_text` for SVG. An existing file is kept unless `overwrite` is set. |
+| `export_file` | Write a page or a layer to an absolute path ending in `.png`, `.svg` or `.pdf`. `scale` is for PNG and `editable_text` for SVG and PDF. A PDF of a page has one sheet for each frame, by rows; `sheets` says which layers and in which order, and `one_sheet` puts all in one. An existing file is kept unless `overwrite` is set. |
 
 `apply_transaction` accepts the current serialized `Operation` enum, including
 node geometry/fill/opacity, keyframes, nested sequences, morph keys and

@@ -109,14 +109,20 @@ struct ExportFileInput {
     node_id: Option<u64>,
     #[schemars(description = "Moment of the animation; without it, the page as designed.")]
     time_ms: Option<u32>,
-    #[schemars(description = "File to write, ending in .png or .svg.")]
+    #[schemars(description = "File to write, ending in .png, .svg or .pdf.")]
     path: String,
     #[schemars(description = "Pixels per document unit of a PNG; 1 by default.")]
     scale: Option<f64>,
     #[schemars(
-        description = "Keep the text of an SVG as text, which needs its fonts, instead of outlines."
+        description = "Keep the text as text instead of outlines. An SVG needs its fonts, and it is false by default; a PDF has them in it, and it is true."
     )]
     editable_text: Option<bool>,
+    #[schemars(
+        description = "Of a PDF: the layers that are its sheets, in this order. Without them nor `node_id`, each frame of the page is a sheet, by rows and from left to right."
+    )]
+    sheets: Option<Vec<u64>>,
+    #[schemars(description = "Of a PDF: the whole page, or the layers of `sheets`, in one sheet.")]
+    one_sheet: Option<bool>,
     #[schemars(description = "Replace the file if there is one.")]
     overwrite: Option<bool>,
 }
@@ -173,7 +179,7 @@ impl DesignerMcp {
         order: &ExportOrder,
     ) -> Result<Value, String> {
         let mut exporter = (self.exporter.lock()).unwrap_or_else(|broken| broken.into_inner());
-        let made = make(document, order, |subject, assets, scale| {
+        let made = make(document, order, &mut |subject, assets, scale| {
             let exporter = match exporter.as_mut() {
                 Some(exporter) => exporter,
                 None => exporter.insert(Exporter::alone()?),
@@ -184,6 +190,7 @@ impl DesignerMcp {
             bytes: made.bytes,
             size: made.size,
             scale: made.scale,
+            sheets: made.sheets,
             notes: made.notes.iter().map(ToString::to_string).collect(),
         };
         let mut answer = deliver(order, &made)?;
@@ -387,6 +394,8 @@ impl DesignerMcp {
             time_ms: input.time_ms,
             scale: input.scale,
             editable_text: false,
+            sheets: Vec::new(),
+            one_sheet: false,
             path: None,
             overwrite: false,
         }))?;
@@ -401,18 +410,25 @@ impl DesignerMcp {
     }
 
     #[tool(
-        description = "Export a page or a layer to a .png or .svg file. A file that exists is only replaced with `overwrite`. The answer notes what an SVG cannot have just as it is on the canvas."
+        description = "Export a page or a layer to a .png, .svg or .pdf file. In a PDF each frame of the page is a sheet, unless other sheets are asked for. A file that exists is only replaced with `overwrite`. The answer notes what an SVG or a PDF cannot have just as it is on the canvas."
     )]
     fn export_file(
         &self,
         Parameters(input): Parameters<ExportFileInput>,
     ) -> Result<Json<Value>, ErrorData> {
+        let is_pdf = (Path::new(&input.path).extension())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
         self.request(SessionRequest::Export(ExportOrder {
             page: PageId(input.page_id),
             layer: input.node_id.map(NodeId),
             time_ms: input.time_ms,
             scale: input.scale,
-            editable_text: input.editable_text.unwrap_or(false),
+            // A PDF keeps its letters, which go in it.
+            editable_text: input.editable_text.unwrap_or(is_pdf),
+            sheets: (input.sheets.unwrap_or_default().into_iter())
+                .map(NodeId)
+                .collect(),
+            one_sheet: input.one_sheet.unwrap_or(false),
             path: Some(std::path::absolute(&input.path).unwrap_or_else(|_| input.path.into())),
             overwrite: input.overwrite.unwrap_or(false),
         }))
