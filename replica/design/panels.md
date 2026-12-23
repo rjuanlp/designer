@@ -3,7 +3,7 @@
 What to build is drawn in [`propuestas/paneles-y-arbol.dsg`](../../propuestas/paneles-y-arbol.dsg),
 approved by the owner on 2026-12-23. **The drawing is in charge.** This file says how to
 look at it, what it cannot show, and when each step is finished. The order is that of the
-[roadmap](../../ROADMAP.md). It starts after the alpha.
+[roadmap](../../ROADMAP.md). The owner chose on 2026-12-23 to build it before the alpha.
 
 ## Before each step: look, play, try
 
