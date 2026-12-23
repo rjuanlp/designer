@@ -90,6 +90,18 @@ impl std::fmt::Debug for Session {
 struct State {
     id: u64,
     document: Document,
+    /// What was done to get here.
+    step: Step,
+}
+
+/// What a transaction did, to tell it from the others in the history.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    /// The serialized name of its first operation; empty for the document as
+    /// it was opened or replaced.
+    pub operation: &'static str,
+    /// The name of the first layer it changed, if any.
+    pub layer: Option<String>,
 }
 
 /// An open document: current state, undo/redo history and its file.
@@ -118,7 +130,11 @@ impl Session {
     pub fn new(document: Document) -> Self {
         Self {
             text_measurer: None,
-            current: State { id: 0, document },
+            current: State {
+                id: 0,
+                document,
+                step: Step::default(),
+            },
             undo: Vec::new(),
             redo: Vec::new(),
             next_state_id: 1,
@@ -307,7 +323,17 @@ impl Session {
         {
             return Ok(affected);
         }
-        self.commit(document);
+        let name = |document: &Document| {
+            let id = *affected.first()?;
+            let node = document.pages.iter().find_map(|page| page.node(id))?;
+            Some(node.name.clone())
+        };
+        let step = Step {
+            operation: operations.first().map_or("", Operation::discriminator),
+            // A deleted layer is only in the document before.
+            layer: name(&document).or_else(|| name(&self.current.document)),
+        };
+        self.commit(document, step);
         Ok(affected)
     }
 
@@ -317,7 +343,7 @@ impl Session {
         if document == self.current.document {
             return Ok(());
         }
-        self.commit(document);
+        self.commit(document, Step::default());
         Ok(())
     }
 
@@ -367,10 +393,11 @@ impl Session {
     }
 
     /// Make a checked document the current one, as one undo step.
-    fn commit(&mut self, document: Document) {
+    fn commit(&mut self, document: Document, step: Step) {
         let next = State {
             id: self.next_state_id,
             document,
+            step,
         };
         self.next_state_id += 1;
         self.undo.push(std::mem::replace(&mut self.current, next));
@@ -401,6 +428,24 @@ impl Session {
         self.undo.push(std::mem::replace(&mut self.current, next));
         self.revision += 1;
         true
+    }
+
+    /// Everything done and undone, oldest first, starting with the document
+    /// as the history knows it, and the position of the current state.
+    pub fn steps(&self) -> (Vec<&Step>, usize) {
+        let states = (self.undo.iter())
+            .chain([&self.current])
+            .chain(self.redo.iter().rev());
+        (states.map(|state| &state.step).collect(), self.undo.len())
+    }
+
+    /// Undo or redo until the state at this position of [`Self::steps`] is
+    /// the current one. Returns whether anything changed.
+    pub fn go_to_step(&mut self, step: usize) -> bool {
+        let before = self.undo.len();
+        while self.undo.len() > step && self.undo() {}
+        while self.undo.len() < step && self.redo() {}
+        self.undo.len() != before
     }
 
     /// Save to the current file. Returns `Ok(false)` without writing when
@@ -457,6 +502,35 @@ mod tests {
 
     fn count(session: &Session) -> usize {
         session.document().pages[0].nodes.len()
+    }
+
+    #[test]
+    fn the_history_names_its_steps_and_goes_to_any() {
+        let mut session = Session::new(Document::empty("x"));
+        for x in [0.0, 9.0, 20.0] {
+            session.apply(&[add(x)]).expect("edit");
+        }
+        let (page, node) = (PageId(1), session.document().pages[0].nodes[0].id);
+        session
+            .apply(&[Operation::DeleteNode { page, node }])
+            .expect("edit");
+        let (steps, current) = session.steps();
+        let names: Vec<_> = steps.iter().map(|step| step.operation).collect();
+        assert_eq!(
+            names,
+            ["", "add_node", "add_node", "add_node", "delete_node"]
+        );
+        assert_eq!(steps[4].layer.as_deref(), Some("n"));
+        assert_eq!(current, 4);
+
+        assert!(session.go_to_step(1));
+        assert_eq!((count(&session), session.steps().1), (1, 1));
+        assert_eq!(session.steps().0.len(), 5, "what was undone is still there");
+        assert!(session.go_to_step(3) && !session.go_to_step(3));
+        assert_eq!(count(&session), 3);
+        // Past the end it stops at the last one.
+        assert!(session.go_to_step(99));
+        assert_eq!((count(&session), session.steps().1), (2, 4));
     }
 
     #[test]

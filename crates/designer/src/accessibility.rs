@@ -5,7 +5,10 @@ use accesskit::{
     Role as A11yRole, TreeId, TreeInfo, TreeUpdate,
 };
 use designer_core::{Node, NodeId, Page, SharedNode};
-use designer_engine::{language::Language, preferences::Accent};
+use designer_engine::{
+    language::Language,
+    preferences::{Accent, PanelKind},
+};
 pub(crate) const A11Y_NAV_GROUP: u64 = 100;
 pub(crate) const A11Y_CONTENT_GROUP: u64 = 101;
 pub(crate) const A11Y_STATUS_NODE: u64 = 102;
@@ -66,8 +69,8 @@ pub(crate) const A11Y_SAMPLE: u64 = 3013;
 /// Stable timeline identity.
 pub(crate) const A11Y_TIMELINE: u64 = 3020;
 
-/// Stable components panel identity.
-pub(crate) const A11Y_COMPONENTS: u64 = 3022;
+/// Identity of the first floating panel; the others follow.
+pub(crate) const A11Y_PIECE_BASE: u64 = 3600;
 
 /// Folds or unfolds the whole layer tree.
 pub(crate) const A11Y_FOLD_ALL: u64 = 3023;
@@ -202,7 +205,8 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) dark: bool,
     /// Layers keep their proportions when they change size.
     pub(crate) proportional: bool,
-    pub(crate) components: bool,
+    /// The panels of this mode, and whether each one is open.
+    pub(crate) pieces: Vec<(PanelKind, bool)>,
     pub(crate) timeline_state: Option<(
         crate::timeline::Channel,
         Option<designer_core::SequenceId>,
@@ -256,7 +260,7 @@ impl A11ySnapshot<'_> {
             focus,
             dark,
             proportional,
-            components,
+            pieces,
             timeline_state,
             playing,
             time_ms,
@@ -290,7 +294,7 @@ impl A11ySnapshot<'_> {
             focus,
             dark,
             proportional,
-            components,
+            pieces,
             timeline_state,
             playing,
             time_ms,
@@ -328,7 +332,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         focus,
         dark,
         proportional,
-        components,
+        pieces,
         timeline_state,
         playing,
         time_ms,
@@ -478,6 +482,15 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         nodes.push((A11yNodeId(A11Y_LAYER_LIST), layers));
     }
     let mut controls = Vec::new();
+    if dialog.is_none() {
+        for (kind, open) in pieces {
+            let place = PanelKind::TOOLS.iter().position(|known| *known == kind);
+            controls.extend(place.map(|place| {
+                let id = A11Y_PIECE_BASE + place as u64;
+                (id, strings::panel_name(kind), true, Some(open))
+            }));
+        }
+    }
     match (dialog, screen) {
         (Some(Dialog::Documents), _) => {
             for (index, mode) in Screen::ALL.into_iter().enumerate() {
@@ -516,12 +529,6 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 };
                 controls.push((A11Y_FOLD_ALL, label, true, None));
             }
-            controls.push((
-                A11Y_COMPONENTS,
-                strings::components(),
-                true,
-                Some(components),
-            ));
             controls.push((A11Y_TIMELINE, strings::timeline(), true, Some(timeline)));
             if timeline {
                 controls.push((
@@ -1165,7 +1172,7 @@ mod tests {
                     A11Y_ZOOM_RESET,
                     A11Y_ZOOM_IN,
                     A11Y_ZOOM_FIT,
-                    A11Y_COMPONENTS,
+                    A11Y_PIECE_BASE + 6,
                     A11Y_TIMELINE,
                     A11Y_PLAY,
                 ],
@@ -1201,7 +1208,7 @@ mod tests {
         for (state, id) in [
             (snapshot(Screen::Design), A11Y_TOOL_BASE),
             (snapshot(Screen::Animate), A11Y_TIMELINE),
-            (snapshot(Screen::Design), A11Y_COMPONENTS),
+            (snapshot(Screen::Design), A11Y_PIECE_BASE),
             (window(Dialog::Settings), A11Y_THEME),
         ] {
             let tree = build_accessibility_tree(state);
@@ -1347,7 +1354,7 @@ mod tests {
             A11Y_SAMPLE,
             A11Y_LANGUAGE_BASE,
             A11Y_LANGUAGE_BASE + 1,
-            A11Y_COMPONENTS,
+            A11Y_PIECE_BASE,
             A11Y_FOLD_ALL,
             A11Y_TIMELINE,
             A11Y_PLAY,
@@ -1407,7 +1414,7 @@ mod tests {
             focus: A11yNodeId(u64::MAX),
             dark: true,
             proportional: false,
-            components: true,
+            pieces: PanelKind::TOOLS.map(|kind| (kind, true)).to_vec(),
             timeline_state: None,
             playing: false,
             time_ms: 100,

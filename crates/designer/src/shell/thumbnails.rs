@@ -20,7 +20,7 @@ const PICTURE_SIDE: u32 = 640;
 const MAX_DECODED: u64 = 256 * 1024 * 1024;
 
 /// Pictures ready to be painted.
-type Pictures = HashMap<AssetId, Arc<RenderImage>>;
+pub(super) type Pictures = HashMap<AssetId, Arc<RenderImage>>;
 
 /// What a miniature draws.
 #[derive(Clone)]
@@ -46,7 +46,7 @@ pub(super) enum Recent {
 }
 
 /// The part of a page that stands for it: its largest top-level layer.
-fn region(page: &Page) -> Option<Rect> {
+pub(super) fn region(page: &Page) -> Option<Rect> {
     let area = |rect: Rect| rect.width * rect.height;
     page.nodes
         .iter()
@@ -68,15 +68,37 @@ fn touches(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
+/// A part of a page with these proportions, width over height, that holds
+/// `rect` whole, with some room around it.
+pub(super) fn framed(rect: Rect, aspect: f64, margin: f64) -> Rect {
+    let room = rect.width.max(rect.height).max(1.0) * margin;
+    let (mut width, mut height) = (rect.width + 2.0 * room, rect.height + 2.0 * room);
+    if width / height < aspect {
+        width = height * aspect;
+    } else {
+        height = width / aspect;
+    }
+    Rect::new(
+        rect.x + (rect.width - width) / 2.0,
+        rect.y + (rect.height - height) / 2.0,
+        width,
+        height,
+    )
+}
+
 /// Decode small copies of some pictures. It takes a while.
 fn decode(wanted: Vec<(AssetId, ImageAsset)>) -> Pictures {
+    decode_to(PICTURE_SIDE, wanted)
+}
+
+/// The same, with this as their longest side.
+pub(super) fn decode_to(side: u32, wanted: Vec<(AssetId, ImageAsset)>) -> Pictures {
     let mut room = MAX_DECODED;
     wanted
         .into_iter()
         .filter_map(|(id, asset)| {
             room = room.checked_sub(u64::from(asset.width) * u64::from(asset.height))?;
-            let (width, height, mut pixels) =
-                designer_render::images::small_copy(&asset, PICTURE_SIDE)?;
+            let (width, height, mut pixels) = designer_render::images::small_copy(&asset, side)?;
             // GPUI paints BGRA.
             for pixel in pixels.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
@@ -89,7 +111,7 @@ fn decode(wanted: Vec<(AssetId, ImageAsset)>) -> Pictures {
 }
 
 /// Free the graphics memory of pictures that are not shown any more.
-fn release(pictures: impl IntoIterator<Item = Arc<RenderImage>>, cx: &mut App) {
+pub(super) fn release(pictures: impl IntoIterator<Item = Arc<RenderImage>>, cx: &mut App) {
     let pictures: Vec<_> = pictures.into_iter().collect();
     if !pictures.is_empty() {
         // Later, because the window being updated cannot be reached now.
@@ -116,6 +138,12 @@ impl Thumbnail {
         let region = page
             .and_then(|page| region(page))
             .unwrap_or(Rect::new(0.0, 0.0, 1440.0, 900.0));
+        let background = page.map_or(Color::rgb(255, 255, 255), |page| page.background);
+        Self::of(page.map(|page| &**page), region, background)
+    }
+
+    /// This part of a page, still without its pictures.
+    pub(super) fn of(page: Option<&Page>, region: Rect, background: Color) -> Self {
         let mut items: Vec<DrawItem> = page
             .map(|page| designer_render::effects::plain(&display_list(page)))
             .unwrap_or_default();
@@ -131,9 +159,21 @@ impl Thumbnail {
         Self {
             items,
             region,
-            background: page.map_or(Color::rgb(255, 255, 255), |page| page.background),
+            background,
             images: HashMap::new(),
         }
+    }
+
+    /// With the pictures that are already decoded.
+    pub(super) fn with_pictures(mut self, pictures: &Pictures) -> Self {
+        for item in &self.items {
+            if let Shape::Image { asset, .. } = &item.shape
+                && let Some(picture) = pictures.get(asset)
+            {
+                self.images.insert(asset.clone(), picture.clone());
+            }
+        }
+        self
     }
 
     /// The pictures it shows and does not have yet.

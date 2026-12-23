@@ -356,6 +356,7 @@ impl Shell {
                 let chosen = Preferences::load(&data_dir).preferences;
                 self.dark = chosen.theme != designer_engine::preferences::Theme::Light;
                 self.accent = chosen.accent;
+                self.pieces.inside.mine = chosen.mine;
                 if self.projects.bar != chosen.project_bar {
                     self.change_bar(chosen.project_bar);
                 }

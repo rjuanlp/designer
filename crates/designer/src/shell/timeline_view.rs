@@ -353,7 +353,7 @@ impl Shell {
         }
     }
 
-    fn commit_easing(&mut self, easing: Easing, cx: &mut Context<Self>) {
+    pub(super) fn commit_easing(&mut self, easing: Easing, cx: &mut Context<Self>) {
         let Some(page) = self.current_page() else {
             return;
         };

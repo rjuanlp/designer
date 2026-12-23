@@ -1,9 +1,11 @@
 //! The inspector section with the shadows and blurs of the selection.
-use super::inspector_view::{Target, paint_swatch, section};
+use super::inspector_view::{Target, paint_swatch};
+use super::pieces::Section;
 use super::*;
 use crate::inspector;
 use crate::text_field::view::FieldView;
 use designer_core::{Effect, EffectKind, MAX_EFFECTS};
+use designer_engine::preferences::PanelKind;
 
 const KINDS: [EffectKind; 4] = [
     EffectKind::DropShadow,
@@ -286,7 +288,7 @@ impl Shell {
         node: &Node,
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Section> {
         if !self.shows_effects() {
             return None;
         }
@@ -315,7 +317,12 @@ impl Shell {
             .enumerate()
             .map(|(index, effect)| self.effect_row(node, index, *effect, palette, cx))
             .collect();
-        Some(section(strings::effects(), Some(add), rows, palette))
+        Some(Section {
+            kind: PanelKind::Effects,
+            title: strings::effects().into(),
+            action: Some(add),
+            rows,
+        })
     }
 
     fn effect_row(

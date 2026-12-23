@@ -1,14 +1,18 @@
 //! What floats over the canvas: the tool bar, which can be dragged anywhere,
 //! and the zoom.
 
+use super::pieces::Area;
 use super::*;
 use crate::motion;
 use designer_engine::preferences::{Dock, ToolbarPlace};
 
-/// Tools in the bar: the canvas tools and inserting an image.
-const TOOLS: usize = Tool::ALL.len() + 1;
+/// Buttons in the bar: the canvas tools, inserting an image and the panels.
+const TOOLS: usize = Tool::ALL.len() + 2;
+/// Room of the line before the last one.
+const RULE: f32 = 9.0;
 /// Length of the bar.
-const LENGTH: f32 = metrics::TOOLBAR_HANDLE + metrics::TOOL_PITCH * TOOLS as f32 + metrics::SPACE_S;
+const LENGTH: f32 =
+    metrics::TOOLBAR_HANDLE + metrics::TOOL_PITCH * TOOLS as f32 + RULE + metrics::SPACE_S;
 /// Size of the zoom controls.
 const ZOOM: (f32, f32) = (164.0, 32.0);
 /// How close to an edge the pointer must be to rest the bar there.
@@ -245,6 +249,15 @@ impl Shell {
         cx.notify();
     }
 
+    /// Where the bar and the zoom are over a canvas of this size.
+    pub(super) fn fixed_over_canvas(&self, canvas: (f32, f32)) -> Vec<Area> {
+        let bar = rest(self.toolbar, canvas);
+        vec![
+            Area::new((bar.x, bar.y), bar.size()),
+            Area::new(zoom_place(bar, canvas), ZOOM),
+        ]
+    }
+
     /// The bar and the zoom over a canvas with this place in the window.
     pub(super) fn floating(
         &self,
@@ -323,6 +336,8 @@ impl Shell {
             (None, None) => resting,
         };
         views.push(self.tool_bar(spot, origin, size, palette, cx));
+        let bar = Area::new((resting.x, resting.y), resting.size());
+        views.extend(self.piece_menu(bar, size, palette, cx));
         views
     }
 
@@ -450,6 +465,38 @@ impl Shell {
                     this.insert_image_dialog(window, cx);
                 })),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    // The gap of the bar goes at both sides of it.
+                    .when(vertical, |this| this.w(px(metrics::TOOL)).h(px(RULE - 4.0)))
+                    .when(!vertical, |this| {
+                        this.h(px(metrics::TOOL)).w(px(RULE - 4.0))
+                    })
+                    .child(
+                        div()
+                            .bg(rgb(palette.border))
+                            .when(vertical, |this| this.w(px(20.0)).h(px(1.0)))
+                            .when(!vertical, |this| this.h(px(20.0)).w(px(1.0))),
+                    ),
+            )
+            .child(
+                icon_button(
+                    "panels",
+                    Icon::Panels,
+                    strings::panels(),
+                    palette,
+                    self.pieces.menu,
+                )
+                .size(px(metrics::TOOL))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.pieces.menu = !this.pieces.menu;
+                    cx.notify();
+                })),
+            )
             .into_any_element()
     }
 
@@ -539,11 +586,11 @@ mod tests {
 
     #[test]
     fn the_bar_rests_centered_on_each_edge_and_stands_at_the_sides() {
-        assert_eq!(LENGTH, 284.0);
+        assert_eq!(LENGTH, 329.0);
         assert_eq!(
             rest(at(Dock::Bottom), CANVAS),
             Spot {
-                x: 318.0,
+                x: 295.5,
                 y: 792.0,
                 vertical: false
             }
@@ -553,7 +600,7 @@ mod tests {
             rest(at(Dock::Left), CANVAS),
             Spot {
                 x: 16.0,
-                y: 284.0,
+                y: 261.5,
                 vertical: true
             }
         );
@@ -563,7 +610,7 @@ mod tests {
     #[test]
     fn the_bar_always_fits_in_the_canvas() {
         for dock in [Dock::Bottom, Dock::Top, Dock::Left, Dock::Right, Dock::Free] {
-            for canvas in [CANVAS, (390.0, 250.0), (300.0, 420.0)] {
+            for canvas in [CANVAS, (390.0, 250.0), (340.0, 420.0)] {
                 for (x, y) in [(0.0, 1.0), (1.0, 0.0), (f32::NAN, f32::INFINITY)] {
                     let spot = rest(ToolbarPlace { dock, x, y }, canvas);
                     let size = spot.size();
@@ -580,7 +627,7 @@ mod tests {
         assert_eq!(drag(910.0, 400.0).place().dock, Dock::Right);
         assert_eq!(drag(300.0, 20.0).place().dock, Dock::Top);
         // The middle of an edge is easy to hit.
-        let middle = drag(340.0, 840.0).place();
+        let middle = drag(318.0, 840.0).place();
         assert_eq!((middle.dock, middle.x), (Dock::Bottom, 0.5));
         let free = drag(300.0, 300.0);
         assert_eq!(free.place().dock, Dock::Free);

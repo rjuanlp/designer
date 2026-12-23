@@ -18,6 +18,8 @@ mod library_view;
 mod pages_view;
 mod panels;
 mod path_view;
+mod pieces;
+mod pieces_body;
 mod project_bar;
 mod project_names;
 mod projects;
@@ -53,7 +55,7 @@ use designer_engine::{
     dsg,
     import::{self, ImportResult},
     language::Language,
-    preferences::{Accent, ToolbarPlace},
+    preferences::{Accent, PanelKind, ToolbarPlace},
     recovery::{AutosaveClock, Orphan, RecoveryStore},
 };
 use designer_render::document::hit_test;
@@ -326,12 +328,8 @@ pub struct Shell {
     field_target: Option<inspector_view::Target>,
     /// Installed font families, filled in the background after start.
     font_families: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
-    /// Name and color fields of the Components screen's styles.
-    style_fields: Vec<(
-        designer_core::StyleId,
-        library_view::StyleField,
-        gpui::Entity<crate::text_field::view::FieldView>,
-    )>,
+    /// The panels that float over the canvas or are docked in the properties.
+    pieces: pieces::Pieces,
     /// Drag adjustment of a numeric inspector field in progress.
     scrub: Option<inspector_view::Scrub>,
     /// Text being typed on the canvas.
@@ -466,7 +464,6 @@ pub struct Shell {
     /// Left edge and width of the ruler while the playhead is dragged.
     playhead_drag: Option<(f32, f32)>,
     tool: Tool,
-    components_open: bool,
     animation: crate::timeline::Timeline,
     prototype_preview: PrototypePreview,
     accent: Accent,
@@ -625,7 +622,10 @@ impl Shell {
                 families
             },
             scrub: None,
-            style_fields: Vec::new(),
+            pieces: pieces::Pieces::new(
+                preferences.preferences.open_panels.clone(),
+                preferences.preferences.mine.clone(),
+            ),
             text_edit: None,
             text_focus: cx.focus_handle(),
             renaming_page: None,
@@ -707,7 +707,6 @@ impl Shell {
             interaction: None,
             playhead_drag: None,
             tool: Tool::Move,
-            components_open: preferences.preferences.components_open,
             animation: crate::timeline::Timeline::default(),
             prototype_preview,
             accent,
@@ -1006,10 +1005,6 @@ impl Shell {
                 self.toggle_fold_all(cx);
                 return;
             }
-            A11Y_COMPONENTS => {
-                self.toggle_components(window, cx);
-                return;
-            }
             A11Y_TIMELINE => {
                 self.toggle_timeline(&ToggleTimeline, window, cx);
                 return;
@@ -1086,7 +1081,9 @@ impl Shell {
                 .map(|index| index as usize)
                 .filter(|index| *index < len)
         };
-        if let Some(index) = within(A11Y_ACCENT_BASE, Accent::ALL.len()) {
+        if let Some(index) = within(A11Y_PIECE_BASE, PanelKind::TOOLS.len()) {
+            self.toggle_piece(PanelKind::TOOLS[index], cx);
+        } else if let Some(index) = within(A11Y_ACCENT_BASE, Accent::ALL.len()) {
             self.set_accent(Accent::ALL[index], cx);
             self.save_preferences(window);
         } else if let Some(index) = within(A11Y_TASK_BASE, Screen::ALL.len()) {
@@ -1140,7 +1137,7 @@ impl Shell {
         A11ySnapshot {
             dark: self.dark,
             proportional: self.proportional,
-            components: self.components_open,
+            pieces: self.pieces_told(),
             dialog: self.dialog,
             can_close: self.can_close_dialog(),
             export: (self.dialog == Some(Dialog::Export)).then(|| self.export_told()),
@@ -1315,6 +1312,9 @@ impl Shell {
             || self.cancel_tab_drag()
             || self.cancel_list_drag()
             || self.bar_drag.take().is_some()
+            || self.cancel_piece()
+            || self.cancel_carry()
+            || std::mem::take(&mut self.pieces.menu)
             || self.font_menu.take().is_some()
         {
             cx.notify();
@@ -1936,6 +1936,7 @@ impl Shell {
         // this the canvas would then take the focus for typing.
         window.focus(&self.focus);
         window.prevent_default();
+        self.pieces.menu = false;
         self.font_menu = None;
         if self.space_held {
             self.pan = Some((f32::from(event.position.x), f32::from(event.position.y)));
@@ -2045,6 +2046,7 @@ impl Shell {
     fn preview_drags(&mut self) {
         self.preview_scrub();
         self.preview_pick();
+        self.preview_carry();
         let Some(point) = self.dragged_to.take() else {
             return;
         };
@@ -2102,7 +2104,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pan.take().is_some() {
+        if self.pan.take().is_some() || self.carrying() || self.pieces.drag.is_some() {
             return;
         }
         if let Some(start) = self.text_press.take() {
@@ -2247,7 +2249,7 @@ impl Shell {
         preferences.proportional = self.proportional;
         preferences.project_bar = self.projects.bar;
         preferences.timeline_open = self.screen == Screen::Animate;
-        preferences.components_open = self.components_open;
+        preferences.open_panels.clone_from(&self.pieces.open);
         preferences.panels = self.panel_sizes;
         let viewport = window.window_bounds().get_bounds().size;
         preferences.window_size = Some(designer_engine::preferences::WindowSize {
@@ -3106,6 +3108,7 @@ impl Shell {
     ) -> Div {
         self.canvas_view(palette, cx)
             .children(self.measures(origin, palette))
+            .children(self.piece_views(origin, size, palette, cx))
             .children(self.floating(origin, size, palette, cx))
             .children(self.font_notice(size.0, palette, cx))
     }
@@ -3265,6 +3268,9 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        if mode == LayoutMode::Narrow && self.narrow_panel != NarrowPanel::Inspector {
+            self.no_properties_area();
+        }
         let (left, top, window_width, window_height) = self.free_area(window);
         let top = top + metrics::HEADER_HEIGHT;
         let animating = self.screen == Screen::Animate;
@@ -3308,7 +3314,7 @@ impl Shell {
                             .h_full()
                             .border_l_1()
                             .border_color(rgb(palette.border))
-                            .child(self.inspector_column(window, palette, cx))
+                            .child(self.inspector_column(palette, cx))
                             .child(self.grip(panels::Panel::Inspector, inspector, palette, cx)),
                     )
             }
@@ -3322,7 +3328,7 @@ impl Shell {
                         palette,
                         cx,
                     ),
-                    NarrowPanel::Inspector => self.inspector_column(window, palette, cx),
+                    NarrowPanel::Inspector => self.inspector_column(palette, cx),
                 };
                 div()
                     .flex()
@@ -3352,6 +3358,20 @@ impl Shell {
             .when(animating, |this| {
                 this.child(self.timeline(mode, timeline, palette, cx))
             })
+    }
+
+    /// The properties, with what is docked in them.
+    fn inspector_column(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        div()
+            .relative()
+            .size_full()
+            // What is typed on the canvas counts before anything here
+            // changes it.
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.settle_text(window, cx);
+            }))
+            .child(self.inspector(palette, cx))
+            .child(self.properties_area())
     }
 
     /// Chooses the panel shown in the narrow layout.
@@ -3420,6 +3440,7 @@ impl Render for Shell {
             self.font_names_moving(),
             self.fonts_moving(),
             self.import_moving(window, cx),
+            self.pieces_moving(),
         ];
         if moving.contains(&true) {
             window.request_animation_frame();
@@ -3464,7 +3485,7 @@ impl Render for Shell {
         self.register_document_fonts();
         self.sync_fields(window, cx);
         self.sync_easing_fields(window, cx);
-        self.sync_style_fields(window, cx);
+        self.sync_pieces(window, cx);
         self.sync_page_field(window, cx);
         self.sync_workspace_field(window, cx);
         self.sync_canvas_field(window, cx);
@@ -3490,6 +3511,9 @@ impl Render for Shell {
             .or_else(|| self.page_menu_view(window, &palette, cx))
             .or_else(|| self.project_menu_view(window, &palette, cx));
         let dragged = self.dragged_label(&palette);
+        let carried = self
+            .carried_piece(&palette, cx)
+            .or_else(|| self.carried_label(&palette));
         let picker = self.picker_view(&palette, cx).filter(|_| shown);
         let dialog = if shown {
             self.dialog_view(window, &palette, cx)
@@ -3558,6 +3582,9 @@ impl Render for Shell {
                 this.resize_move(event, window, cx);
                 this.scrub_move(event, cx);
                 this.bar_move(event, window, cx);
+                this.piece_move(event, cx);
+                this.carry_move(event, cx);
+                this.map_move(event, cx);
                 this.playhead_move(event, cx);
                 this.row_drag_move(event, cx);
                 this.page_drag_move(event, cx);
@@ -3569,6 +3596,9 @@ impl Render for Shell {
                     this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
+                    this.piece_release(cx);
+                    this.carry_release(cx);
+                    this.map_release();
                     this.playhead_drag = None;
                     this.end_row_drag(cx);
                     this.end_page_drag(cx);
@@ -3581,6 +3611,9 @@ impl Render for Shell {
                     this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
+                    this.piece_release(cx);
+                    this.carry_release(cx);
+                    this.map_release();
                     this.playhead_drag = None;
                     this.end_row_drag(cx);
                     this.end_page_drag(cx);
@@ -3606,6 +3639,7 @@ impl Render for Shell {
             .children(menu)
             .children(layer_menu)
             .children(dragged)
+            .children(carried)
             .children(picker)
             .children(dialog)
             .children(flight)

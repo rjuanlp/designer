@@ -1,7 +1,9 @@
 //! The inspector section that lines up and spaces the selected layers.
+use super::pieces::Section;
 use super::*;
 use crate::arrange::{self, Align, Axis};
 use crate::text_field::view::FieldView;
+use designer_engine::preferences::PanelKind;
 use std::collections::HashSet;
 
 /// Room between layers until the user chooses another.
@@ -106,12 +108,103 @@ impl Shell {
         }));
     }
 
+    /// The same as [`Self::arrange_section`] in a narrower panel, where what
+    /// cannot be used now is dimmed.
+    pub(super) fn arrange_panel(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let chosen = self.arranged();
+        let page = self.current_page();
+        let can = self.can_arrange()
+            && page.is_some_and(|page| {
+                chosen.len() > MOST_MEASURED || arrange::can_align(page, &chosen)
+            });
+        let row = |buttons: Vec<AnyElement>| {
+            div()
+                .flex()
+                .justify_between()
+                .children(buttons)
+                .into_any_element()
+        };
+        let align = |to, icon, label, cx: &mut Context<Self>| {
+            let act = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                this.arrange(|page, chosen| arrange::align(page, chosen, to), cx);
+            });
+            command((label, 1_u64), icon, label, can, palette, act)
+        };
+        let spread = |axis, icon, label, cx: &mut Context<Self>| {
+            let act = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                this.arrange(|page, chosen| arrange::spread(page, chosen, axis), cx);
+            });
+            let can = can && chosen.len() > 2;
+            command((label, 1_u64), icon, label, can, palette, act)
+        };
+        let line = |axis, icon, label, cx: &mut Context<Self>| {
+            let act = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                let gap = this.arrange_gap;
+                this.arrange(|page, chosen| arrange::line_up(page, chosen, axis, gap), cx);
+            });
+            let can = can && chosen.len() > 1;
+            command((label, 1_u64), icon, label, can, palette, act)
+        };
+        let gap = match &self.arrange_field {
+            Some(field) if can => div()
+                .id("arrange-gap-panel")
+                .w(px(72.0))
+                .tooltip(tooltip(strings::arrange_gap_hint(), palette))
+                .child(field.clone())
+                .into_any_element(),
+            _ => div().w(px(72.0)).into_any_element(),
+        };
+        vec![
+            row(vec![
+                align(Align::Left, Icon::LayersLeft, strings::align_left(), cx),
+                align(
+                    Align::CenterX,
+                    Icon::LayersCenterX,
+                    strings::align_center_x(),
+                    cx,
+                ),
+                align(Align::Right, Icon::LayersRight, strings::align_right(), cx),
+                spread(Axis::Row, Icon::SpreadX, strings::spread_x(), cx),
+            ]),
+            row(vec![
+                align(Align::Top, Icon::LayersTop, strings::align_top(), cx),
+                align(
+                    Align::CenterY,
+                    Icon::LayersCenterY,
+                    strings::align_center_y(),
+                    cx,
+                ),
+                align(
+                    Align::Bottom,
+                    Icon::LayersBottom,
+                    strings::align_bottom(),
+                    cx,
+                ),
+                spread(Axis::Column, Icon::SpreadY, strings::spread_y(), cx),
+            ]),
+            row(vec![
+                line(Axis::Row, Icon::LineRow, strings::line_up_row(), cx),
+                line(
+                    Axis::Column,
+                    Icon::LineColumn,
+                    strings::line_up_column(),
+                    cx,
+                ),
+                gap,
+            ]),
+        ]
+    }
+
     /// Aligning, lining up and spacing the selected layers.
     pub(super) fn arrange_section(
         &self,
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Section> {
         if !self.can_arrange() {
             return None;
         }
@@ -210,11 +303,11 @@ impl Shell {
                     .into_any_element()
             }));
         }
-        Some(inspector_view::section(
-            strings::arrange(),
-            None,
+        Some(Section {
+            kind: PanelKind::Align,
+            title: strings::arrange().into(),
+            action: None,
             rows,
-            palette,
-        ))
+        })
     }
 }

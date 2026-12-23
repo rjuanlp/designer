@@ -328,7 +328,7 @@ impl Shell {
     fn typed_fields(&self, cx: &App) -> Vec<gpui::Entity<FieldView>> {
         let mut fields: Vec<&gpui::Entity<FieldView>> = Vec::new();
         fields.extend(self.fields.iter().map(|(_, view)| view));
-        fields.extend(self.style_fields.iter().map(|(_, _, view)| view));
+        fields.extend(self.pieces.inside.name.iter().map(|(_, view)| view));
         fields.extend(&self.easing_fields);
         fields.extend(self.effect_fields.views());
         fields.extend(&self.arrange_field);
@@ -390,7 +390,8 @@ impl Shell {
         // Fields know the layers of the project they were made for.
         self.fields.clear();
         self.field_target = None;
-        self.style_fields.clear();
+        self.pieces.inside.name = None;
+        self.cancel_carry();
         self.easing_target = None;
         self.easing_fields.clear();
         self.easing_draft = None;

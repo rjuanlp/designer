@@ -174,6 +174,218 @@ impl Default for ToolbarPlace {
     }
 }
 
+/// How the workspace around the canvas is laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Interface {
+    /// Layers and properties at the sides; the default.
+    #[default]
+    ByHand,
+    /// The canvas fills the window and everything floats over it.
+    Clear,
+    /// One part of the design at a time.
+    Focus,
+}
+
+impl Interface {
+    /// Every one, in the order they are offered.
+    pub const ALL: [Self; 3] = [Self::ByHand, Self::Clear, Self::Focus];
+}
+
+/// A panel that floats over the canvas or is docked in the properties.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelKind {
+    /// Saved colors and gradients.
+    Colors,
+    /// Saved text styles.
+    Styles,
+    /// Whole looks to give to other layers.
+    Presets,
+    /// Components of the document.
+    Components,
+    /// Images of the document.
+    Images,
+    /// Aligning and spacing.
+    Align,
+    /// Easing curves.
+    Curves,
+    /// The animation or the prototype, working.
+    Live,
+    /// The page in small.
+    Map,
+    /// What was done, by name.
+    History,
+    /// Position and size, taken out of the properties.
+    Place,
+    /// The text properties.
+    Text,
+    /// Automatic layout.
+    Layout,
+    /// How an image fills its box.
+    Picture,
+    /// The fill.
+    Fill,
+    /// The stroke.
+    Stroke,
+    /// Shadows and blurs.
+    Effects,
+    /// How a layer changes size with its parent.
+    Resizing,
+    /// Styles and component of the layer.
+    Shared,
+}
+
+impl PanelKind {
+    /// The ones of their own, in the order they are offered.
+    pub const TOOLS: [Self; 10] = [
+        Self::Colors,
+        Self::Styles,
+        Self::Presets,
+        Self::Components,
+        Self::Images,
+        Self::Align,
+        Self::Curves,
+        Self::Live,
+        Self::Map,
+        Self::History,
+    ];
+
+    /// The ones that are sections of the properties, in their order there.
+    pub const SECTIONS: [Self; 9] = [
+        Self::Place,
+        Self::Text,
+        Self::Layout,
+        Self::Picture,
+        Self::Fill,
+        Self::Stroke,
+        Self::Effects,
+        Self::Resizing,
+        Self::Shared,
+    ];
+
+    /// Whether it is a section of the properties.
+    pub fn is_section(self) -> bool {
+        Self::SECTIONS.contains(&self)
+    }
+}
+
+/// An open panel.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PanelPlace {
+    /// Which one.
+    pub kind: PanelKind,
+    /// Its left edge as a fraction of the room it has, from 0 to 1.
+    #[serde(default)]
+    pub x: f32,
+    /// Its top edge, in logical pixels from the top of the canvas.
+    #[serde(default)]
+    pub y: f32,
+    /// Docked in the properties, under this many of [`PanelKind::SECTIONS`].
+    #[serde(default)]
+    pub docked: Option<u8>,
+    /// Whether only its title shows. Only while docked.
+    #[serde(default)]
+    pub folded: bool,
+}
+
+/// What a part of the quick wheel does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WheelItem {
+    /// The frame tool.
+    Frame,
+    /// The rectangle tool.
+    Rectangle,
+    /// The ellipse tool.
+    Ellipse,
+    /// The text tool.
+    Text,
+    /// The pen.
+    Pen,
+    /// Insert an image.
+    Image,
+    /// Open a panel.
+    Panel(PanelKind),
+}
+
+/// The wheel that opens while the right button is held.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wheel {
+    /// Whether it opens at all.
+    pub on: bool,
+    /// Its parts, clockwise from the top.
+    pub parts: Vec<Option<WheelItem>>,
+}
+
+impl Wheel {
+    /// How many parts it can have.
+    pub const SIZES: [usize; 3] = [4, 6, 8];
+
+    /// Change how many parts it has, keeping the first ones.
+    pub fn resize(&mut self, parts: usize) {
+        self.parts.resize(parts, None);
+    }
+
+    /// Put something in a part, taking it from where it was.
+    pub fn put(&mut self, part: usize, item: WheelItem) {
+        for other in &mut self.parts {
+            if *other == Some(item) {
+                *other = None;
+            }
+        }
+        if let Some(place) = self.parts.get_mut(part) {
+            *place = Some(item);
+        }
+    }
+
+    fn cleaned(mut self) -> Self {
+        if !Self::SIZES.contains(&self.parts.len()) {
+            self.parts = Self::default().parts;
+        }
+        for index in 0..self.parts.len() {
+            if self.parts[index].is_some() && self.parts[..index].contains(&self.parts[index]) {
+                self.parts[index] = None;
+            }
+        }
+        self
+    }
+}
+
+impl Default for Wheel {
+    fn default() -> Self {
+        use WheelItem::{Ellipse, Frame, Image, Pen, Rectangle, Text};
+        Self {
+            on: true,
+            parts: [Frame, Rectangle, Ellipse, Text, Pen, Image]
+                .map(Some)
+                .to_vec(),
+        }
+    }
+}
+
+/// An easing curve kept for any document.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedCurve {
+    /// Name shown to the user.
+    pub name: String,
+    /// The curve.
+    pub easing: designer_core::Easing,
+}
+
+/// Colors and looks kept for every document.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mine {
+    /// Colors and gradients.
+    pub colors: Vec<designer_core::ColorStyle>,
+    /// Looks.
+    pub presets: Vec<designer_core::Preset>,
+    /// Easing curves.
+    pub curves: Vec<SavedCurve>,
+}
+
 /// Size of the window when it is not maximized, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowSize {
@@ -196,8 +408,6 @@ pub struct PanelSizes {
     pub inspector: Option<f32>,
     /// Height of the expanded timeline.
     pub timeline: Option<f32>,
-    /// Height of the expanded components panel.
-    pub components: Option<f32>,
 }
 
 /// Everything Designer remembers between runs.
@@ -223,12 +433,21 @@ pub struct Preferences {
     /// Whether layers keep their proportions when they change size.
     #[serde(default)]
     pub proportional: bool,
+    /// How the workspace is laid out.
+    #[serde(default)]
+    pub interface: Interface,
+    /// The open panels, the one on top last.
+    #[serde(default)]
+    pub open_panels: Vec<PanelPlace>,
+    /// The quick wheel.
+    #[serde(default)]
+    pub wheel: Wheel,
+    /// What is kept for every document.
+    #[serde(default)]
+    pub mine: Mine,
     /// Whether the timeline starts expanded.
     #[serde(default)]
     pub timeline_open: bool,
-    /// Whether the components panel starts expanded.
-    #[serde(default)]
-    pub components_open: bool,
     /// Last window size, if known.
     #[serde(default)]
     pub window_size: Option<WindowSize>,
@@ -250,8 +469,11 @@ impl Default for Preferences {
             toolbar: ToolbarPlace::default(),
             project_bar: ProjectBar::default(),
             proportional: false,
+            interface: Interface::default(),
+            open_panels: Vec::new(),
+            wheel: Wheel::default(),
+            mine: Mine::default(),
             timeline_open: false,
-            components_open: false,
             window_size: None,
             panels: PanelSizes::default(),
             recent: Vec::new(),
@@ -338,6 +560,11 @@ impl Preferences {
                 && size.width > 0.0
                 && size.height > 0.0
         });
+        let mut seen = std::collections::HashSet::new();
+        preferences
+            .open_panels
+            .retain(|panel| panel.x.is_finite() && panel.y.is_finite() && seen.insert(panel.kind));
+        preferences.wheel = preferences.wheel.cleaned();
         let recent = std::mem::take(&mut preferences.recent);
         for path in recent.into_iter().rev() {
             preferences.remember(&path);
@@ -412,6 +639,38 @@ mod tests {
     }
 
     #[test]
+    fn panels_and_the_wheel_are_cleaned_when_read() {
+        let read: Preferences = Preferences::from_json(
+            br#"{"version":1,"components_open":true,
+                "open_panels":[{"kind":"colors","y":20},{"kind":"colors","docked":3},{"kind":"fill"}],
+                "wheel":{"parts":["pen",null,"pen",{"panel":"colors"}]}}"#,
+        )
+        .expect("loads");
+        let kinds: Vec<_> = read.open_panels.iter().map(|panel| panel.kind).collect();
+        assert_eq!(kinds, [PanelKind::Colors, PanelKind::Fill]);
+        let colors = Some(WheelItem::Panel(PanelKind::Colors));
+        assert!(read.wheel.on);
+        assert_eq!(read.wheel.parts, [Some(WheelItem::Pen), None, None, colors]);
+        let odd = Preferences::from_json(br#"{"version":1,"wheel":{"on":false,"parts":[null]}}"#);
+        let odd = odd.expect("loads").wheel;
+        assert_eq!((odd.on, odd.parts), (false, Wheel::default().parts));
+    }
+
+    #[test]
+    fn a_thing_is_only_once_in_the_wheel() {
+        let mut wheel = Wheel::default();
+        wheel.resize(8);
+        wheel.put(7, WheelItem::Frame);
+        assert_eq!(
+            (wheel.parts[0], wheel.parts[7]),
+            (None, Some(WheelItem::Frame))
+        );
+        wheel.resize(4);
+        assert_eq!(wheel.parts.len(), 4);
+        assert!(!wheel.parts.contains(&Some(WheelItem::Frame)));
+    }
+
+    #[test]
     fn color_families_are_stored_by_their_id() {
         for accent in Accent::ALL {
             let stored = serde_json::to_value(accent).expect("stored");
@@ -432,7 +691,6 @@ mod tests {
             },
             proportional: true,
             timeline_open: true,
-            components_open: true,
             window_size: Some(WindowSize {
                 width: 1280.0,
                 height: 800.0,

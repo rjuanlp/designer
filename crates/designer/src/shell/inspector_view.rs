@@ -1,8 +1,10 @@
 //! Inspector presentation and session integration.
+use super::pieces::Section;
 use super::*;
 use crate::inspector::{self, Field};
 use crate::text_field::view::FieldView;
 use designer_core::Property;
+use designer_engine::preferences::PanelKind;
 
 /// Where a field's label starts, inside the field.
 const LABEL_LEFT: f32 = 9.0;
@@ -44,6 +46,20 @@ pub(super) fn section(
         )
         .children(rows)
         .into_any_element()
+}
+
+fn part(
+    kind: PanelKind,
+    title: impl Into<SharedString>,
+    action: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Section {
+    Section {
+        kind,
+        title: title.into(),
+        action,
+        rows,
+    }
 }
 
 /// A small sample of a color or gradient.
@@ -570,7 +586,7 @@ impl Shell {
     }
     /// The layer with the values shown: those of the prototype state, or of
     /// the moment the animation is stopped at.
-    fn effective_node(&self, id: NodeId) -> Option<Node> {
+    pub(super) fn effective_node(&self, id: NodeId) -> Option<Node> {
         if self.showing_moment() {
             let page = self.document().page(self.page)?;
             return page.at_time(self.animation.time_ms).node(id).cloned();
@@ -930,15 +946,18 @@ impl Shell {
         if prototype {
             sections.extend(self.prototype_sections(node.as_ref(), palette, cx));
         }
-        if let Some(node) = &node {
-            sections.extend(self.property_sections(node, palette, cx));
-        }
+        let parts = match &node {
+            Some(node) => self.property_sections(node, palette, cx),
+            None => Vec::new(),
+        };
+        sections.extend(self.arrange_parts(parts, palette, cx));
         panel.child(header).child(
             div()
                 .id("inspector-scroll")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .relative()
                 .children(sections),
         )
     }
@@ -1434,12 +1453,13 @@ impl Shell {
         ))
     }
 
-    fn property_sections(
+    /// The sections of a layer, in their order.
+    pub(super) fn property_sections(
         &self,
         node: &Node,
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Section> {
         use inspector::Choice;
         let id = node.id;
         let all = self.screen.edits();
@@ -1483,11 +1503,21 @@ impl Shell {
                 }),
             )
         });
-        sections.push(section(strings::position_size(), convert, rows, palette));
+        sections.push(part(
+            PanelKind::Place,
+            strings::position_size(),
+            convert,
+            rows,
+        ));
 
         let paint = |field: Field, rows: Vec<AnyElement>, cx: &mut Context<Self>| {
             let action = self.paint_toggle(node, field, palette, cx);
-            section(field.label_for(node), Some(action), rows, palette)
+            let kind = if field == Field::Fill {
+                PanelKind::Fill
+            } else {
+                PanelKind::Stroke
+            };
+            part(kind, field.label_for(node), Some(action), rows)
         };
         let fill = |cx: &mut Context<Self>| {
             Field::Fill.available(node).then(|| {
@@ -1561,11 +1591,11 @@ impl Shell {
                     palette,
                 ));
             }
-            sections.push(section(
+            sections.push(part(
+                PanelKind::Text,
                 strings::kind_label(&node.kind),
                 None,
                 rows,
-                palette,
             ));
         }
         if one && matches!(node.kind, NodeKind::Frame { .. }) && !inspector::is_copy(node) {
@@ -1595,7 +1625,12 @@ impl Shell {
                     rows.extend(self.field_pairs(node, &[field], palette, cx));
                 }
             }
-            sections.push(section(strings::auto_layout(), Some(action), rows, palette));
+            sections.push(part(
+                PanelKind::Layout,
+                strings::auto_layout(),
+                Some(action),
+                rows,
+            ));
         }
         if let Some(scale) = self.choice_row(
             node,
@@ -1613,11 +1648,11 @@ impl Shell {
                 palette,
                 cx.listener(move |this, _, _, cx| this.restore_original_size(id, cx)),
             );
-            sections.push(section(
+            sections.push(part(
+                PanelKind::Picture,
                 strings::kind_label(&node.kind),
                 one.then_some(action),
                 vec![scale],
-                palette,
             ));
         }
         sections.extend(fill(cx));
@@ -1642,7 +1677,12 @@ impl Shell {
         .filter_map(|(label, group)| self.choice_row(node, parent, label, group, palette, cx))
         .collect();
         if !resizing.is_empty() {
-            sections.push(section(strings::resizing(), None, resizing, palette));
+            sections.push(part(
+                PanelKind::Resizing,
+                strings::resizing(),
+                None,
+                resizing,
+            ));
         }
         let mut shared = Vec::new();
         if one {
@@ -1651,7 +1691,12 @@ impl Shell {
             shared.extend(self.field_pairs(node, &[Field::Variants], palette, cx));
         }
         if !shared.is_empty() {
-            sections.push(section(strings::styles_component(), None, shared, palette));
+            sections.push(part(
+                PanelKind::Shared,
+                strings::styles_component(),
+                None,
+                shared,
+            ));
         }
         sections
     }

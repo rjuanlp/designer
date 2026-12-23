@@ -1,5 +1,6 @@
 //! Interface text, in Spanish and English. All copy is original.
 
+use designer_engine::preferences::PanelKind;
 use std::{fmt::Display, path::Path};
 
 use designer_core::NodeKind;
@@ -1958,53 +1959,17 @@ pub fn variants() -> &'static str {
     pick("Propiedades", "Properties")
 }
 
-pub fn components() -> &'static str {
-    pick("Componentes y estilos", "Components and styles")
-}
-pub fn show_components() -> &'static str {
-    pick(
-        "Mostrar componentes y estilos",
-        "Show components and styles",
-    )
-}
-pub fn hide_components() -> &'static str {
-    pick(
-        "Ocultar componentes y estilos",
-        "Hide components and styles",
-    )
-}
-pub fn library_empty() -> &'static str {
-    pick(
-        "Lo que cambias una vez y se actualiza en todo el documento.",
-        "What you change once and is updated in the whole document.",
-    )
-}
-pub fn library_empty_hint() -> &'static str {
-    pick(
-        "Para repetir una pieza, selecciona un marco y pulsa «Crear componente» (Ctrl+Alt+K). Para repetir un color, guárdalo desde la paleta.",
-        "To repeat a piece, select a frame and press “Create component” (Ctrl+Alt+K). To repeat a color, save it from the palette.",
-    )
-}
-pub fn library_components() -> &'static str {
-    pick("Componentes", "Components")
-}
 pub fn library_no_components() -> &'static str {
     pick(
         "Un componente es una pieza que repites, como un botón: al cambiar el original cambian sus copias.",
         "A component is a piece that you repeat, such as a button: when the original changes, so do its copies.",
     )
 }
-pub fn library_colors() -> &'static str {
-    pick("Colores guardados", "Saved colors")
-}
 pub fn library_no_colors() -> &'static str {
     pick(
         "Guarda un color desde la paleta: al cambiarlo aquí, cambia en todas las capas que lo usan.",
         "Save a color from the palette: changing it here changes it in every layer that uses it.",
     )
-}
-pub fn library_texts() -> &'static str {
-    pick("Textos guardados", "Saved texts")
 }
 pub fn library_no_texts() -> &'static str {
     pick(
@@ -2026,9 +1991,6 @@ pub fn library_overrides() -> &'static str {
 }
 pub fn go_to_layer() -> &'static str {
     pick("Mostrar en el lienzo", "Show on the canvas")
-}
-pub fn delete_style() -> &'static str {
-    pick("Eliminar estilo", "Delete style")
 }
 pub fn update_text_style() -> &'static str {
     pick(
@@ -2356,6 +2318,232 @@ pub(crate) fn constant_hint() -> &'static str {
     )
 }
 pub(crate) const EASING_FIELDS: [&str; 4] = ["x1", "y1", "x2", "y2"];
+
+// The floating panels.
+
+pub fn panels() -> &'static str {
+    pick("Paneles", "Panels")
+}
+pub fn panels_tidy() -> &'static str {
+    pick("Ordenar a los lados", "Tidy to the sides")
+}
+pub fn panel_close() -> &'static str {
+    pick("Cerrar panel", "Close panel")
+}
+pub fn panel_return() -> &'static str {
+    pick("Devolver a propiedades", "Return to properties")
+}
+pub fn panel_fold() -> &'static str {
+    pick("Plegar", "Fold")
+}
+pub fn panel_unfold() -> &'static str {
+    pick("Desplegar", "Unfold")
+}
+pub fn panel_mine() -> &'static str {
+    pick("Míos", "Mine")
+}
+pub fn panel_keep_mine() -> &'static str {
+    pick(
+        "Copiar a Míos, para todos los documentos",
+        "Copy to Mine, for every document",
+    )
+}
+pub fn panel_forget() -> &'static str {
+    pick(
+        "Eliminar; los objetos conservan su aspecto",
+        "Delete; the objects keep how they look",
+    )
+}
+pub fn panel_add_color() -> &'static str {
+    pick("Guardar un color", "Save a color")
+}
+pub fn panel_add_text() -> &'static str {
+    pick(
+        "Guardar la letra del texto elegido",
+        "Save the type of the selected text",
+    )
+}
+pub fn panel_needs_text() -> &'static str {
+    pick(
+        "Elige un texto para guardar su letra",
+        "Select a text to save its type",
+    )
+}
+pub fn panel_add_preset() -> &'static str {
+    pick(
+        "Guardar el aspecto de lo elegido",
+        "Save the look of the selection",
+    )
+}
+pub fn panel_needs_layer() -> &'static str {
+    pick(
+        "Elige un objeto para guardar su aspecto",
+        "Select an object to save its look",
+    )
+}
+pub fn panel_no_presets() -> &'static str {
+    pick(
+        "Guarda el aspecto de un objeto y arrástralo a otros: cambia cómo se ven, no su tamaño ni su sitio.",
+        "Save the look of an object and drag it onto others: it changes how they look, not their size or place.",
+    )
+}
+pub fn panel_update_preset() -> &'static str {
+    pick("Actualizar con lo elegido", "Update from the selection")
+}
+pub fn panel_no_images() -> &'static str {
+    pick(
+        "Aquí salen las imágenes que hay en el documento.",
+        "The images in the document appear here.",
+    )
+}
+pub fn panel_no_section() -> &'static str {
+    pick(
+        "Lo que has elegido no tiene estas propiedades.",
+        "What you selected does not have these properties.",
+    )
+}
+pub fn panel_add_curve() -> &'static str {
+    pick("Guardar la curva actual", "Save the current curve")
+}
+pub fn preset() -> &'static str {
+    pick("Preajuste", "Preset")
+}
+pub fn same_place_and_size() -> &'static str {
+    pick("Mismo sitio y tamaño", "Same place and size")
+}
+pub fn preset_change_all() -> &'static str {
+    pick("Cambiarlos también", "Change them too")
+}
+pub fn preset_only_save() -> &'static str {
+    pick("Solo guardar el preajuste", "Only save the preset")
+}
+pub fn curve_linear() -> &'static str {
+    pick("Lineal", "Linear")
+}
+pub fn curve_soft() -> &'static str {
+    pick("Suave", "Smooth")
+}
+pub fn curve_arrive() -> &'static str {
+    pick("Llega", "Arrives")
+}
+pub fn curve_leave() -> &'static str {
+    pick("Sale", "Leaves")
+}
+pub fn curve_bounce() -> &'static str {
+    pick("Rebota", "Bounces")
+}
+pub fn curve_pull() -> &'static str {
+    pick("Tira", "Pulls back")
+}
+pub fn live_again() -> &'static str {
+    pick("Volver al principio", "Back to the start")
+}
+pub fn live_animation() -> &'static str {
+    pick("La animación, sin parar", "The animation, without stopping")
+}
+pub fn live_prototype() -> &'static str {
+    pick("Prueba: púlsalo aquí", "Try it: click it here")
+}
+/// The title of a panel.
+pub fn panel_name(kind: PanelKind) -> &'static str {
+    match kind {
+        PanelKind::Colors => pick("Colores", "Colors"),
+        PanelKind::Styles => pick("Estilos", "Styles"),
+        PanelKind::Presets => pick("Preajustes", "Presets"),
+        PanelKind::Components => pick("Componentes", "Components"),
+        PanelKind::Images => pick("Imágenes", "Images"),
+        PanelKind::Align => pick("Alinear", "Align"),
+        PanelKind::Curves => pick("Mis curvas", "My curves"),
+        PanelKind::Live => pick("En vivo", "Live"),
+        PanelKind::Map => pick("Mapa", "Map"),
+        PanelKind::History => pick("Historial", "History"),
+        PanelKind::Place => pick("Posición y tamaño", "Position and size"),
+        PanelKind::Text => pick("Texto", "Text"),
+        PanelKind::Layout => pick("Autodiseño", "Auto layout"),
+        PanelKind::Picture => pick("Imagen", "Image"),
+        PanelKind::Fill => pick("Relleno", "Fill"),
+        PanelKind::Stroke => pick("Trazo", "Stroke"),
+        PanelKind::Effects => pick("Efectos", "Effects"),
+        PanelKind::Resizing => pick("Al cambiar de tamaño", "When resizing"),
+        PanelKind::Shared => pick("Estilos y componente", "Styles and component"),
+    }
+}
+pub fn corners() -> &'static str {
+    pick("Esquinas", "Corners")
+}
+pub fn image_layer_name(number: u64) -> String {
+    say!("Imagen {number}", "Image {number}")
+}
+pub fn preset_question(users: usize) -> String {
+    match users {
+        1 => pick(
+            "Un objeto lo usa. ¿Cambiarlo también?",
+            "One object uses it. Change it too?",
+        )
+        .to_owned(),
+        n => say!(
+            "{n} objetos lo usan. ¿Cambiarlos también?",
+            "{n} objects use it. Change them too?"
+        ),
+    }
+}
+/// What a step of the history did, from the name of its first operation.
+pub fn step_name(operation: &str) -> &'static str {
+    match operation {
+        "" => pick("Al abrir", "As opened"),
+        "add_node" => pick("Crear", "Create"),
+        "delete_node" => pick("Eliminar", "Delete"),
+        "duplicate_node" => pick("Duplicar", "Duplicate"),
+        "set_bounds" => pick("Mover o cambiar tamaño", "Move or resize"),
+        "move_node" => pick("Mover a otro marco", "Move to another frame"),
+        "reorder_node" => pick("Cambiar orden", "Reorder"),
+        "set_name" => pick("Cambiar nombre", "Rename"),
+        "set_fill" | "set_gradient" => pick("Cambiar relleno", "Change fill"),
+        "set_stroke" => pick("Cambiar trazo", "Change stroke"),
+        "set_effects" => pick("Cambiar efectos", "Change effects"),
+        "set_opacity" => pick("Cambiar opacidad", "Change opacity"),
+        "set_corner_radius" => pick("Cambiar esquinas", "Change corners"),
+        "set_text" => pick("Escribir", "Type"),
+        "set_text_style" => pick("Cambiar letra", "Change type"),
+        "set_visible" => pick("Mostrar u ocultar", "Show or hide"),
+        "set_locked" => pick("Bloquear o desbloquear", "Lock or unlock"),
+        "set_clips_content" => pick("Recortar contenido", "Clip content"),
+        "set_layout" => pick("Cambiar autodiseño", "Change layout"),
+        "group_nodes" => pick("Agrupar", "Group"),
+        "ungroup_node" => pick("Desagrupar", "Ungroup"),
+        "convert_to_path" | "set_path" => pick("Editar forma", "Edit shape"),
+        "add_image_asset" => pick("Insertar imagen", "Insert image"),
+        "set_image_scale_mode" => pick("Ajustar imagen", "Fit image"),
+        "add_font_asset" => pick("Añadir fuente", "Add font"),
+        "add_color_style" | "add_text_style" => pick("Guardar estilo", "Save style"),
+        "update_color_style" | "update_text_style" => pick("Cambiar estilo", "Change style"),
+        "link_style" => pick("Usar estilo", "Use style"),
+        "delete_style" => pick("Eliminar guardado", "Delete saved"),
+        "add_preset" | "update_preset" => pick("Guardar preajuste", "Save preset"),
+        "apply_preset" => pick("Usar preajuste", "Use preset"),
+        "create_component" => pick("Crear componente", "Create component"),
+        "add_instance" => pick("Insertar componente", "Insert component"),
+        "detach_instance" => pick("Separar componente", "Detach component"),
+        "reset_overrides" => pick("Restablecer componente", "Reset component"),
+        "add_variant" | "set_variant_properties" | "set_instance_main" => {
+            pick("Cambiar variante", "Change variant")
+        }
+        "set_keyframe"
+        | "set_sequence_keyframe"
+        | "set_morph_keyframe"
+        | "set_sequence_morph_keyframe" => pick("Poner clave", "Set key"),
+        "remove_keyframe"
+        | "remove_sequence_keyframe"
+        | "remove_morph_keyframe"
+        | "remove_sequence_morph_keyframe" => pick("Quitar clave", "Remove key"),
+        "set_duration" => pick("Cambiar duración", "Change duration"),
+        "add_sequence" | "remove_sequence" | "set_sequence_timing" => {
+            pick("Cambiar secuencia", "Change sequence")
+        }
+        "set_prototype" => pick("Cambiar prototipo", "Change prototype"),
+        _ => pick("Cambio", "Change"),
+    }
+}
 
 #[cfg(test)]
 mod tests {

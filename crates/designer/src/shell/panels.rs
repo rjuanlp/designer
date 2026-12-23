@@ -5,12 +5,9 @@ use designer_engine::preferences::PanelSizes;
 /// Width or height of the draggable strip over a panel edge.
 const GRIP: f32 = 7.0;
 /// Narrowest canvas left between the side panels: the tool bar must fit.
-const MIN_CANVAS: f32 = 316.0;
+const MIN_CANVAS: f32 = 362.0;
 /// Height kept above the timeline for the bars and some canvas.
 const ABOVE_TIMELINE: f32 = 320.0;
-/// Height kept outside the components panel for the header and some
-/// properties.
-const ABOVE_COMPONENTS: f32 = 340.0;
 
 /// A panel with a draggable edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +15,6 @@ pub(super) enum Panel {
     Pages,
     Layers,
     Inspector,
-    Components,
     Timeline,
 }
 
@@ -28,14 +24,13 @@ impl Panel {
             Self::Pages => "resize-pages",
             Self::Layers => "resize-layers",
             Self::Inspector => "resize-inspector",
-            Self::Components => "resize-components",
             Self::Timeline => "resize-timeline",
         }
     }
 
     /// Whether dragging changes a height instead of a width.
     fn vertical(self) -> bool {
-        matches!(self, Self::Pages | Self::Components | Self::Timeline)
+        matches!(self, Self::Pages | Self::Timeline)
     }
 
     /// Smallest and largest size, before considering the window.
@@ -44,7 +39,6 @@ impl Panel {
             Self::Pages => (40.0, 480.0),
             Self::Layers => (180.0, 560.0),
             Self::Inspector => (232.0, 560.0),
-            Self::Components => (100.0, 720.0),
             Self::Timeline => (160.0, 720.0),
         }
     }
@@ -54,7 +48,6 @@ impl Panel {
             Self::Pages => metrics::PAGES_HEIGHT,
             Self::Layers => metrics::LAYERS_WIDTH,
             Self::Inspector => metrics::INSPECTOR_WIDTH,
-            Self::Components => metrics::COMPONENTS_HEIGHT,
             Self::Timeline => metrics::TIMELINE_HEIGHT,
         }
     }
@@ -64,7 +57,6 @@ impl Panel {
             Self::Pages => &mut sizes.pages,
             Self::Layers => &mut sizes.layers,
             Self::Inspector => &mut sizes.inspector,
-            Self::Components => &mut sizes.components,
             Self::Timeline => &mut sizes.timeline,
         }
     }
@@ -95,7 +87,6 @@ fn shown_size(mut sizes: PanelSizes, panel: Panel, window: (f32, f32)) -> f32 {
     match panel {
         Panel::Pages => size,
         Panel::Timeline => size.min((window.1 - ABOVE_TIMELINE).max(panel.limits().0)),
-        Panel::Components => size.min((window.1 - ABOVE_COMPONENTS).max(panel.limits().0)),
         Panel::Layers | Panel::Inspector => {
             let (layers, inspector) = (wanted(Panel::Layers), wanted(Panel::Inspector));
             let excess = (layers + inspector + MIN_CANVAS - window.0).max(0.0);
@@ -113,11 +104,7 @@ fn shown_size(mut sizes: PanelSizes, panel: Panel, window: (f32, f32)) -> f32 {
 
 impl Shell {
     pub(super) fn panel_size(&self, panel: Panel, window: &Window) -> f32 {
-        let (_, _, width, mut height) = self.free_area(window);
-        if panel == Panel::Components && self.screen == Screen::Animate {
-            // The timeline spans the window below both.
-            height -= self.panel_size(Panel::Timeline, window);
-        }
+        let (_, _, width, height) = self.free_area(window);
         shown_size(self.panel_sizes, panel, (width, height))
     }
 
@@ -135,7 +122,7 @@ impl Shell {
         let strip = div().id(panel.id()).absolute().occlude();
         let strip = match panel {
             Panel::Pages => strip.bottom_0().left_0().w_full().h(px(GRIP)),
-            Panel::Components | Panel::Timeline => strip.top_0().left_0().w_full().h(px(GRIP)),
+            Panel::Timeline => strip.top_0().left_0().w_full().h(px(GRIP)),
             Panel::Layers => strip.right_0().top_0().h_full().w(px(GRIP)),
             Panel::Inspector => strip.left_0().top_0().h_full().w(px(GRIP)),
         };
@@ -190,7 +177,7 @@ impl Shell {
         // Panels at the right and at the bottom grow towards the start.
         let size = match resize.panel {
             Panel::Pages | Panel::Layers => resize.size + moved,
-            Panel::Inspector | Panel::Components | Panel::Timeline => resize.size - moved,
+            Panel::Inspector | Panel::Timeline => resize.size - moved,
         };
         let (min, max) = resize.panel.limits();
         *resize.panel.stored(&mut self.panel_sizes) = Some(size.clamp(min, max).round());

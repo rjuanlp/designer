@@ -401,7 +401,12 @@ impl Shell {
 
     /// Create a style from a layer's current value and link the layer to it,
     /// as one transaction.
-    fn create_style(&mut self, id: NodeId, slot: designer_core::StyleSlot, cx: &mut Context<Self>) {
+    pub(super) fn create_style(
+        &mut self,
+        id: NodeId,
+        slot: designer_core::StyleSlot,
+        cx: &mut Context<Self>,
+    ) {
         use designer_core::StyleSlot;
         let document = self.session.document();
         let Some(node) = document.page(self.page).and_then(|p| p.node(id)) else {

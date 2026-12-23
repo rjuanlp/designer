@@ -220,6 +220,24 @@ pub enum Icon {
     FoldAll,
     /// Unfold the whole tree.
     UnfoldAll,
+    /// Saved colors.
+    Palette,
+    /// Presets: a paint roller.
+    Roller,
+    /// Easing curves.
+    Curve,
+    /// The page in small.
+    Map,
+    /// What was done.
+    History,
+    /// The floating panels.
+    Panels,
+    /// Panels in order at the sides.
+    Tidy,
+    /// Rounded corners.
+    Corner,
+    /// Keep something for every document.
+    KeepMine,
     /// A shadow behind a layer.
     DropShadow,
     /// A shadow inside a layer.
@@ -232,7 +250,16 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 109] = [
+    pub const ALL: [Self; 118] = [
+        Self::Palette,
+        Self::Roller,
+        Self::Curve,
+        Self::Map,
+        Self::History,
+        Self::Panels,
+        Self::Tidy,
+        Self::Corner,
+        Self::KeepMine,
         Self::Window,
         Self::ToWindow,
         Self::DropShadow,
@@ -676,6 +703,42 @@ impl Icon {
             Self::SpreadY => (
                 "icons/spread-y.svg",
                 r##"<path d="M2 2h12M2 14h12M4.5 6.5h7v3h-7Z"/>"##,
+            ),
+            Self::Palette => (
+                "icons/palette.svg",
+                r#"<path d="M8 2a6 6 0 1 0 0 12c1.2 0 1.6-.8 1.2-1.700-.5-1.200.2-2.300 1.500-2.300H12a2 2 0 0 0 2-2C14 4.500 11.300 2 8 2Z"/><path d="M5 6.500v.01M7.500 4.700v.01M10.500 5.500v.01M4.700 9.500v.01" stroke-width="1.800"/>"#,
+            ),
+            Self::Roller => (
+                "icons/roller.svg",
+                r#"<path d="M3 2.500h8.500v4H3ZM11.500 4.500H14v4H7.500v2M6.300 10.500h2.400v3.500H6.300Z"/>"#,
+            ),
+            Self::Curve => (
+                "icons/curve.svg",
+                r#"<path d="M2.500 13.500C8 13.500 8 2.500 13.500 2.500"/><path d="M2.500 2.500v11h11" stroke-dasharray="1.2 2"/>"#,
+            ),
+            Self::Map => (
+                "icons/map.svg",
+                r#"<path d="M2.500 3h11v10h-11Z"/><path d="M7 6h4.500v4H7Z"/>"#,
+            ),
+            Self::History => (
+                "icons/history.svg",
+                r#"<path d="M2.700 6A5.600 5.600 0 1 1 2.400 9M2.500 2.800V6h3.200M8 5v3.300l2.200 1.300"/>"#,
+            ),
+            Self::Panels => (
+                "icons/panels.svg",
+                r#"<path d="M2.500 2.500h7v7h-7ZM6.500 12v1.500h7v-7H12M2.500 5h7"/>"#,
+            ),
+            Self::Tidy => (
+                "icons/tidy.svg",
+                r#"<path d="M2.500 2.500h3.500v4H2.500ZM2.500 9.500h3.500v4H2.500ZM10 2.500h3.500v4H10ZM10 9.500h3.500v4H10Z"/>"#,
+            ),
+            Self::Corner => (
+                "icons/corner.svg",
+                r#"<path d="M3 13.500V8a5 5 0 0 1 5-5h5.500"/>"#,
+            ),
+            Self::KeepMine => (
+                "icons/keep-mine.svg",
+                r#"<path d="M8 2.200l1.700 3.600 3.900.5-2.900 2.700.8 3.900L8 11l-3.500 1.900.8-3.900L2.400 6.300l3.900-.5Z"/>"#,
             ),
             Self::Link => (
                 "icons/link.svg",

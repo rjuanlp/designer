@@ -773,8 +773,6 @@ pub mod metrics {
     pub const LAYERS_WIDTH: f32 = 248.0;
     /// Width of the inspector panel.
     pub const INSPECTOR_WIDTH: f32 = 272.0;
-    /// Height of the expanded components panel, including its header.
-    pub const COMPONENTS_HEIGHT: f32 = 260.0;
     /// Height of the expanded timeline, including its header.
     pub const TIMELINE_HEIGHT: f32 = 272.0;
     /// Height of a list row and of a control.
