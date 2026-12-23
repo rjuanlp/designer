@@ -5,8 +5,8 @@
 
 use crate::effects::{Effects, Picture};
 use designer_core::{
-    Color, Gradient, GradientKind, Node, NodeId, NodeKind, Page, PathData, PathSegment, Rect,
-    StrokeSides,
+    Color, Gradient, GradientKind, Node, NodeId, NodeKind, Page, PathData, PathSegment, Placement,
+    Rect, StrokeSides, Turn,
 };
 use vello::{
     Scene,
@@ -35,8 +35,10 @@ pub struct CanvasOverlay {
     pub selection: Option<NodeId>,
     /// The other nodes selected with it.
     pub others: Vec<NodeId>,
-    /// Rectangle with handles at its corners, in page coordinates.
-    pub handles: Option<Rect>,
+    /// Rectangle with handles at its corners.
+    pub handles: Option<Placement>,
+    /// How far something is being turned.
+    pub dial: Option<Dial>,
     /// Lines that show what is lined up, in page coordinates.
     pub guides: Vec<((f64, f64), (f64, f64))>,
     /// The selection box being drawn, in page coordinates.
@@ -55,6 +57,20 @@ pub struct CanvasOverlay {
     pub text_caret: Option<Rect>,
     /// Selected ranges of the text being edited, in page coordinates.
     pub text_selection: Vec<Rect>,
+    /// Takes the anchors, the draft, the caret and the selected text to where
+    /// they are seen, when the layer being edited is turned.
+    pub turn: Turn,
+}
+
+/// A circle with marks that tells how turned something is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dial {
+    /// What it turns around, in page coordinates.
+    pub center: (f64, f64),
+    /// Degrees from straight up, clockwise.
+    pub angle: f64,
+    /// Radius in units of the page.
+    pub radius: f64,
 }
 
 /// Fixed screen-pixel overlay dimensions.
@@ -139,10 +155,12 @@ pub enum ShadowPlace {
 /// The area a clipping frame lets through.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clip {
-    /// Bounds in page coordinates.
+    /// Bounds in page coordinates, before it turns.
     pub bounds: Rect,
     /// Corner radius.
     pub corner_radius: f64,
+    /// Takes it to where it is seen.
+    pub turn: Turn,
 }
 
 /// One filled shape in page coordinates.
@@ -152,8 +170,10 @@ pub struct DrawItem {
     pub clips: Vec<Clip>,
     /// The node that produced the item.
     pub node: NodeId,
-    /// Bounds in page coordinates.
+    /// Bounds in page coordinates, before it turns.
     pub bounds: Rect,
+    /// Takes the item, straight, to where it is seen.
+    pub turn: Turn,
     /// Geometry.
     pub shape: Shape,
     /// Fill color; the first one of a gradient.
@@ -216,13 +236,53 @@ impl ViewTransform {
     }
 }
 
+impl Clip {
+    /// The straight rectangle around what it lets through.
+    pub fn around(&self) -> Rect {
+        self.turn.around(self.bounds)
+    }
+
+    /// Its outline, where it is seen.
+    pub(crate) fn outline(&self) -> BezPath {
+        let shape = Shape::Rectangle {
+            corner_radius: self.corner_radius,
+        };
+        turned(self.turn, outline(&shape, self.bounds))
+    }
+}
+
+pub(crate) fn affine(turn: Turn) -> Affine {
+    Affine::new(turn.matrix())
+}
+
+pub(crate) fn turned(turn: Turn, path: BezPath) -> BezPath {
+    if turn.is_none() {
+        path
+    } else {
+        affine(turn) * path
+    }
+}
+
 impl DrawItem {
+    /// The same item once all of it, with its clips, turns.
+    pub(crate) fn turned(mut self, turn: &Turn) -> Self {
+        if !turn.is_none() {
+            self.turn = turn.after(&self.turn);
+            for clip in &mut self.clips {
+                clip.turn = turn.after(&clip.turn);
+            }
+        }
+        self
+    }
+
     /// The same item in another place.
     pub(crate) fn translated(&self, x: f64, y: f64) -> Self {
         let mut item = self.clone();
         item.bounds = item.bounds.translated(x, y);
+        item.turn = item.turn.translated(x, y);
         for clip in &mut item.clips {
             clip.bounds = clip.bounds.translated(x, y);
+            clip.turn = clip.turn.translated(x, y);
         }
         match &mut item.shape {
             Shape::BoxShadow { caster, .. } => *caster = caster.translated(x, y),
@@ -289,7 +349,7 @@ pub(crate) fn paint_with_opacity(node: &Node, opacity: f64) -> Option<(Color, Op
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn collect(
     node: &Node,
-    origin: (f64, f64),
+    parent: Placement,
     inherited_opacity: f64,
     base: Option<Color>,
     seen: Option<Rect>,
@@ -303,9 +363,10 @@ pub(crate) fn collect(
     if opacity == 0.0 {
         return;
     }
-    let bounds = node.bounds.translated(origin.0, origin.1);
+    let place = parent.child(node);
+    let (bounds, turn) = (place.area, place.turn());
     // Most layers have none, and this runs for every one.
-    let effects = (!node.effects.is_empty()).then(|| Effects::new(node, bounds, opacity));
+    let effects = (!node.effects.is_empty()).then(|| Effects::new(node, bounds, turn, opacity));
     if let Some(effects) = &effects {
         if let Some(item) = effects.blurred(clips) {
             items.push(item);
@@ -313,7 +374,8 @@ pub(crate) fn collect(
         }
         effects.behind(base, clips, items);
     }
-    let shown = seen.is_none_or(|seen| crate::visible::may_show(node, bounds, seen));
+    let shown =
+        seen.is_none_or(|seen| crate::visible::may_show(node, bounds, turn.undo().around(seen)));
     let paint = if !shown {
         None
     } else if matches!(node.kind, NodeKind::Image { .. }) {
@@ -328,6 +390,7 @@ pub(crate) fn collect(
             clips: clips.clone(),
             node: node.id,
             bounds,
+            turn,
             shape,
             fill,
             gradient,
@@ -349,17 +412,17 @@ pub(crate) fn collect(
         clips.push(Clip {
             bounds,
             corner_radius: node.kind.corner_radius().unwrap_or(0.0),
+            turn,
         });
     }
     // A frame that clips shows nothing out of its box.
     let within = match seen {
-        Some(seen) if clipping => crate::effects::common(seen, bounds).map(Some),
+        Some(seen) if clipping => crate::effects::common(seen, turn.around(bounds)).map(Some),
         seen => Some(seen),
     };
     if let Some(seen) = within {
-        let origin = (bounds.x, bounds.y);
         for child in &node.children {
-            collect(child, origin, opacity, base, seen, clips, items);
+            collect(child, place, opacity, base, seen, clips, items);
         }
     }
     if clipping {
@@ -379,6 +442,7 @@ pub(crate) fn collect(
             clips: clips.clone(),
             node: node.id,
             bounds,
+            turn,
             shape,
             fill,
             gradient: None,
@@ -462,29 +526,18 @@ pub fn display_list(page: &Page) -> Vec<DrawItem> {
     let base = Some(page.background);
     for node in &page.nodes {
         let clips = &mut Vec::new();
-        collect(node, (0.0, 0.0), 1.0, base, None, clips, &mut items);
+        collect(node, Placement::PAGE, 1.0, base, None, clips, &mut items);
     }
     items
-}
-
-fn locate(node: &Node, origin: (f64, f64), id: NodeId) -> Option<Rect> {
-    let bounds = node.bounds.translated(origin.0, origin.1);
-    if node.id == id {
-        return Some(bounds);
-    }
-    node.children
-        .iter()
-        .find_map(|child| locate(child, (bounds.x, bounds.y), id))
 }
 
 /// How far a veil reaches around its node, in target pixels.
 const VEIL_REACH: f64 = 60_000.0;
 
-/// Bounds of a node in page coordinates, whether or not it is visible.
+/// The straight rectangle around a node in page coordinates, whether or not it
+/// is visible. [`Page::placement`] says how turned it is.
 pub fn absolute_bounds(page: &Page, id: NodeId) -> Option<Rect> {
-    page.nodes
-        .iter()
-        .find_map(|node| locate(node, (0.0, 0.0), id))
+    Some(page.placement(id)?.around())
 }
 
 fn vello_path(path: &PathData, bounds: Rect) -> BezPath {
@@ -621,7 +674,12 @@ fn contains(shape: &Shape, bounds: Rect, x: f64, y: f64) -> bool {
     }
 }
 
-fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) -> Option<NodeId> {
+fn hit(
+    node: &Node,
+    parent: Placement,
+    inherited_opacity: f64,
+    point: (f64, f64),
+) -> Option<NodeId> {
     if !node.visible || node.locked {
         return None;
     }
@@ -629,7 +687,10 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
     if opacity == 0.0 {
         return None;
     }
-    let bounds = node.bounds.translated(origin.0, origin.1);
+    let place = parent.child(node);
+    let bounds = place.area;
+    // Where the point is for the layer as if it were straight.
+    let (x, y) = place.turn().undo().apply(point);
     let stroke_hit = shape_of(node).is_some_and(|shape| {
         !matches!(shape, Shape::Text { .. })
             && node.stroke.is_some_and(|stroke| {
@@ -657,7 +718,7 @@ fn hit(node: &Node, origin: (f64, f64), inherited_opacity: f64, x: f64, y: f64) 
         node.children
             .iter()
             .rev()
-            .find_map(|child| hit(child, (bounds.x, bounds.y), opacity, x, y))
+            .find_map(|child| hit(child, place, opacity, point))
     };
     child.or_else(|| {
         let shape = shape_of(node)?;
@@ -676,12 +737,12 @@ pub fn hit_test(page: &Page, x: f64, y: f64) -> Option<NodeId> {
     page.nodes
         .iter()
         .rev()
-        .find_map(|node| hit(node, (0.0, 0.0), 1.0, x, y))
+        .find_map(|node| hit(node, Placement::PAGE, 1.0, (x, y)))
 }
 
 /// Smallest rectangle containing every top-level node, if the page has any.
 pub fn content_bounds(page: &Page) -> Option<Rect> {
-    let mut nodes = page.nodes.iter().map(|node| node.bounds);
+    let mut nodes = (page.nodes.iter()).map(|node| Placement::PAGE.child(node).around());
     let first = nodes.next()?;
     let (mut left, mut top) = (first.x, first.y);
     let (mut right, mut bottom) = (first.x + first.width, first.y + first.height);
@@ -850,9 +911,11 @@ fn box_shadow(scene: &mut Scene, item: &DrawItem, transform: Affine) {
     };
     let b = item.bounds;
     // Vello looks at the corner of each pixel here, instead of its center.
-    let half = 0.5 / transform.as_coeffs()[0];
-    let shadow = vello::kurbo::Rect::new(b.x, b.y, b.x + b.width, b.y + b.height)
-        - vello::kurbo::Vec2::new(half, half);
+    let half = {
+        let undo = transform.inverse();
+        undo * Point::new(0.5, 0.5) - undo * Point::ZERO
+    };
+    let shadow = vello::kurbo::Rect::new(b.x, b.y, b.x + b.width, b.y + b.height) - half;
     let ink = color(item.fill);
     let caster = outline(
         &Shape::Rectangle {
@@ -934,7 +997,7 @@ fn add_items(
     assets: &std::collections::BTreeMap<designer_core::AssetId, designer_core::ImageAsset>,
     context: &mut crate::RenderContext,
 ) {
-    let transform = view.affine();
+    let straight = view.affine();
     // Consecutive items share their open clips. Opening every ancestor again for
     // each item overflowed the GPU buffers and left large pages blank.
     let mut open: Vec<Clip> = Vec::new();
@@ -948,18 +1011,10 @@ fn add_items(
             scene.pop_layer();
         }
         for clip in &item.clips[shared..] {
-            scene.push_clip_layer(
-                Fill::NonZero,
-                transform,
-                &outline(
-                    &Shape::Rectangle {
-                        corner_radius: clip.corner_radius,
-                    },
-                    clip.bounds,
-                ),
-            );
+            scene.push_clip_layer(Fill::NonZero, straight, &clip.outline());
             open.push(*clip);
         }
+        let transform = straight * affine(item.turn);
         match &item.shape {
             Shape::BoxShadow { .. } => {
                 box_shadow(scene, item, transform);
@@ -1075,9 +1130,62 @@ pub fn overlay_scene(page: &Page, view: ViewTransform, overlay: &CanvasOverlay) 
     scene
 }
 
+/// Degrees between two marks of a dial.
+pub const DIAL_STEP: f64 = 15.0;
+
+fn draw_dial(scene: &mut Scene, view: ViewTransform, dial: &Dial, ink: peniko::Color) {
+    let center = Point::from(view.to_screen(dial.center.0, dial.center.1));
+    let place = Affine::translate(center.to_vec2());
+    let line = |width: f64| Stroke::new(width).with_caps(Cap::Round);
+    let up = -std::f64::consts::FRAC_PI_2;
+    let at = |degrees: f64, radius: f64| {
+        Point::ZERO + vello::kurbo::Vec2::from_angle(degrees.to_radians() + up) * radius
+    };
+    let radius = dial.radius * view.scale;
+    // From straight to where it is.
+    if dial.angle != 0.0 {
+        let sweep = dial.angle.to_radians();
+        let arc = vello::kurbo::Arc::new(Point::ZERO, (radius, radius), up, sweep, 0.0);
+        let mut piece = BezPath::new();
+        piece.move_to(Point::ZERO);
+        piece.line_to(at(0.0, radius));
+        piece.extend(arc.append_iter(0.1));
+        piece.close_path();
+        scene.fill(Fill::NonZero, place, ink.multiply_alpha(0.14), None, &piece);
+        scene.stroke(&line(3.0), place, ink, None, &arc.to_path(0.1));
+    }
+    let faint = ink.multiply_alpha(0.45);
+    let circle = vello::kurbo::Circle::new(Point::ZERO, radius);
+    scene.stroke(&line(1.0), place, faint, None, &circle);
+    for mark in 0..(360.0 / DIAL_STEP) as u32 {
+        let length = match mark {
+            mark if mark % 6 == 0 => 9.0,
+            mark if mark % 3 == 0 => 6.0,
+            _ => 3.5,
+        };
+        let degrees = f64::from(mark) * DIAL_STEP;
+        // The mark it stops at stands out.
+        let here = (degrees - dial.angle).rem_euclid(360.0) == 0.0;
+        let (width, color) = if here { (2.5, ink) } else { (1.25, faint) };
+        let mark = vello::kurbo::Line::new(at(degrees, radius - length), at(degrees, radius));
+        scene.stroke(&line(width), place, color, None, &mark);
+    }
+    for mark in [
+        vello::kurbo::Line::new((-5.0, 0.0), (5.0, 0.0)),
+        vello::kurbo::Line::new((0.0, -5.0), (0.0, 5.0)),
+    ] {
+        scene.stroke(&line(1.5), place, ink, None, &mark);
+    }
+    let stops = dial.angle.rem_euclid(DIAL_STEP) == 0.0;
+    let knob = vello::kurbo::Circle::new(at(dial.angle, radius), if stops { 6.5 } else { 5.0 });
+    let white = peniko::Color::WHITE;
+    scene.fill(Fill::NonZero, place, white, None, &knob);
+    scene.stroke(&line(2.5), place, ink, None, &knob);
+}
+
 /// Add the selection and the other marks that are not part of the page.
 pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay: &CanvasOverlay) {
-    let transform = view.affine();
+    let transform = view.affine() * affine(overlay.turn);
     // Drawn in target pixels so outlines keep their width at any zoom.
     let screen_rect = |bounds: Rect| {
         let left = bounds.x * view.scale + view.offset_x;
@@ -1089,11 +1197,13 @@ pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay
             top + bounds.height * view.scale,
         )
     };
+    // Turns what is drawn in target pixels.
+    let spin = |turn: Turn| view.affine() * affine(turn) * view.affine().inverse();
     if let Some(veil) = overlay.veil
-        && let Some(bounds) = absolute_bounds(page, veil.node)
+        && let Some(place) = page.placement(veil.node)
         && let Some(node) = page.node(veil.node)
     {
-        let hole = screen_rect(bounds);
+        let hole = screen_rect(place.area);
         let everything = hole.inflate(VEIL_REACH, VEIL_REACH);
         let mut path = everything.to_path(0.1);
         let radius = match node.kind {
@@ -1110,33 +1220,33 @@ pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay
         let color = veil.color;
         scene.fill(
             Fill::EvenOdd,
-            Affine::IDENTITY,
+            spin(place.turn()),
             peniko::Color::from_rgba8(color.r, color.g, color.b, color.a),
             None,
             &path,
         );
     }
     let [r, g, b] = overlay_tokens::SELECTION;
-    for bounds in overlay
+    for place in overlay
         .selection
         .iter()
         .chain(&overlay.others)
-        .filter_map(|id| absolute_bounds(page, *id))
+        .filter_map(|id| page.placement(*id))
     {
         scene.stroke(
             &Stroke::new(overlay_tokens::SELECTION_WIDTH),
-            Affine::IDENTITY,
+            spin(place.turn()),
             peniko::Color::from_rgb8(r, g, b),
             None,
-            &screen_rect(bounds),
+            &screen_rect(place.area),
         );
     }
-    if let Some(area) = overlay.handles {
-        let area = screen_rect(area);
+    if let Some(place) = overlay.handles {
+        let (area, turned) = (screen_rect(place.area), spin(place.turn()));
         let ink = peniko::Color::from_rgb8(r, g, b);
         if !overlay.others.is_empty() {
             let line = Stroke::new(overlay_tokens::HANDLE_WIDTH);
-            scene.stroke(&line, Affine::IDENTITY, ink, None, &area);
+            scene.stroke(&line, turned, ink, None, &area);
         }
         for (x, y) in [
             (area.x0, area.y0),
@@ -1147,10 +1257,13 @@ pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay
             let half = overlay_tokens::RESIZE / 2.0;
             let square = vello::kurbo::Rect::new(x - half, y - half, x + half, y + half);
             let white = peniko::Color::WHITE;
-            scene.fill(Fill::NonZero, Affine::IDENTITY, white, None, &square);
+            scene.fill(Fill::NonZero, turned, white, None, &square);
             let line = Stroke::new(overlay_tokens::HANDLE_WIDTH * 1.5);
-            scene.stroke(&line, Affine::IDENTITY, ink, None, &square);
+            scene.stroke(&line, turned, ink, None, &square);
         }
+    }
+    if let Some(dial) = &overlay.dial {
+        draw_dial(scene, view, dial, peniko::Color::from_rgb8(r, g, b));
     }
     let [guide_r, guide_g, guide_b] = overlay_tokens::GUIDE;
     for (from, to) in &overlay.guides {
@@ -1206,9 +1319,13 @@ pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay
         );
     }
     for (i, (anchor, incoming, outgoing)) in overlay.anchors.iter().enumerate() {
-        let p = view.to_screen(anchor.x, anchor.y);
+        let shown = |point: &designer_core::PathPoint| {
+            let (x, y) = overlay.turn.apply((point.x, point.y));
+            view.to_screen(x, y)
+        };
+        let p = shown(anchor);
         for h in [incoming, outgoing].into_iter().flatten() {
-            let h = view.to_screen(h.x, h.y);
+            let h = shown(h);
             scene.stroke(
                 &Stroke::new(overlay_tokens::HANDLE_WIDTH),
                 Affine::IDENTITY,

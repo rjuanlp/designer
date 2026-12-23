@@ -63,6 +63,9 @@ the page; `index` is the place in paint order once the node has left its old one
 the topmost one, and `ungroup_node` (`page`, `node`) replaces a group or a plain
 frame with what it holds. A group is refitted when its direct children change,
 and `set_bounds` with another size stretches its children.
+`set_rotation` (`page`, `node`, `rotation`) turns a node, with what it holds, by
+degrees clockwise around the center of its bounds. The bounds are those it has
+before turning, and an auto layout gives it the room it takes once turned.
 Pages are managed with `add_page` (`name`, optional `background`; it gets the
 highest page identifier plus one and goes last), `rename_page` (`page`, `name`)
 and `delete_page` (`page`; the last page cannot be deleted). `duplicate_page`

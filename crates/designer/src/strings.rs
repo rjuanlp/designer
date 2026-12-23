@@ -507,6 +507,19 @@ pub fn fill() -> &'static str {
 pub fn no_fill() -> &'static str {
     pick("Sin relleno", "No fill")
 }
+pub fn rotation() -> &'static str {
+    pick("Giro", "Turn")
+}
+pub fn turn_left() -> &'static str {
+    pick("Un cuarto de vuelta a la izquierda", "A quarter turn left")
+}
+pub fn turn_right() -> &'static str {
+    pick("Un cuarto de vuelta a la derecha", "A quarter turn right")
+}
+/// An angle beside what turns.
+pub fn degrees(angle: f64) -> String {
+    format!("{}°", crate::inspector::number(angle))
+}
 pub fn opacity() -> &'static str {
     pick("Opacidad", "Opacity")
 }
@@ -826,8 +839,11 @@ pub fn import_loss(kind: designer_engine::import::Loss) -> (&'static str, &'stat
     use designer_engine::import::Loss;
     match kind {
         Loss::Rotation => (
-            pick("Capas giradas", "Turned layers"),
-            pick("quedan rectas", "stay straight"),
+            pick(
+                "Capas reflejadas o inclinadas",
+                "Mirrored or slanted layers",
+            ),
+            pick("quedan sin ese cambio", "stay without that change"),
         ),
         Loss::Prototype => (
             pick("Interacciones", "Interactions"),
@@ -989,6 +1005,7 @@ pub fn property_label(property: designer_core::Property) -> &'static str {
         Property::Width => width(),
         Property::Height => height(),
         Property::Opacity => opacity(),
+        Property::Rotation => rotation(),
     }
 }
 

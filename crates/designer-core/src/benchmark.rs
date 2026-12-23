@@ -158,6 +158,7 @@ fn layer(
         opacity: 1.0,
         visible: true,
         locked: false,
+        rotation: 0.0,
         styles: Default::default(),
         component: None,
         layout: Default::default(),

@@ -266,6 +266,14 @@ pub enum CursorStyle {
     ResizeUpLeftDownRight,
     /// Two arrows along the diagonal that goes up.
     ResizeUpRightDownLeft,
+    /// An arc with two arrows, over what can be turned. It says where it
+    /// faces, in steps of [`Self::TURN_STEP`] from the right, clockwise.
+    Turn(u8),
+}
+
+impl CursorStyle {
+    /// Degrees between two directions of [`Self::Turn`].
+    pub const TURN_STEP: f64 = 15.0;
 }
 
 /// Where an element made by hand goes, and its size.

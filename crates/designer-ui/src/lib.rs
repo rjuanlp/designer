@@ -27,6 +27,7 @@ mod task;
 #[cfg(test)]
 mod tests;
 mod text;
+mod turn_cursor;
 mod window;
 
 pub use action::{Action, KeyBinding, NoAction};

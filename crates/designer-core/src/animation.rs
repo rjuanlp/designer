@@ -35,6 +35,8 @@ pub enum Property {
     Height,
     /// Opacity, 0 to 1.
     Opacity,
+    /// Degrees turned, clockwise. Past 360 it goes around more than once.
+    Rotation,
 }
 
 fn set_morph_key(tracks: &mut Vec<MorphTrack>, node: NodeId, key: MorphKeyframe) {
@@ -72,12 +74,13 @@ fn remove_morph_key(tracks: &mut Vec<MorphTrack>, node: NodeId, time_ms: u32) ->
 
 impl Property {
     /// Every animatable property.
-    pub const ALL: [Property; 5] = [
+    pub const ALL: [Property; 6] = [
         Property::X,
         Property::Y,
         Property::Width,
         Property::Height,
         Property::Opacity,
+        Property::Rotation,
     ];
 
     /// Whether `value` is acceptable for this property.
@@ -87,6 +90,7 @@ impl Property {
                 Property::X | Property::Y => true,
                 Property::Width | Property::Height => value >= 0.0,
                 Property::Opacity => (0.0..=1.0).contains(&value),
+                Property::Rotation => value.abs() <= crate::MAX_ROTATION,
             }
     }
 }
@@ -534,6 +538,17 @@ impl Animation {
         });
     }
 
+    /// Turn every rotation keyframe of a node by some degrees.
+    pub(crate) fn turn_node(&mut self, node: NodeId, degrees: f64) {
+        self.each_tracks(&mut |tracks, _| {
+            let of_node =
+                |track: &&mut Track| track.node == node && track.property == Property::Rotation;
+            for track in tracks.iter_mut().filter(of_node) {
+                track.keys.iter_mut().for_each(|key| key.value += degrees);
+            }
+        });
+    }
+
     /// Point every track at the node that replaces its own.
     pub(crate) fn rename_nodes(&mut self, ids: &std::collections::HashMap<NodeId, NodeId>) {
         self.each_tracks(&mut |tracks, morphs| {
@@ -886,6 +901,7 @@ fn apply_tracks(page: &mut Page, tracks: &[Track], time_ms: u32) {
             Property::Width => node.bounds.width = value,
             Property::Height => node.bounds.height = value,
             Property::Opacity => node.opacity = value,
+            Property::Rotation => node.rotation = value,
         }
     }
 }
@@ -954,6 +970,7 @@ mod tests {
                 opacity: 1.0,
                 visible: true,
                 locked: false,
+                rotation: 0.0,
                 styles: Default::default(),
                 component: None,
                 layout: Default::default(),

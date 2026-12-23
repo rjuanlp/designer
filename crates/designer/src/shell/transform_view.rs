@@ -3,24 +3,38 @@
 
 use super::*;
 use crate::transform::{self, Guide, Handle, Magnets};
-use designer_render::document::CanvasOverlay;
+use designer_core::Placement;
+use designer_render::document::{CanvasOverlay, Dial};
 
 /// How close something has to be to line up with it, in logical pixels.
 const PULL: f64 = 6.0;
+/// Radius of the dial shown while something turns, in logical pixels.
+const DIAL: (f64, f64) = (56.0, 150.0);
+
+/// What the pointer can do with the edges of the selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Grip {
+    /// Change its size by a handle.
+    Size(Handle),
+    /// Turn it. The direction of the pointer from the center, in degrees.
+    Turn(f64),
+}
 
 /// The part of a drag of layers that does not change while it goes on.
 #[derive(Default)]
 pub(super) struct Dragged {
     /// The layers when the drag started.
-    area: Option<Rect>,
+    place: Option<Placement>,
     magnets: Magnets,
     pub(super) modifiers: designer_ui::Modifiers,
+    /// Degrees it has turned.
+    turned: f64,
     guides: Vec<Guide>,
 }
 
 impl Shell {
     /// The rectangle with handles, when the selection can be resized.
-    fn handles(&self) -> Option<Rect> {
+    fn handles(&self) -> Option<Placement> {
         let ready = self.screen.edits()
             && self.tool == Tool::Move
             && !self.editing_text()
@@ -31,23 +45,30 @@ impl Shell {
         if !ready {
             return None;
         }
-        transform::area(self.current_page()?, &self.selected_set())
+        transform::frame(self.current_page()?, &self.selected_set())
     }
 
-    /// The handle at a position of the window.
-    fn handle_under(&self, position: Point<Pixels>) -> Option<Handle> {
-        let area = self.handles()?;
-        let canvas = self.canvas.borrow();
-        let (left, top) = canvas.window_point(area.x, area.y)?;
-        let zoom = canvas.zoom()?;
+    /// What the selection can be grabbed for at a position of the window.
+    fn grip_under(&self, position: Point<Pixels>) -> Option<Grip> {
+        let place = self.handles()?;
+        let zoom = self.canvas.borrow().zoom()?;
+        // In screen pixels, as if the selection were straight.
+        let seen = self.pointer(position)?;
+        let (x, y) = place.turn().undo().apply(seen);
+        let (x, y) = (x * zoom, y * zoom);
+        let area = place.area;
         let shown = Rect::new(
-            f64::from(left),
-            f64::from(top),
+            area.x * zoom,
+            area.y * zoom,
             area.width * zoom,
             area.height * zoom,
         );
-        let (x, y) = (f32::from(position.x), f32::from(position.y));
-        transform::handle_at(shown, f64::from(x), f64::from(y))
+        if let Some(handle) = transform::handle_at(shown, x, y) {
+            return Some(Grip::Size(handle));
+        }
+        let center = area.center();
+        transform::turns_at(shown, x, y)
+            .then(|| Grip::Turn((seen.1 - center.1).atan2(seen.0 - center.0).to_degrees()))
     }
 
     /// Start resizing if the press is on a handle.
@@ -55,10 +76,10 @@ impl Shell {
         if event.click_count > 1 || event.modifiers.shift || event.modifiers.control {
             return None;
         }
-        let handle = self.handle_under(event.position)?;
-        Some(Drag::Resize {
-            handle,
-            start: self.pointer(event.position)?,
+        let start = self.pointer(event.position)?;
+        Some(match self.grip_under(event.position)? {
+            Grip::Size(handle) => Drag::Resize { handle, start },
+            Grip::Turn(_) => Drag::Turn { start },
         })
     }
 
@@ -67,7 +88,7 @@ impl Shell {
         let chosen = self.selected_set();
         self.dragged = match self.session.document().page(self.page) {
             Some(page) if self.drag.is_some() => Dragged {
-                area: transform::area(page, &chosen),
+                place: transform::frame(page, &chosen),
                 magnets: Magnets::new(page, &chosen),
                 ..Dragged::default()
             },
@@ -78,13 +99,14 @@ impl Shell {
     /// Where the dragged layers would be with the pointer at a point; `None`
     /// before they move.
     fn drag_target(&self, point: (f64, f64)) -> Option<Rect> {
-        let area = self.dragged.area?;
+        let place = self.dragged.place?;
         let modifiers = &self.dragged.modifiers;
         let zoom = self.canvas.borrow().zoom().unwrap_or(1.0);
         // Ctrl leaves things exactly where the pointer puts them.
         let reach = if modifiers.control { -1.0 } else { PULL / zoom };
         match self.drag? {
             Drag::Move { start, .. } => {
+                let area = place.around();
                 let (mut dx, mut dy) = ((point.0 - start.0).round(), (point.1 - start.1).round());
                 if dx == 0.0 && dy == 0.0 {
                     return None;
@@ -106,7 +128,18 @@ impl Shell {
                 Some(area.translated(dx, dy))
             }
             Drag::Resize { handle, start } => {
+                let area = place.area;
+                // Along the sides of the selection, however turned it is.
+                let straight = place.turn().undo();
+                let (start, point) = (straight.apply(start), straight.apply(point));
                 let edge = |side: i8, start: f64, size: f64, by: f64| {
+                    if place.angle != 0.0 {
+                        // Its place is not whole, but its size can be.
+                        return match side {
+                            1 => start + (size + by).round(),
+                            _ => start + size - (size - by).round(),
+                        };
+                    }
                     (start + if side == 1 { size } else { 0.0 } + by).round()
                 };
                 let edges = (
@@ -119,7 +152,7 @@ impl Shell {
                 // Shift does the opposite of what is chosen.
                 let keep = modifiers.shift != self.proportional;
                 // Lining up would fight with keeping the proportions.
-                let edges = if keep {
+                let edges = if keep || place.angle != 0.0 {
                     edges
                 } else {
                     self.dragged.magnets.edge(edges, reach)
@@ -127,15 +160,41 @@ impl Shell {
                 let to = transform::resized(area, handle, edges, keep, modifiers.alt);
                 (to != area).then_some(to)
             }
-            Drag::Create { .. } => None,
+            Drag::Create { .. } | Drag::Turn { .. } => None,
         }
+    }
+
+    /// How many degrees the selection turns with the pointer at a point.
+    fn turned_by(&self, point: (f64, f64)) -> Option<f64> {
+        let (Some(Drag::Turn { start }), Some(place)) = (self.drag, self.dragged.place) else {
+            return None;
+        };
+        let modifiers = &self.dragged.modifiers;
+        let center = place.area.center();
+        let by = transform::aimed(
+            place.angle,
+            center,
+            start,
+            point,
+            modifiers.shift,
+            modifiers.control,
+        );
+        (by != 0.0).then_some(by)
     }
 
     /// The operations of the drag of layers in progress.
     pub(super) fn dragged_operations(&self, point: (f64, f64)) -> Option<Vec<Operation>> {
-        let (from, to) = (self.dragged.area?, self.drag_target(point)?);
+        let place = self.dragged.place?;
+        if let Drag::Turn { .. } = self.drag? {
+            let by = self.turned_by(point)?;
+            let page = self.session.document().page(self.page)?;
+            let turned = transform::turn(page, &self.selected_set(), place.area.center(), by);
+            return (!turned.is_empty()).then_some(turned);
+        }
+        let to = self.drag_target(point)?;
         let operations = match self.drag? {
             Drag::Move { node, .. } => {
+                let from = place.around();
                 let page = self.session.document().page(self.page)?;
                 let chosen = self.edited_with(node).into_iter().collect();
                 let mut operations = self.move_operations(to.x - from.x, to.y - from.y, node);
@@ -144,7 +203,7 @@ impl Shell {
             }
             _ => {
                 let page = self.session.document().page(self.page)?;
-                transform::resize(page, &self.selected_set(), from, to)
+                transform::resize(page, &self.selected_set(), place, to)
             }
         };
         (!operations.is_empty()).then_some(operations)
@@ -152,12 +211,21 @@ impl Shell {
 
     /// Update the lines shown for the pointer at a point.
     pub(super) fn find_guides(&mut self, point: (f64, f64)) {
+        self.dragged.turned = self.turned_by(point).unwrap_or_default();
+        if let (Some(Drag::Turn { .. }), Some(place)) = (self.drag, self.dragged.place) {
+            let (x, y) = place.area.center();
+            let toward = (point.1 - y).atan2(point.0 - x).to_degrees();
+            self.hovered_handle = Some(Grip::Turn(toward));
+        }
         let handle = match self.drag {
             Some(Drag::Resize { handle, .. }) => Some(handle),
             _ => None,
         };
+        // What is turned lines up with nothing while its size changes.
+        let askew = handle.is_some() && self.dragged.place.is_some_and(|place| place.angle != 0.0);
         self.dragged.guides = self
             .drag_target(point)
+            .filter(|_| !askew)
             .map(|area| self.dragged.magnets.guides(area, handle))
             .unwrap_or_default();
     }
@@ -168,28 +236,58 @@ impl Shell {
         if event.pressed_button.is_some() {
             return false;
         }
-        let over = self.handle_under(event.position);
+        let over = self.grip_under(event.position);
         std::mem::replace(&mut self.hovered_handle, over) != over
     }
 
     /// The cursor over the canvas, when a handle decides it.
     pub(super) fn canvas_cursor(&self) -> Option<designer_ui::CursorStyle> {
-        let handle = match self.drag {
-            Some(Drag::Resize { handle, .. }) => handle,
+        let grip = match self.drag {
+            Some(Drag::Resize { handle, .. }) => Grip::Size(handle),
+            Some(Drag::Turn { .. }) => self.hovered_handle?,
             Some(_) => return None,
             None => self.hovered_handle.filter(|_| self.handles().is_some())?,
         };
-        Some(match (handle.x, handle.y) {
-            (_, 0) => designer_ui::CursorStyle::ResizeLeftRight,
-            (0, _) => designer_ui::CursorStyle::ResizeUpDown,
-            (x, y) if x == y => designer_ui::CursorStyle::ResizeUpLeftDownRight,
+        let handle = match grip {
+            Grip::Size(handle) => handle,
+            Grip::Turn(toward) => {
+                // It follows the pointer around.
+                let step = (toward / designer_ui::CursorStyle::TURN_STEP).round();
+                let steps = 360.0 / designer_ui::CursorStyle::TURN_STEP;
+                return Some(designer_ui::CursorStyle::Turn(step.rem_euclid(steps) as u8));
+            }
+        };
+        let angle = self.handles().map_or(0.0, |place| place.angle);
+        let toward = f64::from(handle.y).atan2(f64::from(handle.x)).to_degrees() + angle;
+        // The four there are, an eighth of a turn from each other.
+        Some(match (toward / 45.0).round().rem_euclid(4.0) as u8 {
+            0 => designer_ui::CursorStyle::ResizeLeftRight,
+            1 => designer_ui::CursorStyle::ResizeUpLeftDownRight,
+            2 => designer_ui::CursorStyle::ResizeUpDown,
             _ => designer_ui::CursorStyle::ResizeUpRightDownLeft,
+        })
+    }
+
+    /// The dial of what is being turned.
+    fn dial(&self) -> Option<Dial> {
+        let (Some(Drag::Turn { .. }), Some(start)) = (self.drag, self.dragged.place) else {
+            return None;
+        };
+        let zoom = self.canvas.borrow().zoom()?;
+        let area = start.area;
+        // Around small layers, and inside the large ones.
+        let reach = area.width.hypot(area.height) / 2.0 * zoom + 16.0;
+        Some(Dial {
+            center: area.center(),
+            angle: designer_core::turn::upright(start.angle + self.dragged.turned),
+            radius: reach.clamp(DIAL.0, DIAL.1) / zoom,
         })
     }
 
     /// The handles and lines, for the canvas.
     pub(super) fn transform_overlay(&self, overlay: &mut CanvasOverlay) {
         overlay.handles = self.handles();
+        overlay.dial = self.dial();
         if self.drag.is_some() {
             overlay.guides = self
                 .dragged
@@ -255,11 +353,20 @@ impl Shell {
             })
             .collect();
         if matches!(drag, Drag::Resize { .. })
-            && let Some(area) = self.handles()
+            && let Some(place) = self.handles()
         {
-            let bottom = (area.x + area.width / 2.0, area.y + area.height);
+            let (area, around) = (place.area, place.around());
+            let bottom = (around.x + around.width / 2.0, around.y + around.height);
             let size = strings::size(area.width, area.height);
             labels.extend(label(bottom, metrics::SPACE_S, size));
+        }
+        if let Some(dial) = self.dial() {
+            // Beside the knob, out of the circle.
+            let zoom = canvas.zoom().unwrap_or(1.0);
+            let (sin, cos) = dial.angle.to_radians().sin_cos();
+            let far = dial.radius + 26.0 / zoom;
+            let at = (dial.center.0 + sin * far, dial.center.1 - cos * far);
+            labels.extend(label(at, -metrics::SPACE_S, strings::degrees(dial.angle)));
         }
         labels
     }

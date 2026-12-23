@@ -39,12 +39,12 @@ bounds, the first visible solid or gradient fill, the first visible solid stroke
 the page color, auto layout, constraints, components, variants, instances with
 overrides, local styles, and shadows and blurs. It warns about missing drawings and pictures,
 gradients that can only be approximated, effects other than shadows and blurs, per-character text styles, underlines, automatic case,
-dashes, uneven corners or borders, rotation and wrapping auto layout; missing or
+dashes, uneven corners or borders, mirrored or slanted layers and wrapping auto layout; missing or
 unrepresentable values are normalized and reported. Oversized names and
 text are truncated with a warning. Interactions are not imported and are reported.
 Each warning has a `kind` (`rotation`, `prototype`, `picture`, `shape`, `fill`,
 `stroke`, `effect`, `blend`, `mask`, `corner`, `text`, `layout`, `component` or
-`data`), the `node` it is about when there is one, its `source_path` and a `detail`.
+`data`; `rotation` is for what is mirrored or slanted), the `node` it is about when there is one, its `source_path` and a `detail`.
 Preserve editable hierarchy; never silently
 flatten an entire design to an image.
 
@@ -59,7 +59,7 @@ inside Designer and do not imply round-trip compatibility with Figma.
 
 A successful migration includes the resulting .dsg, mapping/loss report, reopened
 document validation and before/after screenshots. This importer is a migration starting point, not a round-trip Figma bridge.
-Rotation and animation are not imported. Turned rectangles,
+Animation is not imported. Turned layers keep their angle; slanted rectangles,
 ellipses and vectors keep their look because their outline is imported.
 
 ## What changes on the way
@@ -68,7 +68,10 @@ ellipses and vectors keep their look because their outline is imported.
   takes space in an auto layout becomes padding. A frame whose size cannot be
   followed gets a fixed one, and a layout with other rules, such as wrapping, is
   left out; both are in the report.
-- **Rotated layers** stay straight, with their own size and the same center.
+- **Mirrored layers** are not mirrored, but the shapes that come as an outline are.
+- **Turned layers from JSON** without `size` (exported without `geometry=paths`)
+  get it from the box around them. Near 45° that is not possible, and they stay
+  straight with a warning.
 - **A picture in a frame** becomes its first layer.
 - **Fonts that are not installed** are looked for by name in Google Fonts and
   Fontsource when the document opens, and those found, up to 64 MiB, are kept in

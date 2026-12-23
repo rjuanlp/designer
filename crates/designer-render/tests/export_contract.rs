@@ -37,6 +37,7 @@ impl Board {
             opacity: 1.0,
             visible: true,
             locked: false,
+            rotation: 0.0,
             layout: Default::default(),
             component: None,
             styles: Default::default(),
@@ -611,10 +612,107 @@ fn a_png_has_the_pixels_of_the_canvas_across_its_tiles() {
     assert!(exporter.png(&alone, &assets, f64::NAN, &|_| {}).is_err());
 }
 
+/// Everything in a frame, with the frame and its layers turned.
+fn all_turned(frame: f64, layers: f64) -> (Page, Assets) {
+    let (mut page, assets) = everything();
+    let mut board = Board {
+        nodes: Vec::new(),
+        next: 900,
+    };
+    let area = designer_render::document::content_bounds(&page).expect("content");
+    let mut around = board.node(
+        "Around",
+        NodeKind::Frame {
+            clips_content: true,
+            corner_radius: 40.0,
+        },
+        Rect::new(
+            area.x - 24.0,
+            area.y - 24.0,
+            area.width + 48.0,
+            area.height + 48.0,
+        ),
+    );
+    around.fill = Some(Color::rgb(246, 244, 250));
+    around.rotation = frame;
+    around.children = std::mem::take(&mut page.nodes);
+    for node in &mut around.children {
+        node.bounds = node.bounds.translated(24.0 - area.x, 24.0 - area.y);
+        node.rotation = layers;
+    }
+    page.nodes = vec![around.into()];
+    (page, assets)
+}
+
+#[test]
+fn a_turned_layer_takes_what_it_shows_and_its_sheet_is_straight() {
+    let mut board = Board {
+        nodes: Vec::new(),
+        next: 0,
+    };
+    let mut circle = board.node("c", NodeKind::Ellipse, Rect::new(10.0, 0.0, 80.0, 80.0));
+    circle.rotation = 45.0;
+    let mut frame = board.node(
+        "f",
+        NodeKind::Frame {
+            clips_content: false,
+            corner_radius: 0.0,
+        },
+        Rect::new(300.0, 0.0, 200.0, 100.0),
+    );
+    frame.rotation = 90.0;
+    let mut page = Page::clone(&sample_document().pages[0]);
+    page.nodes = vec![circle.into(), frame.into()];
+    // A circle is as wide as before, whatever its corners do.
+    assert_eq!(subject(&page, Some(NodeId(1))).pixels(1.0), (80, 80));
+    assert_eq!(subject(&page, Some(NodeId(2))).size(), (100.0, 200.0));
+    let context = &mut RenderContext::default();
+    let sheet = Subject::sheet(&page, NodeId(2), context).expect("a sheet");
+    assert_eq!(sheet.size(), (200.0, 100.0));
+    let (file, _) = svg(&page, &Assets::new(), false);
+    assert!(file.contains("transform=\"matrix("), "{file}");
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn a_frame_on_its_side_has_the_same_picture_on_its_side() {
+    let mut exporter = Exporter::alone().expect("graphics card");
+    let mut picture = |angle| {
+        let (page, assets) = all_turned(angle, 0.0);
+        let alone = subject(&page, Some(NodeId(901)));
+        pixels(
+            &exporter
+                .png(&alone, &assets, 2.0, &|_| {})
+                .expect("picture"),
+        )
+    };
+    let straight = image::imageops::rotate90(&picture(0.0));
+    let turned = picture(90.0);
+    assert_eq!(turned.dimensions(), straight.dimensions());
+    let far = (straight.pixels().zip(turned.pixels()))
+        .filter(|(a, b)| (0..4).any(|at| a[at].abs_diff(b[at]) > 24))
+        .count();
+    let part = far as f64 / f64::from(turned.width() * turned.height());
+    assert!(part < 0.002, "{part}");
+}
+
 #[test]
 #[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
 fn a_pdf_looks_like_the_canvas() {
-    let (page, assets) = everything();
+    looks_like_the_canvas(everything(), "straight");
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn a_pdf_of_turned_layers_looks_like_the_canvas() {
+    looks_like_the_canvas(all_turned(12.0, 25.0), "turned");
+}
+
+fn looks_like_the_canvas((page, assets): (Page, Assets), kind: &str) {
+    dump(
+        &format!("{kind}.svg"),
+        svg(&page, &assets, false).0.as_bytes(),
+    );
     let mut exporter = Exporter::alone().expect("graphics card");
     let whole = subject(&page, None);
     let canvas = pixels(
@@ -644,6 +742,7 @@ fn a_pdf_looks_like_the_canvas() {
         .expect("a PDF");
         assert_eq!(notes, [Note::SoftPictures]);
         let name = if outlined { "outlined" } else { "text" };
+        let name = format!("{kind}-{name}");
         dump(&format!("{name}.pdf"), &file);
         let pdf = hayro::hayro_syntax::Pdf::new(file).expect("a valid PDF");
         let shown = hayro::render(
@@ -684,7 +783,9 @@ fn a_pdf_looks_like_the_canvas() {
                 worst = worst.max((far.unwrap_or_default(), x, y));
             }
         }
-        assert!(worst.0 <= 14, "{name}: {worst:?}");
+        // The reader leaves teeth in the edges of a turned picture.
+        let most = if kind == "turned" { 30 } else { 14 };
+        assert!(worst.0 <= most, "{name}: {worst:?}");
     }
 }
 

@@ -30,10 +30,12 @@ pub(crate) enum Field {
     Gap,
     Padding,
     Variants,
+    /// Degrees, clockwise.
+    Rotation,
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 22] = [
+    pub(crate) const ALL: [Self; 23] = [
         Self::Name,
         Self::X,
         Self::Y,
@@ -56,6 +58,7 @@ impl Field {
         Self::Gap,
         Self::Padding,
         Self::Variants,
+        Self::Rotation,
     ];
     pub(crate) fn available(self, node: &Node) -> bool {
         match self {
@@ -117,6 +120,7 @@ impl Field {
             Self::Height => number(node.bounds.height),
             Self::Radius => node.kind.corner_radius().map_or_else(String::new, number),
             Self::Opacity => number(node.opacity * 100.0),
+            Self::Rotation => format!("{}°", number(node.rotation)),
             Self::Fill => match &node.gradient {
                 Some(gradient) => crate::strings::gradient_name(gradient.kind).into(),
                 None => node.fill.map_or_else(String::new, color_text),
@@ -154,6 +158,7 @@ impl Field {
                 | Self::Y
                 | Self::Width
                 | Self::Height
+                | Self::Rotation
                 | Self::Radius
                 | Self::Clips
                 | Self::Gap
@@ -177,6 +182,7 @@ impl Field {
                 | Self::Y
                 | Self::Width
                 | Self::Height
+                | Self::Rotation
                 | Self::Radius
                 | Self::Opacity
                 | Self::StrokeWidth
@@ -197,6 +203,7 @@ impl Field {
                 | Self::Y
                 | Self::Width
                 | Self::Height
+                | Self::Rotation
                 | Self::Fill
                 | Self::Opacity
                 | Self::Visible
@@ -488,7 +495,22 @@ pub(crate) fn operation(
                 Field::Width => bounds.width = v,
                 _ => bounds.height = v,
             }
+            if matches!(field, Field::Width | Field::Height) {
+                bounds = designer_core::turn::resized(n.bounds, bounds, n.rotation);
+            }
             Operation::SetBounds { page, node, bounds }
+        }
+        Field::Rotation => {
+            let input = input.trim_end_matches('°').trim_end();
+            let rotation: f64 = input.replace(',', ".").parse().map_err(|_| ())?;
+            if !rotation.is_finite() || rotation.abs() > designer_core::MAX_ROTATION {
+                return Err(());
+            }
+            Operation::SetRotation {
+                page,
+                node,
+                rotation,
+            }
         }
         Field::Radius => {
             let corner_radius = number()?;
@@ -633,6 +655,7 @@ pub(crate) fn numeric_value(field: Field, node: &Node) -> Option<(f64, bool)> {
     }
     let value = match field {
         Field::Opacity => node.opacity * 100.0,
+        Field::Rotation => node.rotation,
         Field::StrokeWidth => node.stroke?.width,
         Field::FontWeight => f64::from(text_style(node)?.weight),
         Field::Padding => {
@@ -677,6 +700,7 @@ pub(crate) fn adjusted_value(
     let (min, max) = match field {
         Field::Width | Field::Height | Field::Radius | Field::Padding => (0.0, f64::MAX),
         Field::Opacity => (0.0, 100.0),
+        Field::Rotation => (-designer_core::MAX_ROTATION, designer_core::MAX_ROTATION),
         Field::StrokeWidth => (0.1, 1000.0),
         Field::FontSize | Field::FontWeight => (1.0, 1000.0),
         Field::LineHeight if percent => (1.0, 1000.0),
@@ -713,6 +737,8 @@ pub(crate) fn adjusted_texts(
 pub(crate) fn numeric_text(field: Field, value: f64, percent: bool) -> String {
     if field == Field::LineHeight && percent {
         format!("{}%", number(value))
+    } else if field == Field::Rotation {
+        format!("{}°", number(value))
     } else {
         number(value)
     }
@@ -1055,6 +1081,9 @@ pub(crate) fn effective_node(
         if let Some(bounds) = o.bounds {
             node.bounds = bounds;
         }
+        if let Some(rotation) = o.rotation {
+            node.rotation = rotation;
+        }
         if let Some(fill) = o.fill {
             node.fill = match fill {
                 FillOverride::Clear => None,
@@ -1090,6 +1119,13 @@ pub(crate) fn edit_operation(
             Field::Width => bounds.width = parsed.width,
             Field::Height => bounds.height = parsed.height,
             _ => {}
+        }
+        *bounds = designer_core::turn::resized(effective.bounds, *bounds, effective.rotation);
+        if matches!(field, Field::X | Field::Y) {
+            (bounds.x, bounds.y) = match field {
+                Field::X => (parsed.x, effective.bounds.y),
+                _ => (effective.bounds.x, parsed.y),
+            };
         }
     }
     if let Some(state) = state {
@@ -1137,6 +1173,7 @@ pub(crate) fn state_operation(
         Operation::SetBounds { node, .. }
         | Operation::SetFill { node, .. }
         | Operation::SetOpacity { node, .. }
+        | Operation::SetRotation { node, .. }
         | Operation::SetVisible { node, .. } => node,
         _ => return Ok(edit),
     };
@@ -1146,6 +1183,7 @@ pub(crate) fn state_operation(
         .position(|o| o.node == id)
         .unwrap_or_else(|| {
             target.overrides.push(NodeOverride {
+                rotation: None,
                 node: id,
                 bounds: None,
                 fill: None,
@@ -1161,11 +1199,18 @@ pub(crate) fn state_operation(
             o.fill = (!reset).then_some(fill.map_or(FillOverride::Clear, FillOverride::Set))
         }
         Operation::SetOpacity { opacity, .. } => o.opacity = (!reset).then_some(opacity),
+        Operation::SetRotation { rotation, .. } => {
+            o.rotation = (!reset).then_some(rotation);
+        }
         Operation::SetVisible { visible, .. } => o.visible = (!reset).then_some(visible),
         _ => unreachable!(),
     }
     target.overrides.retain(|o| {
-        o.bounds.is_some() || o.fill.is_some() || o.opacity.is_some() || o.visible.is_some()
+        o.bounds.is_some()
+            || o.rotation.is_some()
+            || o.fill.is_some()
+            || o.opacity.is_some()
+            || o.visible.is_some()
     });
     Ok(Operation::SetPrototype {
         page: page.id,

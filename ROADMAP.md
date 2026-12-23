@@ -9,7 +9,7 @@
 | 5 | Interactive states, Figma migration, accessibility and MCP coverage | Partial: screen-reader speech, chaining states in the interface and non-Windows live MCP are open. |
 | 6 | Benchmark, packaging, fork onboarding and release review | Partial: see the [release review](replica/release-review.md). |
 
-Next, in no fixed order and without promised dates: rotation,
+Next, in no fixed order and without promised dates:
 animated effects, drag reordering in auto layout, interactions from any state, tests on other GPUs, and a frozen
 `.dsg` format. No cloud, developer mode, code generation or
 writing of .fig files is planned. [Features](replica/features.csv) has the
@@ -23,15 +23,15 @@ take it out of the program and not lose it. Only the first has been started.
 
 1. Export to PNG, and to SVG if possible: made, also to PDF, and checked by its authors in one
    computer; nobody else has used it yet.
-2. Shadows and rotation, also when importing from Figma.
+2. ~~Shadows and rotation, also when importing from Figma.~~ Done on 2026-12-23.
 3. A promise that files saved in the alpha open in every later version, with
    real files of each version kept as tests.
-4. Tried on at least three more computers, with different graphics cards and
-   display scales.
-5. Three to five designers make a whole screen without help, with no unexpected
+4. Three to five designers make a whole screen without help, with no unexpected
    exits and no lost work.
 
-They are done in that order, and then comes `0.1.0-alpha.1`. Blur, masks,
+They are done in that order, and then comes `0.1.0-alpha.1`. On 2026-12-23 the owner
+took out trying it on other computers, because it is hard to find who does it: the
+alpha says that it has only been tried on one, with one graphics card. That, blur, masks,
 several fills, combining shapes and signing the executable can
 wait for the beta, which has everything planned and only gets fixes.
 
@@ -47,6 +47,27 @@ Wanted by the project owner; not scheduled.
 - **A prototype as one HTML file**, at the size it was designed, to send to someone.
   Not to publish web sites.
 - **Faster start**, for example by keeping compiled GPU shaders on disk.
+
+### Ideas for after the alpha
+
+Agreed with the owner on 2026-12-23, without dates. None is started.
+
+- **Panels that each person arranges**: move them by their tab, join them in tabs,
+  dock, float, resize and fold them, in the three arrangements (at hand, clear and
+  focus), which can be saved and put back as they were. In focus a button opens the
+  tree, which goes on to the next piece without leaving it. Drawn in
+  `propuestas/paneles-y-arbol.dsg`.
+- **A layers tree with search**, filters by kind and color marks, in the same drawing.
+- **Blend modes** for layers and groups (multiply, screen, overlay and the other
+  usual ones), kept when importing from Figma and exporting to SVG and PDF.
+- **Ready-made animations** to apply to a layer, and saving your own.
+- **Variables** for colors, spacing and sizes, with light and dark values.
+- **Saved actions**: a series of steps repeated with one button.
+- **Plugins**, isolated and with permissions, over the same operations as MCP;
+  first without a panel, then with panels that Designer draws.
+- **Export to Lottie**, with a report of what is lost.
+- **Local version history** of a document.
+- **Components shared between documents**, without a cloud.
 
 ## History
 

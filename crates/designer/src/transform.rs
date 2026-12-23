@@ -4,7 +4,9 @@
 //! Everything is worked out in page coordinates.
 use std::collections::HashSet;
 
-use designer_core::{Node, NodeId, NodeKind, NodeLayout, Operation, Page, Rect, SharedNode};
+use designer_core::{
+    Node, NodeId, NodeKind, NodeLayout, Operation, Page, Placement, Rect, SharedNode, Turn,
+};
 
 use crate::inspector::{self, Field};
 
@@ -12,6 +14,10 @@ use crate::inspector::{self, Field};
 const REACH: f64 = 6.0;
 /// How far inside, unless the selection is small.
 const REACH_INSIDE: f64 = 4.0;
+/// How far from a corner a selection can be grabbed to turn it.
+const REACH_TURN: f64 = 20.0;
+/// How close to an eighth of a turn it stops there, in degrees.
+const REACH_EIGHTH: f64 = 3.0;
 /// How close two edges count as lined up.
 const SAME: f64 = 0.01;
 
@@ -47,31 +53,123 @@ pub(crate) fn handle_at(area: Rect, x: f64, y: f64) -> Option<Handle> {
 }
 
 /// The chosen layers that can be moved or resized, as [`crate::layers::roots`]
-/// gives them, with their place on the page.
-fn placed<'a>(page: &'a Page, chosen: &HashSet<NodeId>) -> Vec<(&'a Node, Rect)> {
+/// gives them, with where what holds each one is.
+fn placed<'a>(page: &'a Page, chosen: &HashSet<NodeId>) -> Vec<(&'a Node, Placement)> {
     fn walk<'a>(
         nodes: &'a [SharedNode],
-        origin: (f64, f64),
+        parent: Placement,
         chosen: &HashSet<NodeId>,
-        found: &mut Vec<(&'a Node, Rect)>,
+        found: &mut Vec<(&'a Node, Placement)>,
     ) {
         for node in nodes.iter().filter(|node| !node.locked) {
-            let at = node.bounds.translated(origin.0, origin.1);
             if !chosen.contains(&node.id) {
-                walk(&node.children, (at.x, at.y), chosen, found);
+                walk(&node.children, parent.child(node), chosen, found);
             } else if !inspector::is_copy(node) {
-                found.push((node, at));
+                found.push((node, parent));
             }
         }
     }
     let mut found = Vec::new();
-    walk(&page.nodes, (0.0, 0.0), chosen, &mut found);
+    walk(&page.nodes, Placement::PAGE, chosen, &mut found);
     found
+}
+
+/// The bounds of a layer once it moves by a distance of the page.
+pub(crate) fn moved(page: &Page, node: &Node, dx: f64, dy: f64) -> Rect {
+    let parent = page.placement(node.id).map(|at| at.angle - node.rotation);
+    let straight = Turn::about(-parent.unwrap_or_default(), (0.0, 0.0));
+    let (dx, dy) = straight.along((dx, dy));
+    node.bounds.translated(dx, dy)
+}
+
+/// What the handles go around: a layer alone, turned as it is, or the straight
+/// rectangle around several.
+pub(crate) fn frame(page: &Page, chosen: &HashSet<NodeId>) -> Option<Placement> {
+    if let [(node, parent)] = placed(page, chosen)[..] {
+        return Some(parent.child(node));
+    }
+    let area = area(page, chosen)?;
+    Some(Placement { area, angle: 0.0 })
+}
+
+/// Whether a point is by a corner, out of the selection and of its handles, all
+/// in the same screen pixels.
+pub(crate) fn turns_at(area: Rect, x: f64, y: f64) -> bool {
+    let out = |at: f64, start: f64, size: f64| at < start - REACH || at > start + size + REACH;
+    let near = |at: f64, start: f64, size: f64| {
+        (at - start).abs().min((at - start - size).abs()) <= REACH_TURN
+    };
+    (out(x, area.x, area.width) || out(y, area.y, area.height))
+        && near(x, area.x, area.width)
+        && near(y, area.y, area.height)
+}
+
+/// How many degrees something turned `angle` turns when the pointer goes from a
+/// point to another around `center`. It stops at whole degrees, and easily at
+/// eighths of a turn; by `steps` it only stops at the marks of the dial.
+pub(crate) fn aimed(
+    angle: f64,
+    center: (f64, f64),
+    from: (f64, f64),
+    to: (f64, f64),
+    steps: bool,
+    free: bool,
+) -> f64 {
+    let toward = |(x, y): (f64, f64)| (y - center.1).atan2(x - center.0).to_degrees();
+    let wanted = angle + designer_core::turn::upright(toward(to) - toward(from));
+    let by = |step: f64| (wanted / step).round() * step;
+    let stopped = if steps {
+        by(designer_render::document::DIAL_STEP)
+    } else if free {
+        (wanted * 10.0).round() / 10.0
+    } else if (by(45.0) - wanted).abs() <= REACH_EIGHTH {
+        by(45.0)
+    } else {
+        wanted.round()
+    };
+    stopped - angle
+}
+
+/// The operations that turn the chosen layers together around a point.
+pub(crate) fn turn(
+    page: &Page,
+    chosen: &HashSet<NodeId>,
+    center: (f64, f64),
+    degrees: f64,
+) -> Vec<Operation> {
+    let turn = Turn::about(degrees, center);
+    let layers = placed(page, chosen);
+    let alone = layers.len() == 1;
+    let mut operations = Vec::new();
+    for (node, parent) in layers {
+        let rotation = designer_core::turn::upright(node.rotation + degrees);
+        // What typing would leave.
+        let rotation = (rotation * 100.0).round() / 100.0;
+        if !alone {
+            let at = parent.child(node);
+            let (bounds, _) = parent.relative(Placement {
+                area: turn.carried(at.area),
+                angle: at.angle + degrees,
+            });
+            operations.push(Operation::SetBounds {
+                page: page.id,
+                node: node.id,
+                bounds,
+            });
+        }
+        operations.push(Operation::SetRotation {
+            page: page.id,
+            node: node.id,
+            rotation,
+        });
+    }
+    operations
 }
 
 /// The rectangle around the chosen layers that can be moved or resized.
 pub(crate) fn area(page: &Page, chosen: &HashSet<NodeId>) -> Option<Rect> {
-    let rects = placed(page, chosen).into_iter().map(|(_, at)| at);
+    let rects =
+        (placed(page, chosen).into_iter()).map(|(node, parent)| parent.child(node).around());
     rects.reduce(|a, b| {
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
         let right = (a.x + a.width).max(b.x + b.width);
@@ -140,23 +238,55 @@ pub(crate) fn other_side(field: Field, before: Rect, after: Rect) -> Option<(Fie
     (old > 0.0).then(|| (field, (side * new / old * 100.0).round() / 100.0))
 }
 
-/// The operations that stretch the chosen layers as `from` becomes `to`.
+/// The operations that stretch the chosen layers as `from` becomes `to`, both
+/// before they turn as what holds the handles.
 pub(crate) fn resize(
     page: &Page,
     chosen: &HashSet<NodeId>,
-    from: Rect,
+    from: Placement,
     to: Rect,
 ) -> Vec<Operation> {
+    let (turn, angle, from) = (from.turn(), from.angle, from.area);
     let scale = |old: f64, new: f64| if old > 0.0 { new / old } else { 1.0 };
     let (across, down) = (scale(from.width, to.width), scale(from.height, to.height));
     let mut operations = Vec::new();
-    for (node, at) in placed(page, chosen) {
-        let mut bounds = node.bounds.translated(
-            to.x + (at.x - from.x) * across - at.x,
-            to.y + (at.y - from.y) * down - at.y,
-        );
-        bounds.width *= across;
-        bounds.height *= down;
+    for (node, parent) in placed(page, chosen) {
+        let place = parent.child(node);
+        // The layer as the handles see it, if it is as turned as they are.
+        let at = turn.undo().carried(place.area);
+        let own = Turn::about(place.angle - angle, (0.0, 0.0));
+        let stretch = |side: (f64, f64)| {
+            let (x, y) = own.along(side);
+            (x * across).hypot(y * down)
+        };
+        let bounds = if own.is_none() {
+            let area = Rect::new(
+                to.x + (at.x - from.x) * across,
+                to.y + (at.y - from.y) * down,
+                at.width * across,
+                at.height * down,
+            );
+            if place.angle == 0.0 && parent.angle == 0.0 {
+                area.translated(-parent.area.x, -parent.area.y)
+            } else {
+                let area = turn.carried(area);
+                parent.relative(Placement { area, ..place }).0
+            }
+        } else {
+            let (x, y) = at.center();
+            let (width, height) = (
+                at.width * stretch((1.0, 0.0)),
+                at.height * stretch((0.0, 1.0)),
+            );
+            let area = Rect::new(
+                to.x + (x - from.x) * across - width / 2.0,
+                to.y + (y - from.y) * down - height / 2.0,
+                width,
+                height,
+            );
+            let area = turn.carried(area);
+            parent.relative(Placement { area, ..place }).0
+        };
         if bounds == node.bounds {
             continue;
         }
@@ -227,27 +357,19 @@ pub(crate) struct Magnets {
 
 impl Magnets {
     pub(crate) fn new(page: &Page, chosen: &HashSet<NodeId>) -> Self {
-        let Some((first, at)) = placed(page, chosen).into_iter().next() else {
+        let Some((first, around_it)) = placed(page, chosen).into_iter().next() else {
             return Self::default();
         };
-        let origin = (at.x - first.bounds.x, at.y - first.bounds.y);
         let parent = inspector::parent_of(page, first.id);
         let beside = parent.map_or(&page.nodes[..], |parent| &parent.children[..]);
         let around = parent
             .filter(|parent| matches!(parent.kind, NodeKind::Frame { .. }))
-            .map(|parent| {
-                Rect::new(
-                    origin.0,
-                    origin.1,
-                    parent.bounds.width,
-                    parent.bounds.height,
-                )
-            });
+            .map(|_| around_it.around());
         let mut magnets = Self::default();
         let rects = beside
             .iter()
             .filter(|node| node.visible && !chosen.contains(&node.id))
-            .map(|node| node.bounds.translated(origin.0, origin.1));
+            .map(|node| around_it.child(node).around());
         for r in rects.chain(around) {
             for part in [0.0, 0.5, 1.0] {
                 magnets.across.push(Line {
@@ -457,12 +579,125 @@ mod tests {
         assert_eq!(from, Rect::new(110.0, 70.0, 250.0, 110.0));
         let mut to = from;
         to.width *= 2.0;
-        let (doc, _) = doc.transact(&resize(page, &chosen, from, to)).unwrap();
+        let around = Placement {
+            area: from,
+            angle: 0.0,
+        };
+        let (doc, _) = doc.transact(&resize(page, &chosen, around, to)).unwrap();
         let page = doc.page(PAGE).unwrap();
         let bounds = |id| page.node(NodeId(id)).unwrap().bounds;
         assert_eq!(bounds(2), Rect::new(10.0, 20.0, 80.0, 30.0));
         assert_eq!(bounds(3), Rect::new(390.0, 100.0, 120.0, 30.0));
         assert_eq!(area(page, &chosen), Some(to));
+    }
+
+    /// The same document with the frame and one of its layers turned.
+    fn askew() -> Document {
+        let turn = |node, rotation| Operation::SetRotation {
+            page: PAGE,
+            node: NodeId(node),
+            rotation,
+        };
+        document()
+            .transact(&[turn(1, 30.0), turn(2, 20.0)])
+            .unwrap()
+            .0
+    }
+
+    fn near(a: Rect, b: Rect) -> bool {
+        [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height]
+            .iter()
+            .all(|off| off.abs() < 1e-6)
+    }
+
+    #[test]
+    fn a_turned_layer_is_stretched_along_its_own_sides() {
+        let doc = askew();
+        let page = doc.page(PAGE).unwrap();
+        let chosen = set(&[2]);
+        let from = frame(page, &chosen).unwrap();
+        assert_eq!(from.angle, 50.0);
+        let mut to = from.area;
+        to.width += 60.0;
+        let corner = |place: Placement| place.turn().apply((place.area.x, place.area.y));
+        let (after, _) = doc.transact(&resize(page, &chosen, from, to)).unwrap();
+        let after = after.page(PAGE).unwrap();
+        let now = frame(after, &chosen).unwrap();
+        assert!((now.area.width - to.width).abs() < 1e-6);
+        assert!((now.area.height - to.height).abs() < 1e-6);
+        // The side that was not dragged does not move.
+        let (a, b) = (corner(from), corner(now));
+        assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn layers_move_as_far_as_the_pointer_in_a_turned_frame() {
+        let doc = askew();
+        let page = doc.page(PAGE).unwrap();
+        let node = page.node(NodeId(2)).unwrap();
+        let bounds = moved(page, node, 12.0, -7.0);
+        let before = page.placement(NodeId(2)).unwrap();
+        let step = Operation::SetBounds {
+            page: PAGE,
+            node: NodeId(2),
+            bounds,
+        };
+        let (after, _) = doc.transact(&[step]).unwrap();
+        let after = after.page(PAGE).unwrap().placement(NodeId(2)).unwrap();
+        assert!(near(after.area, before.area.translated(12.0, -7.0)));
+    }
+
+    #[test]
+    fn several_layers_turn_together_and_back() {
+        let doc = askew();
+        let page = doc.page(PAGE).unwrap();
+        let chosen = set(&[2, 3]);
+        let center = frame(page, &chosen).unwrap().area.center();
+        let (after, _) = doc.transact(&turn(page, &chosen, center, 90.0)).unwrap();
+        let turned = after.page(PAGE).unwrap();
+        let place = |page: &Page, id| page.placement(NodeId(id)).unwrap();
+        for id in [2, 3] {
+            let (a, b) = (place(page, id), place(turned, id));
+            assert!((b.angle - a.angle - 90.0).abs() < 1e-6);
+            let quarter = Turn::about(90.0, center);
+            assert!(near(b.area, quarter.carried(a.area)));
+        }
+        let (back, _) = after
+            .transact(&turn(turned, &chosen, center, -90.0))
+            .unwrap();
+        let back = back.page(PAGE).unwrap();
+        for id in [2, 3] {
+            assert!(near(place(back, id).area, place(page, id).area));
+        }
+    }
+
+    #[test]
+    fn a_turn_stops_at_whole_degrees_marks_and_eighths() {
+        let to = |degrees: f64| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            (100.0 * cos, 100.0 * sin)
+        };
+        let by = |angle, degrees, steps, free| {
+            aimed(angle, (0.0, 0.0), to(0.0), to(degrees), steps, free)
+        };
+        assert_eq!(by(0.0, 20.3, false, false), 20.0);
+        assert_eq!(by(0.0, 43.0, false, false), 45.0);
+        assert_eq!(by(0.0, 43.0, false, true), 43.0);
+        assert_eq!(by(0.0, 20.0, true, false), 15.0);
+        // The marks are those of the angle it ends with.
+        assert_eq!(by(10.0, 22.0, true, false), 20.0);
+        assert_eq!(by(0.0, -91.0, false, false), -90.0);
+    }
+
+    #[test]
+    fn a_selection_is_turned_from_outside_its_corners() {
+        let area = Rect::new(100.0, 100.0, 200.0, 80.0);
+        assert!(turns_at(area, 88.0, 88.0));
+        assert!(turns_at(area, 312.0, 190.0));
+        assert!(!turns_at(area, 100.0, 100.0));
+        assert!(!turns_at(area, 120.0, 120.0));
+        assert!(!turns_at(area, 200.0, 88.0));
+        assert!(!turns_at(area, 60.0, 60.0));
     }
 
     #[test]

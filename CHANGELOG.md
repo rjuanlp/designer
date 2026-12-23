@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Turn layers. Drag from just outside a corner: a dial shows how far, it stops at
+  whole degrees and easily at eighths of a turn. Shift goes by 15° and Ctrl by
+  tenths. Type the angle in the properties, or give a quarter turn with its two
+  buttons. Several layers turn together around their center. What is turned is
+  resized, edited and exported as it is seen.
+- The angle can be animated, also more than one turn, and changed by the states of
+  a prototype.
+- Turned layers of Figma keep their angle. Before they stayed straight, or became
+  outlines. Only mirrored and slanted ones are told as lost.
+- MCP: `set_rotation`, and `rotation` in the keys of an animation and in the changes
+  of a state.
 - GPUI is no longer part of the project, nor can it be chosen when building: the
   interface is drawn only by Designer's own engine.
 - Export a page to PDF, each frame in a sheet of its own size, in the same window as

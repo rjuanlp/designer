@@ -42,7 +42,7 @@ pub enum Overridable {
     TextStyle,
     /// Image scale mode.
     Image,
-    /// Position and size. Recorded by the importer.
+    /// Position, size and rotation. Recorded by the importer.
     Bounds,
     /// Auto layout and place in the parent's layout. Recorded by the importer.
     Layout,
@@ -203,7 +203,10 @@ fn copy_property(from: &Node, to: &mut Node, property: Overridable) {
                 t.clone_from(f);
             }
         }
-        Overridable::Bounds => to.bounds = from.bounds,
+        Overridable::Bounds => {
+            to.bounds = from.bounds;
+            to.rotation = from.rotation;
+        }
         Overridable::Layout => to.layout = from.layout,
         Overridable::Shape => to.kind.clone_from(&from.kind),
         Overridable::Children => to.children.clone_from(&from.children),

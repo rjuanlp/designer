@@ -121,6 +121,7 @@ fn non_empty_interactive_states_round_trip_without_losing_transition_data() {
         id: PrototypeStateId(1),
         name: "Hover".to_owned(),
         overrides: vec![NodeOverride {
+            rotation: None,
             node,
             bounds: Some(Rect::new(12.0, 15.0, 140.0, 42.0)),
             fill: Some(FillOverride::Clear),

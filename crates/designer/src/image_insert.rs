@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use designer_core::{ImageScaleMode, NodeId, NodeKind, Operation, Page, PageId, Rect};
+use designer_core::{ImageScaleMode, NodeId, NodeKind, Operation, Page, PageId, Placement, Rect};
 use designer_engine::images::ImportedImage;
 
 /// Images inserted together are offset by this much, in document units.
@@ -36,14 +36,17 @@ pub(crate) fn image_bounds(width: u32, height: u32, viewport: Rect, center: (f64
 }
 
 /// The frame new images go into: the selected frame, if it can be edited.
-pub(crate) fn insertion_parent(page: &Page, selection: Option<NodeId>) -> Option<(NodeId, Rect)> {
+pub(crate) fn insertion_parent(
+    page: &Page,
+    selection: Option<NodeId>,
+) -> Option<(NodeId, Placement)> {
     let id = selection?;
     let node = page.node(id)?;
     if !matches!(node.kind, NodeKind::Frame { .. }) || !crate::inspector::editable(&page.nodes, id)
     {
         return None;
     }
-    Some((id, designer_render::document::absolute_bounds(page, id)?))
+    Some((id, page.placement(id)?))
 }
 
 /// One transaction that registers every image and adds a node for each,
@@ -67,8 +70,13 @@ pub(crate) fn insert_operations(
             viewport,
             (center.0 + offset, center.1 + offset),
         );
-        if let Some((_, origin)) = parent {
-            bounds = bounds.translated(-origin.x, -origin.y);
+        if let Some((_, place)) = parent {
+            bounds = place
+                .relative(Placement {
+                    area: bounds,
+                    angle: 0.0,
+                })
+                .0;
         }
         operations.push(image.operation.clone());
         operations.push(Operation::AddNode {
@@ -155,6 +163,7 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            rotation: 0.0,
             styles: Default::default(),
             component: None,
             layout: Default::default(),

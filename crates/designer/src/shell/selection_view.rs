@@ -317,7 +317,7 @@ impl Shell {
             .map(|node| Operation::SetBounds {
                 page: page.id,
                 node: node.id,
-                bounds: node.bounds.translated(dx, dy),
+                bounds: crate::transform::moved(page, node, dx, dy),
             })
             .collect()
     }

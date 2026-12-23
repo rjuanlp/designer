@@ -4,7 +4,8 @@
 use std::{collections::BTreeMap, fmt, time::Duration};
 
 use designer_core::{
-    AssetId, Color, Document, ExportFormat, ExportOrder, ImageAsset, NodeId, NodeKind, Page, Rect,
+    AssetId, Color, Document, ExportFormat, ExportOrder, ImageAsset, NodeId, NodeKind, Page,
+    Placement, Rect,
 };
 use vello::{AaConfig, RenderParams, Renderer, RendererOptions, peniko, wgpu};
 
@@ -92,12 +93,18 @@ impl Subject {
     /// out of it, as its shadow, is left out.
     pub fn sheet(page: &Page, layer: NodeId, context: &mut RenderContext) -> Option<Self> {
         let node = page.node(layer)?;
-        let place = crate::document::absolute_bounds(page, layer)?;
+        let placement = page.placement(layer)?;
+        let place = placement.area;
         if !matches!(node.kind, NodeKind::Frame { .. }) || place.width <= 0.0 || place.height <= 0.0
         {
             return Self::new(page, Some(layer), context);
         }
         let mut sheet = Self::in_area(page, Some(layer), place, None);
+        // Paper is straight, however turned the frame is on the canvas.
+        let straight = placement.turn().undo();
+        sheet.items = (sheet.items.into_iter())
+            .map(|item| item.turned(&straight))
+            .collect();
         sheet.items.retain(|item| {
             let falls = matches!(&item.shape, Shape::BoxShadow { place, .. }
                 if *place != crate::document::ShadowPlace::Inside);
@@ -211,15 +218,24 @@ fn drawn_items(
     let clips = &mut Vec::new();
     let Some(id) = layer else {
         for node in &page.nodes {
-            collect(node, (0.0, 0.0), 1.0, background, None, clips, &mut items);
+            collect(
+                node,
+                Placement::PAGE,
+                1.0,
+                background,
+                None,
+                clips,
+                &mut items,
+            );
         }
         return Some((items, None));
     };
     let node = page.node(id)?;
-    let place = crate::document::absolute_bounds(page, id)?;
-    let origin = (place.x - node.bounds.x, place.y - node.bounds.y);
-    collect(node, origin, 1.0, background, None, clips, &mut items);
-    Some((items, Some(place)))
+    let place = page.placement(id)?;
+    let parent = place.parent_of(node);
+    collect(node, parent, 1.0, background, None, clips, &mut items);
+    // Pixels cannot follow the edges of a turned layer.
+    Some((items, (place.angle == 0.0).then_some(place.area)))
 }
 
 /// The part of the page that a page or a layer marks.
@@ -238,15 +254,41 @@ pub(crate) fn drawn_area(
 /// The part of the page an item marks. Unlike [`painted`], it is exact.
 fn inked(item: &DrawItem, context: &mut RenderContext) -> Option<Rect> {
     let Shape::Text { content, style } = &item.shape else {
-        return painted(item);
+        let plain = matches!(
+            item.shape,
+            Shape::Rectangle { .. } | Shape::Image { .. } | Shape::Ellipse | Shape::Path(_)
+        );
+        if item.turn.is_none() || !plain {
+            return painted(item);
+        }
+        // The rectangle around a turned one is larger than what is in it.
+        let line = item.stroke_width.unwrap_or(0.0) / 2.0;
+        let ink = if matches!(item.shape, Shape::Ellipse) {
+            let half = (item.bounds.width / 2.0, item.bounds.height / 2.0);
+            let (a, b) = (
+                item.turn.along((half.0, 0.0)),
+                item.turn.along((0.0, half.1)),
+            );
+            let (x, y) = item.turn.apply(item.bounds.center());
+            let (across, down) = (a.0.hypot(b.0), a.1.hypot(b.1));
+            Rect::new(x - across, y - down, across * 2.0, down * 2.0)
+        } else {
+            let path = crate::document::outline(&item.shape, item.bounds);
+            bounding(&crate::document::turned(item.turn, path))
+        };
+        return crate::effects::clipped(designer_core::effects::grown(ink, line), &item.clips);
     };
     // Letters may stick out of their box.
     let ink = crate::text::outlines(context, content, style, item.bounds)
         .filter(|path| !path.is_empty())
-        .map(|path| vello::kurbo::Shape::bounding_box(&path))
-        .map(|ink| Rect::new(ink.x0, ink.y0, ink.width(), ink.height()));
+        .map(|path| bounding(&path));
     let area = ink.map_or(item.bounds, |ink| union(ink, item.bounds));
-    crate::effects::clipped(area, &item.clips)
+    crate::effects::clipped(item.turn.around(area), &item.clips)
+}
+
+fn bounding(path: &vello::kurbo::BezPath) -> Rect {
+    let ink = vello::kurbo::Shape::bounding_box(path);
+    Rect::new(ink.x0, ink.y0, ink.width(), ink.height())
 }
 
 /// The area with whole margins around `corner`, so that the edges of a layer

@@ -115,8 +115,8 @@ impl Shell {
         if !crate::inspector::editable(&page.nodes, id) {
             return false;
         }
-        let Some(edit) = designer_render::document::absolute_bounds(page, id)
-            .and_then(|absolute| TextEdit::existing(page, id, absolute))
+        let Some(edit) =
+            (page.placement(id)).and_then(|place| TextEdit::existing(page, id, place.area))
         else {
             return false;
         };
@@ -158,12 +158,23 @@ impl Shell {
         true
     }
 
+    /// The corner of the text being typed, as if it were straight, and how it
+    /// turns.
+    fn text_place(&self, edit: &TextEdit) -> ((f64, f64), designer_core::Turn) {
+        let place = (self.selection).and_then(|id| self.current_page()?.placement(id));
+        match place.filter(|place| place.angle != 0.0) {
+            Some(place) => ((place.area.x, place.area.y), place.turn()),
+            None => (edit.origin(), designer_core::Turn::NONE),
+        }
+    }
+
     /// Caret and selection of the text being typed.
     pub(super) fn text_overlay(&self, overlay: &mut CanvasOverlay) {
         let Some(edit) = &self.text_edit else {
             return;
         };
-        let (x, y) = edit.origin();
+        let ((x, y), turn) = self.text_place(edit);
+        overlay.turn = turn;
         let width = edit.layout_width();
         let content = edit.state.text();
         let mut ctx = self.text_ctx.borrow_mut();
@@ -199,16 +210,10 @@ impl Shell {
         let Some(edit) = &self.text_edit else {
             return false;
         };
-        let (x, y) = edit.origin();
-        let shown = self
-            .selection
-            .and_then(|id| designer_render::document::absolute_bounds(self.current_page()?, id));
-        let inside = shown.is_some_and(|b| {
-            point.0 >= b.x
-                && point.1 >= b.y
-                && point.0 <= b.x + b.width
-                && point.1 <= b.y + b.height
-        });
+        let ((x, y), turn) = self.text_place(edit);
+        let shown = (self.selection).and_then(|id| self.current_page()?.placement(id));
+        let inside = shown.is_some_and(|place| place.contains(point));
+        let point = turn.undo().apply(point);
         if !inside {
             return self.finish_text_edit(Some(window), cx);
         }
@@ -405,6 +410,7 @@ impl EntityInputHandler for Shell {
         let caret = overlay
             .text_caret
             .or_else(|| overlay.text_selection.last().copied())?;
+        let caret = overlay.turn.around(caret);
         let canvas = self.canvas.borrow();
         let (x0, y0) = canvas.window_point(caret.x, caret.y)?;
         let (x1, y1) = canvas.window_point(caret.x + caret.width, caret.y + caret.height)?;

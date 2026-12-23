@@ -22,6 +22,7 @@ mod sample;
 mod structure;
 pub mod styles;
 mod text;
+pub mod turn;
 pub use components::{ComponentRole, Overridable};
 pub use effects::{Effect, EffectKind, MAX_EFFECTS};
 pub use export::{ExportFormat, ExportOrder};
@@ -55,3 +56,4 @@ pub use prototype::{
     PrototypeStateId, PrototypeTransition, PrototypeTrigger, interpolate_prototype_pages,
 };
 pub use sample::sample_document;
+pub use turn::{MAX_ROTATION, Placement, Turn};

@@ -215,6 +215,11 @@ enum Drag {
         /// Where the drag started.
         start: (f64, f64),
     },
+    /// Turning the selected layers around their center.
+    Turn {
+        /// Where the drag started.
+        start: (f64, f64),
+    },
 }
 
 /// Something that opens a project beside the ones already open.
@@ -463,7 +468,7 @@ pub struct Shell {
     /// What the drag of layers in progress lines up with.
     dragged: transform_view::Dragged,
     /// The handle of the selection under the pointer.
-    hovered_handle: Option<crate::transform::Handle>,
+    hovered_handle: Option<transform_view::Grip>,
     row_drag: Option<selection_view::RowDrag>,
     /// Layers whose content is hidden in the tree.
     folded: std::collections::HashSet<NodeId>,
@@ -1913,6 +1918,7 @@ impl Shell {
             id: state,
             name,
             overrides: vec![NodeOverride {
+                rotation: None,
                 node: node_id,
                 bounds: None,
                 fill,
@@ -2127,7 +2133,7 @@ impl Shell {
         self.find_guides(point);
         let operations = self.pointer_operations(point, false);
         let moved = |operation: &Operation| match operation {
-            Operation::SetBounds { node, .. } => Some(*node),
+            Operation::SetBounds { node, .. } | Operation::SetRotation { node, .. } => Some(*node),
             _ => None,
         };
         let base = operations.as_ref().and_then(|operations| {

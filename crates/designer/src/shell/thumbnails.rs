@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use super::*;
-use designer_core::{AssetId, ImageAsset, ImageScaleMode, LineHeight, PathSegment, TextAlign};
+use designer_core::{
+    AssetId, ImageAsset, ImageScaleMode, LineHeight, PathSegment, TextAlign, Turn,
+};
 use designer_render::document::{DrawItem, ShadowPlace, Shape, content_bounds, display_list};
 use designer_ui::{ContentMask, Corners, PathBuilder, RenderImage, TextRun, point, size};
 
@@ -147,7 +149,7 @@ impl Thumbnail {
         let mut items: Vec<DrawItem> = page
             .map(|page| designer_render::effects::plain(&display_list(page)))
             .unwrap_or_default();
-        items.retain(|item| touches(item.bounds, region));
+        items.retain(|item| touches(item.turn.around(item.bounds), region));
         if items.len() > MAX_ITEMS {
             let area = |item: &DrawItem| item.bounds.width * item.bounds.height;
             let mut areas: Vec<f64> = items.iter().map(area).collect();
@@ -234,12 +236,30 @@ impl Thumbnail {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.paint_quad(designer_ui::fill(bounds, hsla(self.background)));
             for item in &self.items {
-                let mask = item
-                    .clips
-                    .iter()
+                let mask = (item.clips.iter())
+                    .filter(|clip| clip.turn.is_none())
                     .fold(bounds, |mask, clip| mask.intersect(&place(clip.bounds)));
+                let turned: Vec<_> = (item.clips.iter())
+                    .filter(|clip| !clip.turn.is_none())
+                    .map(|clip| (clip.turn, place(clip.bounds)))
+                    .collect();
+                // From the page to here, and what turns there.
+                let matrix = |turn: Turn| {
+                    let [a, b, c, d, x, y] = turn.matrix();
+                    let x = x * scale + left - a * left - c * top;
+                    let y = y * scale + top - b * left - d * top;
+                    [a, b, c, d, x, y]
+                };
                 window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                    self.paint_item(item, place(item.bounds), scale, window, cx);
+                    cut(window, &turned, &matrix, &mut |window| {
+                        let at = place(item.bounds);
+                        if item.turn.is_none() {
+                            return self.paint_item(item, at, scale, window, cx);
+                        }
+                        window.with_matrix(matrix(item.turn), |window| {
+                            self.paint_item(item, at, scale, window, cx);
+                        });
+                    });
                 });
             }
         });
@@ -439,6 +459,26 @@ impl Thumbnail {
             }
         }
     }
+}
+
+/// Draw inside the frames that are turned, the outermost first.
+fn cut(
+    window: &mut Window,
+    clips: &[(Turn, Bounds<Pixels>)],
+    matrix: &dyn Fn(Turn) -> [f64; 6],
+    draw: &mut dyn FnMut(&mut Window),
+) {
+    let Some(((turn, bounds), rest)) = clips.split_first() else {
+        return draw(window);
+    };
+    let mask = ContentMask { bounds: *bounds };
+    window.with_matrix(matrix(*turn), |window| {
+        window.with_content_mask(Some(mask), |window| {
+            window.with_matrix(matrix(turn.undo()), |window| {
+                cut(window, rest, matrix, draw);
+            });
+        });
+    });
 }
 
 fn builder(stroke: Option<Pixels>) -> PathBuilder {

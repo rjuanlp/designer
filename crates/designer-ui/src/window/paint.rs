@@ -168,6 +168,25 @@ impl Window {
         let most = rect.width().min(rect.height()) / 2.0;
         RoundedRect::from_rect(rect, corners.radii(self.scale, most))
     }
+    /// Everything drawn inside goes through a matrix, by columns, in logical
+    /// pixels. The clips around it stay as they are. Nothing in it can be
+    /// pressed, and textures cannot be shown there.
+    pub fn with_matrix<R>(&mut self, matrix: [f64; 6], f: impl FnOnce(&mut Self) -> R) -> R {
+        let scale = f64::from(self.scale);
+        let [a, b, c, d, x, y] = matrix;
+        let place = Affine::new([a, b, c, d, x * scale, y * scale]);
+        // What is out of the window here can be in it once it is placed.
+        let far = px(1e6);
+        let all = Bounds::new(point(-far, -far), size(far * 2.0, far * 2.0));
+        let outer = std::mem::take(&mut self.scene);
+        let mask = std::mem::replace(&mut self.mask, all);
+        let clips = std::mem::take(&mut self.clips);
+        let result = f(self);
+        let inside = std::mem::replace(&mut self.scene, outer);
+        self.scene.append(&inside, Some(place));
+        (self.mask, self.clips) = (mask, clips);
+        result
+    }
     /// Everything drawn inside takes part of its opacity from here.
     pub(crate) fn with_opacity<R>(&mut self, opacity: f32, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = self.opacity;

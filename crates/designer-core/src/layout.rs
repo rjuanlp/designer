@@ -236,6 +236,26 @@ pub(crate) fn apply_constraints(node: &mut Node, old: Rect, new: Rect) {
         } else {
             (child.layout.horizontal, child.layout.vertical)
         };
+        if child.rotation != 0.0
+            && horizontal == HorizontalConstraint::Scale
+            && vertical == VerticalConstraint::Scale
+        {
+            // Its sides point somewhere else than those of the node.
+            let turn = crate::Turn::about(child.rotation, (0.0, 0.0));
+            let stretch = |side: (f64, f64)| {
+                let (x, y) = turn.along(side);
+                (x * sx).hypot(y * sy)
+            };
+            let (x, y) = b.center();
+            let (width, height) = (
+                b.width * stretch((1.0, 0.0)),
+                b.height * stretch((0.0, 1.0)),
+            );
+            *b = Rect::new(x * sx - width / 2.0, y * sy - height / 2.0, width, height);
+            let after = child.bounds;
+            apply_constraints(child, before, after);
+            continue;
+        }
         match horizontal {
             HorizontalConstraint::Left => {}
             HorizontalConstraint::Right => b.x += dw,
@@ -373,7 +393,13 @@ fn place(frame: &mut Node, auto: AutoLayout) -> bool {
     } else {
         (auto.hug_height, auto.hug_width)
     };
+    // The room a turned layer takes is that of the rectangle around it, and it
+    // cannot fill what is left, as its sides point somewhere else.
+    let slot = |n: &Node| crate::Turn::about(n.rotation, n.bounds.center()).around(n.bounds);
     let fills = |n: &Node| {
+        if n.rotation != 0.0 {
+            return (false, false);
+        }
         let (main_fill, cross_fill) = if horizontal {
             (n.layout.fill_width, n.layout.fill_height)
         } else {
@@ -397,7 +423,7 @@ fn place(frame: &mut Node, auto: AutoLayout) -> bool {
         .iter()
         .map(|&i| &frame.children[i])
         .filter(|c| hug_main || !fills(c).0)
-        .map(|c| main(&c.bounds))
+        .map(|c| main(&slot(c)))
         .sum();
     let fill_count = if hug_main {
         0
@@ -410,7 +436,7 @@ fn place(frame: &mut Node, auto: AutoLayout) -> bool {
         .iter()
         .map(|&i| &frame.children[i])
         .filter(|c| hug_cross || !fills(c).1)
-        .map(|c| cross(&c.bounds))
+        .map(|c| cross(&slot(c)))
         .fold(0.0_f64, f64::max);
     // The frame's own size on hugging axes.
     let frame_main = if hug_main {
@@ -457,12 +483,12 @@ fn place(frame: &mut Node, auto: AutoLayout) -> bool {
         let size_main = if fill_main && !hug_main {
             fill_size
         } else {
-            main(&child.bounds)
+            main(&slot(child))
         };
         let size_cross = if fill_cross && !hug_cross {
             inner_cross
         } else {
-            cross(&child.bounds)
+            cross(&slot(child))
         };
         let offset_cross = match auto.align {
             LayoutAlign::Start => 0.0,
@@ -477,9 +503,22 @@ fn place(frame: &mut Node, auto: AutoLayout) -> bool {
         } else {
             Rect::new(pos_cross, pos_main, size_cross, size_main)
         };
+        if child.rotation != 0.0 {
+            let (x, y) = child.bounds.center();
+            child.bounds = Rect::new(
+                x - old.width / 2.0,
+                y - old.height / 2.0,
+                old.width,
+                old.height,
+            );
+        }
         let new = child.bounds;
         apply_constraints(child, old, new);
         cursor += size_main + gap;
+    }
+    if (frame.bounds.width, frame.bounds.height) != (old_frame.width, old_frame.height) {
+        // It grows from its first corner, wherever that is.
+        frame.bounds = crate::turn::resized(old_frame, frame.bounds, frame.rotation);
     }
     frame.bounds != old_frame
         || frame
@@ -507,6 +546,7 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            rotation: 0.0,
             styles: Default::default(),
             component: None,
             layout: NodeLayout::default(),

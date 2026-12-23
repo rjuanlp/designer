@@ -95,6 +95,7 @@ fn animated_property(field: Field) -> Option<Property> {
         Field::Width => Property::Width,
         Field::Height => Property::Height,
         Field::Opacity => Property::Opacity,
+        Field::Rotation => Property::Rotation,
         _ => return None,
     })
 }
@@ -111,6 +112,7 @@ impl Field {
             Self::Height => strings::height(),
             Self::Radius => strings::radius(),
             Self::Opacity => strings::opacity(),
+            Self::Rotation => strings::rotation(),
             Self::Fill => strings::fill(),
             Self::Visible => strings::visible(),
             Self::Locked => strings::locked(),
@@ -625,6 +627,7 @@ impl Shell {
                     _ => bounds.height,
                 }),
                 Operation::SetOpacity { opacity, .. } => Some(*opacity),
+                Operation::SetRotation { rotation, .. } => Some(*rotation),
                 _ => None,
             })
             .ok_or(())?;
@@ -1296,6 +1299,7 @@ impl Shell {
             Field::X | Field::Y | Field::Width | Field::Height => change.bounds.is_some(),
             Field::Fill => change.fill.is_some(),
             Field::Opacity => change.opacity.is_some(),
+            Field::Rotation => change.rotation.is_some(),
             Field::Visible => change.visible.is_some(),
             _ => false,
         })
@@ -1364,6 +1368,58 @@ impl Shell {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// The angle of a layer, and two buttons that turn it on its side.
+    fn turn_row(&self, node: &Node, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let id = node.id;
+        let turn = |by: f64| {
+            let (name, icon, label) = if by < 0.0 {
+                ("turn-left", Icon::TurnLeft, strings::turn_left())
+            } else {
+                ("turn-right", Icon::TurnRight, strings::turn_right())
+            };
+            let enabled = Field::Rotation.editable_on(node);
+            command(
+                name,
+                icon,
+                label,
+                enabled,
+                palette,
+                cx.listener(move |this, _, _, cx| this.quarter_turn(id, by, cx)),
+            )
+        };
+        let (left, right) = (turn(-90.0), turn(90.0));
+        div()
+            .flex()
+            .gap(px(2.0))
+            .child(self.field_cell(node, Field::Rotation, palette, cx))
+            .child(div().flex_none().w(px(metrics::ROW_HEIGHT)))
+            .child(div().flex().flex_1().child(left).child(right))
+            .into_any_element()
+    }
+
+    /// Turn a layer on its side, with the others selected.
+    fn quarter_turn(&mut self, id: NodeId, by: f64, cx: &mut Context<Self>) {
+        let target = self.target_with(id);
+        let values: Vec<(NodeId, String)> = (target.nodes.iter())
+            .filter_map(|id| {
+                let node = self.effective_node(*id)?;
+                // A key can go around more than once; what is still, not.
+                let angle = node.rotation + by;
+                let angle = if self.showing_moment() {
+                    angle
+                } else {
+                    designer_core::turn::upright(angle)
+                };
+                Some((*id, inspector::numeric_text(Field::Rotation, angle, false)))
+            })
+            .collect();
+        let place = (target.page, target.state);
+        match self.values_operations(place, Field::Rotation, &values, false) {
+            Ok(operations) => self.apply_edit(&operations, cx),
+            Err(()) => self.status = Some(strings::invalid_property().into()),
+        }
     }
 
     /// A yes or no property.
@@ -1498,14 +1554,8 @@ impl Shell {
         let all = self.screen.edits();
         // What only makes sense for one layer.
         let one = !self.many_selected();
-        let place = [
-            Field::X,
-            Field::Y,
-            Field::Width,
-            Field::Height,
-            Field::Radius,
-            Field::Opacity,
-        ];
+        let place = [Field::X, Field::Y, Field::Width, Field::Height];
+        let look = [Field::Radius, Field::Opacity];
         let place: Vec<Field> = place
             .into_iter()
             .filter(|field| all || field.overridable())
@@ -1513,7 +1563,12 @@ impl Shell {
         let mut sections = Vec::new();
         sections.extend(self.arrange_section(palette, cx));
 
+        let look: Vec<Field> = (look.into_iter())
+            .filter(|field| all || field.overridable())
+            .collect();
         let mut rows = self.field_pairs(node, &place, palette, cx);
+        rows.push(self.turn_row(node, palette, cx));
+        rows.extend(self.field_pairs(node, &look, palette, cx));
         if all && Field::Clips.available(node) {
             rows.push(self.field_toggle(node, Field::Clips, palette, cx));
         }

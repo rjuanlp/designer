@@ -1479,3 +1479,26 @@ build before this one, with the PDF.
 
 `verify.ps1 -Gpu`, now with one engine: exit 0, 506 passed, 0 failed, 14 ignored. There are
 fewer because those of the application ran twice, and those of the bridge are gone.
+
+## 2026-12-23: layers that turn
+
+By Claude. A layer has an angle around the center of its bounds (`designer_core::turn`).
+It is saved only when it is not 0, so files without turned layers do not change.
+
+- Tests: places inside turned frames, moving, resizing, grouping, auto layout, keys, states
+  and components in the core; an export of a frame at 90 degrees compared with its picture
+  turned, and a PDF read back; import with and without `size`; several layers turned and back.
+- By hand in a release build, with simulated input in a window off the screen: turning a
+  frame with the dial, moving and resizing inside it and the frame itself, writing and
+  selecting in a turned text, moving an anchor of a turned path, two layers at once,
+  undo, two full turns in the timeline and the miniature of the start window.
+- Four real `.fig` files imported by MCP with the version before and this one. In one, six
+  vectors that turn 90 and 180 degrees give the same pixels as before, when they were
+  outlines. In another, 17 warnings of rotation are gone and only the turned layers change.
+  In a third, 13 warnings are 9, all of mirrored layers.
+
+Not tried: the cursor for turning on the screen (it was only drawn apart and its test
+passes), a prototype whose states turn a layer by hand, and the angle in a Figma JSON
+without `relativeTransform`, whose direction comes from what is known of the API.
+
+`verify.ps1 -Gpu`: exit 0, 530 passed, 0 failed, 16 ignored.

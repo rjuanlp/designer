@@ -6,7 +6,7 @@ use super::thumbnails::{Pictures, Thumbnail, framed};
 use super::*;
 use crate::text_field::view::FieldView;
 use designer_core::styles::{MAX_STYLES, preset_users};
-use designer_core::{AssetId, ColorStyle, Gradient, Look, Preset, StyleId, StyleSlot};
+use designer_core::{AssetId, ColorStyle, Gradient, Look, Placement, Preset, StyleId, StyleSlot};
 use designer_engine::preferences::{Mine, PanelKind, SavedCurve};
 use std::sync::Arc;
 
@@ -474,7 +474,11 @@ impl Shell {
         let view = view.unwrap_or(Rect::new(0.0, 0.0, 1000.0, 800.0));
         let bounds = crate::image_insert::image_bounds(image.width, image.height, view, at);
         let parent = crate::text_edit::frame_at(page, at);
-        let origin = parent.map_or((0.0, 0.0), |(_, frame, _)| (frame.x, frame.y));
+        let place = parent.map_or(Placement::PAGE, |(_, place, _)| place);
+        let (bounds, _) = place.relative(Placement {
+            area: bounds,
+            angle: 0.0,
+        });
         vec![Operation::AddNode {
             page: self.page,
             parent: parent.map(|(id, ..)| id),
@@ -484,7 +488,7 @@ impl Shell {
                 scale_mode: designer_core::ImageScaleMode::Fill,
                 corner_radius: 0.0,
             },
-            bounds: bounds.translated(-origin.0, -origin.1),
+            bounds,
             fill: None,
         }]
     }
@@ -601,21 +605,24 @@ impl Shell {
                 };
                 let page = document.page(self.page);
                 let parent = page.and_then(|page| crate::text_edit::frame_at(page, point));
-                let origin = parent.map_or((0.0, 0.0), |(_, frame, _)| (frame.x, frame.y));
-                let add = |parent, origin: (f64, f64)| Operation::AddInstance {
-                    page: self.page,
-                    parent,
-                    main: *main,
-                    x: (point.0 - size.width / 2.0 - origin.0).round(),
-                    y: (point.1 - size.height / 2.0 - origin.1).round(),
+                let place = parent.map_or(Placement::PAGE, |(_, place, _)| place);
+                let add = |parent, place: Placement| {
+                    let at = place.turn().undo().apply(point);
+                    Operation::AddInstance {
+                        page: self.page,
+                        parent,
+                        main: *main,
+                        x: (at.0 - size.width / 2.0 - place.area.x).round(),
+                        y: (at.1 - size.height / 2.0 - place.area.y).round(),
+                    }
                 };
-                let inside = vec![add(parent.map(|(id, ..)| id), origin)];
+                let inside = vec![add(parent.map(|(id, ..)| id), place)];
                 // A component cannot go inside itself or inside an instance:
                 // it goes over them then.
                 if parent.is_none() || document.transact(&inside).is_ok() {
                     inside
                 } else {
-                    vec![add(None, (0.0, 0.0))]
+                    vec![add(None, Placement::PAGE)]
                 }
             }
             Item::Image(asset) => self.image_at(asset, point),

@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use designer_core::{
     AssetId, Color, Gradient, GradientKind, ImageAsset, ImageFormat, Node, NodeId, NodeKind, Page,
-    Rect,
+    Placement, Rect,
 };
 use krilla::{
     Document, SerializeSettings,
@@ -74,7 +74,10 @@ impl Sheets {
                 loose.push(node.id);
             }
         }
-        let places = frames.iter().map(|node| (node.id, node.bounds)).collect();
+        let places = frames
+            .iter()
+            .map(|node| (node.id, Placement::PAGE.child(node).around()))
+            .collect();
         Self {
             frames: as_read(places),
             loose,
@@ -203,13 +206,23 @@ impl Writer<'_, '_> {
                 surface.pop();
             }
             for clip in &item.clips[shared..] {
-                let shape = Shape::Rectangle {
-                    corner_radius: clip.corner_radius,
-                };
-                self.clip(surface, &outline(&shape, clip.bounds), FillRule::NonZero);
+                self.clip(surface, &clip.outline(), FillRule::NonZero);
                 open.push(*clip);
             }
+            let soft = match &item.shape {
+                Shape::BoxShadow { deviation, .. } => *deviation > 0.0,
+                shape => matches!(shape, Shape::Effect { .. }),
+            };
+            // A picture of the item already has it turned.
+            if soft || item.turn.is_none() {
+                self.item(item, subject, surface)?;
+                continue;
+            }
+            let turn = item.turn.translated(self.shift.0, self.shift.1);
+            let [a, b, c, d, e, f] = turn.matrix().map(|value| value as f32);
+            surface.push_transform(&Transform::from_row(a, b, c, d, e, f));
             self.item(item, subject, surface)?;
+            surface.pop();
         }
         for _ in open {
             surface.pop();

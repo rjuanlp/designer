@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use designer_core::{ComponentRole, Node, NodeId, NodeKind, Operation, Page, Rect, SharedNode};
+use designer_core::{
+    ComponentRole, Node, NodeId, NodeKind, Operation, Page, Placement, Rect, SharedNode,
+};
 
 use crate::inspector;
 
@@ -123,26 +125,38 @@ pub(crate) fn is_backdrop(page: &Page, id: NodeId) -> bool {
     })
 }
 
+/// Whether a turned layer and a box that is over the rectangle around it really
+/// touch: neither is all to one side of the other, seen as the layer is.
+fn crosses(place: Placement, area: Rect) -> bool {
+    let (own, seen) = (place.area, place.turn().undo().around(area));
+    seen.x < own.x + own.width
+        && own.x < seen.x + seen.width
+        && seen.y < own.y + own.height
+        && own.y < seen.y + seen.height
+}
+
 /// The layers a selection box takes. A frame with layers inside is taken
 /// whole when the box covers it; otherwise the box takes what it touches
 /// inside a frame of the page, or of the frame it started in.
 pub(crate) fn in_box(page: &Page, area: Rect, start: (f64, f64)) -> Vec<NodeId> {
     fn walk(
         nodes: &[SharedNode],
-        origin: (f64, f64),
+        parent: Placement,
         top: bool,
         area: Rect,
         start: (f64, f64),
         found: &mut Vec<NodeId>,
     ) {
         for node in nodes.iter().filter(|node| node.visible && !node.locked) {
-            let b = node.bounds;
-            let (left, top_edge) = (origin.0 + b.x, origin.1 + b.y);
+            let place = parent.child(node);
+            let b = place.around();
+            let (left, top_edge) = (b.x, b.y);
             let (right, bottom) = (left + b.width, top_edge + b.height);
             let touches = left < area.x + area.width
                 && area.x < right
                 && top_edge < area.y + area.height
-                && area.y < bottom;
+                && area.y < bottom
+                && (place.angle == 0.0 || crosses(place, area));
             if !touches {
                 continue;
             }
@@ -150,20 +164,19 @@ pub(crate) fn in_box(page: &Page, area: Rect, start: (f64, f64)) -> Vec<NodeId> 
                 && area.y <= top_edge
                 && right <= area.x + area.width
                 && bottom <= area.y + area.height;
-            let holds_start =
-                (left..=right).contains(&start.0) && (top_edge..=bottom).contains(&start.1);
+            let holds_start = place.contains(start);
             let opens = matches!(node.kind, NodeKind::Frame { .. })
                 && !node.children.is_empty()
                 && (top || holds_start);
             if opens && !covered {
-                walk(&node.children, (left, top_edge), false, area, start, found);
+                walk(&node.children, place, false, area, start, found);
             } else {
                 found.push(node.id);
             }
         }
     }
     let mut found = Vec::new();
-    walk(&page.nodes, (0.0, 0.0), true, area, start, &mut found);
+    walk(&page.nodes, Placement::PAGE, true, area, start, &mut found);
     found
 }
 
@@ -371,7 +384,7 @@ pub(crate) fn put(page: &Page, chosen: &HashSet<NodeId>, place: &Place) -> Vec<O
 /// chosen layers.
 fn frames_under<'a>(
     nodes: &'a [SharedNode],
-    origin: (f64, f64),
+    parent: Placement,
     chosen: &HashSet<NodeId>,
     point: (f64, f64),
 ) -> Vec<&'a Node> {
@@ -379,13 +392,12 @@ fn frames_under<'a>(
         if !node.visible || node.locked || chosen.contains(&node.id) {
             continue;
         }
-        let b = node.bounds.translated(origin.0, origin.1);
-        let inside =
-            (b.x..=b.x + b.width).contains(&point.0) && (b.y..=b.y + b.height).contains(&point.1);
+        let place = parent.child(node);
+        let inside = place.contains(point);
         if !inside && clips(node) {
             continue;
         }
-        let mut found = frames_under(&node.children, (b.x, b.y), chosen, point);
+        let mut found = frames_under(&node.children, place, chosen, point);
         if inside && matches!(node.kind, NodeKind::Frame { .. }) {
             found.push(node);
         }
@@ -429,7 +441,7 @@ pub(crate) fn instance_of(page: &Page, id: NodeId) -> Option<NodeId> {
 /// that clips. A layer does not go into a smaller frame, nor into one that
 /// arranges its own layers.
 pub(crate) fn rehome(page: &Page, chosen: &HashSet<NodeId>, point: (f64, f64)) -> Vec<Operation> {
-    let under = frames_under(&page.nodes, (0.0, 0.0), chosen, point);
+    let under = frames_under(&page.nodes, Placement::PAGE, chosen, point);
     roots(&page.nodes, chosen)
         .into_iter()
         .filter_map(|node| {
@@ -456,7 +468,6 @@ pub(crate) fn rehome(page: &Page, chosen: &HashSet<NodeId>, point: (f64, f64)) -
 
 /// The same bounds, for layers that already are in their new frames.
 pub(crate) fn rehomed(page: &Page, bounds: &[Operation], moves: &[Operation]) -> Vec<Operation> {
-    use designer_render::document::absolute_bounds;
     let mut bounds = bounds.to_vec();
     for operation in &mut bounds {
         let Operation::SetBounds { node, bounds, .. } = operation else {
@@ -469,11 +480,11 @@ pub(crate) fn rehomed(page: &Page, bounds: &[Operation], moves: &[Operation]) ->
             _ => None,
         });
         if let Some(parent) = parent
-            && let (Some(own), Some(shown)) = (page.node(*node), absolute_bounds(page, *node))
+            && let (Some(own), Some(shown)) = (page.node(*node), page.placement(*node))
         {
-            let new = parent.and_then(|id| absolute_bounds(page, id));
-            let (x, y) = new.map_or((0.0, 0.0), |new| (new.x, new.y));
-            *bounds = bounds.translated(shown.x - own.bounds.x - x, shown.y - own.bounds.y - y);
+            let new = parent.and_then(|id| page.placement(id));
+            let seen = shown.parent_of(own).inside(*bounds, own.rotation);
+            *bounds = new.unwrap_or(Placement::PAGE).relative(seen).0;
         }
     }
     bounds

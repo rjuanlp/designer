@@ -1,6 +1,7 @@
 //! Document-space path editing, independent of the GUI.
 use designer_core::{
-    NodeId, NodeKind, Operation, Page, PathContour, PathData, PathPoint, PathSegment, Rect,
+    NodeId, NodeKind, Operation, Page, PathContour, PathData, PathPoint, PathSegment, Placement,
+    Rect,
 };
 use designer_render::document::ViewTransform;
 
@@ -313,11 +314,11 @@ impl Draft {
         page: &Page,
         node: NodeId,
         time_ms: u32,
-        origin: (f64, f64),
+        place: Placement,
     ) -> Option<Vec<Operation>> {
         let n = page.node(node)?;
         let bounds = if has_morph(page, node) {
-            n.bounds.translated(origin.0, origin.1)
+            place.area
         } else {
             self.bounds()?
         };
@@ -343,10 +344,15 @@ impl Draft {
         }
         let mut ops = Vec::new();
         if !has_morph(page, node) {
+            // What was not moved stays where it is seen.
+            let seen = Placement {
+                area: place.turn().carried(bounds),
+                angle: place.angle,
+            };
             ops.push(Operation::SetBounds {
                 page: page.id,
                 node,
-                bounds: bounds.translated(-origin.0, -origin.1),
+                bounds: place.parent_of(n).relative(seen).0,
             });
         }
         ops.push(Operation::SetPath {
@@ -370,17 +376,21 @@ impl Draft {
                     .is_some_and(|n| matches!(n.kind, NodeKind::Frame { .. }) && !n.locked)
             })
             .filter(|id| {
-                designer_render::document::absolute_bounds(page, *id).is_some_and(|b| {
-                    let p = self.anchors[0].point;
-                    p.x >= b.x && p.y >= b.y && p.x <= b.x + b.width && p.y <= b.y + b.height
-                })
+                let p = self.anchors[0].point;
+                page.placement(*id)
+                    .is_some_and(|place| place.contains((p.x, p.y)))
             });
-        if let Some(b) = parent.and_then(|id| designer_render::document::absolute_bounds(page, id))
-        {
-            bounds = bounds.translated(-b.x, -b.y);
+        let mut rotation = 0.0;
+        if let Some(place) = parent.and_then(|id| page.placement(id)) {
+            // It stays as it was drawn, however turned the frame is.
+            let drawn = Placement {
+                area: bounds,
+                angle: 0.0,
+            };
+            (bounds, rotation) = place.relative(drawn);
         }
         let kind = NodeKind::Path { path };
-        Some(vec![
+        let mut operations = vec![
             Operation::AddNode {
                 page: page.id,
                 parent,
@@ -394,7 +404,15 @@ impl Draft {
                 node: NodeId(next),
                 stroke: Some(crate::inspector::DEFAULT_STROKE),
             },
-        ])
+        ];
+        if rotation != 0.0 {
+            operations.push(Operation::SetRotation {
+                page: page.id,
+                node: NodeId(next),
+                rotation,
+            });
+        }
+        Some(operations)
     }
 }
 
@@ -490,7 +508,9 @@ mod tests {
         let bounds = page.node(id).unwrap().bounds;
         let mut moved = d.clone();
         moved.move_target(Target::Anchor(0), p(-20.0, 10.0));
-        let ops = moved.edit_operations(page, id, 500, (0.0, 0.0)).unwrap();
+        let ops = moved
+            .edit_operations(page, id, 500, page.placement(id).unwrap())
+            .unwrap();
         assert_eq!(ops.len(), 2);
         assert!(matches!(ops[0], Operation::SetBounds { .. }));
         let path = d.path(bounds).unwrap();
@@ -502,12 +522,16 @@ mod tests {
                 easing: Easing::EaseOut,
             }],
         });
-        let ops = moved.edit_operations(page, id, 500, (0.0, 0.0)).unwrap();
+        let ops = moved
+            .edit_operations(page, id, 500, page.placement(id).unwrap())
+            .unwrap();
         assert!(
             matches!(&ops[..],[Operation::SetMorphKeyframe { time_ms:500,path,easing:Easing::EaseOut,.. }] if path.start==p(0.0,0.0))
         );
         assert!(matches!(
-            &moved.edit_operations(page, id, 501, (0.0, 0.0)).unwrap()[..],
+            &moved
+                .edit_operations(page, id, 501, page.placement(id).unwrap())
+                .unwrap()[..],
             [Operation::SetPath { .. }]
         ));
         let mut session = designer_engine::Session::new(doc.clone());
@@ -560,7 +584,8 @@ mod tests {
         });
         assert!(has_morph(page, id));
         assert!(matches!(
-            &d.edit_operations(page, id, 300, (5.0, 10.0)).unwrap()[..],
+            &d.edit_operations(page, id, 300, page.placement(id).unwrap())
+                .unwrap()[..],
             [Operation::SetSequenceMorphKeyframe { time_ms: 200, .. }]
         ));
         let mut clamped = d.clone();

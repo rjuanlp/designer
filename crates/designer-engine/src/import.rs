@@ -12,7 +12,7 @@ use std::{
 
 use designer_core::{
     Color, Document, MAX_NAME_CHARS, MAX_TEXT_CHARS, ModelError, Node, NodeId, NodeKind, Page,
-    PageId, Rect, SharedNode,
+    PageId, Placement, Rect, SharedNode,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -233,7 +233,6 @@ fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, Im
         },
         added: Vec::new(),
         turn: Turn::NONE,
-        placed_by_layout: false,
     };
     let mut pages = Vec::with_capacity(source_pages.len());
     for (index, source_page) in source_pages.iter().enumerate() {
@@ -265,7 +264,7 @@ fn import_tree(root: &Value, pictures: PictureSource) -> Result<ImportResult, Im
         let nodes = match source_page.get("children") {
             Some(children) => children
                 .as_array()
-                .map(|children| context.nodes(children, (0.0, 0.0), &name))
+                .map(|children| context.nodes(children, Placement::PAGE, &name))
                 .transpose()?
                 .unwrap_or_else(|| {
                     context.warn(
@@ -341,8 +340,6 @@ struct ImportContext {
     added: Vec<(NodeId, String)>,
     /// How the layer being read is turned by the ones that hold it.
     turn: Turn,
-    /// Whether its frame has auto layout.
-    placed_by_layout: bool,
 }
 
 /// Where the pictures of a file are.
@@ -508,7 +505,7 @@ impl ImportContext {
     fn nodes(
         &mut self,
         source_nodes: &[Value],
-        parent_origin: (f64, f64),
+        parent: Placement,
         parent_path: &str,
     ) -> Result<Vec<SharedNode>, ImportError> {
         source_nodes
@@ -532,7 +529,7 @@ impl ImportContext {
                     );
                 }
                 let source_path = limited_path(parent_path, &name);
-                self.node(source, parent_origin, &source_path, source_id, name)
+                self.node(source, parent, &source_path, source_id, name)
                     .map(SharedNode::from)
             })
             .collect()
@@ -541,7 +538,7 @@ impl ImportContext {
     fn node(
         &mut self,
         source: &Value,
-        parent_origin: (f64, f64),
+        parent: Placement,
         source_path: &str,
         source_id: String,
         mut name: String,
@@ -690,42 +687,39 @@ impl ImportContext {
         if !matches!(kind_name.as_str(), "GROUP" | "BOOLEAN_OPERATION") {
             self.turn = turn;
         }
-        let mut bounds = self.bounds(source, parent_origin, source_path);
-        if own_turn != Turn::NONE && !drawn {
+        let (mut place, rest) = self.seen(source, parent, turn, source_path);
+        // What is left once it is turned: the ones that are drawn have it in
+        // their outline, and in most of the others it does not show.
+        let shows = match kind_name.as_str() {
+            "RECTANGLE" | "ELLIPSE" => pictured(source),
+            "TEXT" => true,
+            _ => pictured(source) || string(source, "layoutMode").is_some_and(|m| m != "NONE"),
+        };
+        let lost = match &rest {
+            Rest::None => false,
+            Rest::Mirror(_) => shows && !drawn,
+            Rest::Whole(_) => !drawn,
+        };
+        let rest = rest.turn();
+        if lost {
             self.warn(
                 Loss::Rotation,
                 source_path,
                 pick(
-                    "La rotación no se importa; la capa queda recta en su sitio.",
-                    "Rotation is not imported; the layer stays straight in its place.",
+                    "El reflejo o la inclinación de la capa no se importa.",
+                    "The mirroring or the slant of the layer is not imported.",
                 )
                 .to_owned(),
             );
-            // Slightly turned: its own size, centered, not that of the box
-            // around it. A layout places the box, so there it stays.
-            if let (Some(width), Some(height)) = (
-                source.get("size").and_then(|size| number(size, "x")),
-                source.get("size").and_then(|size| number(size, "y")),
-            ) && !self.placed_by_layout
-                && width >= 0.0
-                && height >= 0.0
-                && own_turn.a.abs() > std::f64::consts::FRAC_1_SQRT_2
-            {
-                bounds = Rect::new(
-                    bounds.x + (bounds.width - width) / 2.0,
-                    bounds.y + (bounds.height - height) / 2.0,
-                    width,
-                    height,
-                );
-            }
         }
+        let mut bounds = place.area;
         let picture = self.picture(source, source_path);
         let area = source
             .get("size")
             .and_then(|size| Some((number(size, "x")?, number(size, "y")?)))
             .unwrap_or((bounds.width, bounds.height));
         let (mut fill, mut gradient) =
-            self.fill(source, source_path, picture.is_some(), (area, turn));
+            self.fill(source, source_path, picture.is_some(), (area, rest));
         let mut stroke = source
             .get("strokes")
             .and_then(Value::as_array)
@@ -840,7 +834,7 @@ impl ImportContext {
         let mut kind = kind;
         let mut outlined = false;
         if drawn {
-            match self.outline(source, bounds, turn, stroke.is_some()) {
+            match self.outline(source, bounds, rest, stroke.is_some()) {
                 Some(outline) => {
                     outlined = true;
                     kind = NodeKind::Path { path: outline.path };
@@ -850,6 +844,7 @@ impl ImportContext {
                         outline.bounds.width,
                         outline.bounds.height,
                     );
+                    place.area = place.turn().carried(bounds);
                     match outline.paint {
                         OutlinePaint::Shape => {}
                         OutlinePaint::Line => (fill, gradient) = (None, None),
@@ -988,19 +983,14 @@ impl ImportContext {
                 self.styled.push((id, slot, style.to_owned()));
             }
         }
-        let outer_placed = std::mem::replace(&mut self.placed_by_layout, layout.auto.is_some());
+        let (bounds, rotation) = parent.relative(place);
+        let rotation = rounded(rotation);
         let children = match source.get("children") {
             // Already part of its outline.
             Some(_) if outlined => Vec::new(),
             Some(value) => value
                 .as_array()
-                .map(|children| {
-                    self.nodes(
-                        children,
-                        (bounds.x + parent_origin.0, bounds.y + parent_origin.1),
-                        source_path,
-                    )
-                })
+                .map(|children| self.nodes(children, place, source_path))
                 .transpose()?
                 .unwrap_or_else(|| {
                     self.warn(
@@ -1018,7 +1008,6 @@ impl ImportContext {
         };
         self.turn = outer_turn;
         self.current = outer;
-        self.placed_by_layout = outer_placed;
         let mut children = children;
         if let (Some(auto), Some(sources)) = (layout.auto, source["children"].as_array()) {
             for (child, child_source) in children.iter_mut().zip(sources) {
@@ -1046,6 +1035,7 @@ impl ImportContext {
                     opacity,
                     visible: true,
                     locked: false,
+                    rotation: 0.0,
                     layout: designer_core::NodeLayout {
                         horizontal: designer_core::HorizontalConstraint::LeftRight,
                         vertical: designer_core::VerticalConstraint::TopBottom,
@@ -1065,6 +1055,7 @@ impl ImportContext {
             name,
             kind,
             bounds,
+            rotation,
             fill,
             gradient: gradient.filter(|_| !group),
             effects,
@@ -1384,7 +1375,40 @@ impl ImportContext {
         }
     }
 
-    fn bounds(&mut self, source: &Value, parent_origin: (f64, f64), path: &str) -> Rect {
+    /// Where a layer turned by `turn` is on the page, and what a rotation
+    /// leaves out of it.
+    fn seen(
+        &mut self,
+        source: &Value,
+        parent: Placement,
+        turn: Turn,
+        path: &str,
+    ) -> (Placement, Rest) {
+        let around = self.around(source, parent, path);
+        let straight = Placement {
+            area: around,
+            angle: 0.0,
+        };
+        if turn.is_none() {
+            return (straight, Rest::None);
+        }
+        let Some((angle, mirror)) = turned(turn) else {
+            return (straight, Rest::Whole(turn));
+        };
+        let rest = mirror.map_or(Rest::None, Rest::Mirror);
+        if angle == 0.0 {
+            return (straight, rest);
+        }
+        let Some((width, height)) = own_size(source, around, angle) else {
+            return (straight, Rest::Whole(turn));
+        };
+        let (x, y) = around.center();
+        let area = Rect::new(x - width / 2.0, y - height / 2.0, width, height);
+        (Placement { area, angle }, rest)
+    }
+
+    /// The straight box around a layer, on the page.
+    fn around(&mut self, source: &Value, parent: Placement, path: &str) -> Rect {
         let absolute = source.get("absoluteBoundingBox");
         let read = |key| absolute.and_then(|bounds| number(bounds, key));
         match (read("x"), read("y"), read("width"), read("height")) {
@@ -1393,7 +1417,7 @@ impl ImportContext {
                     && width >= 0.0
                     && height >= 0.0 =>
             {
-                Rect::new(x - parent_origin.0, y - parent_origin.1, width, height)
+                Rect::new(x, y, width, height)
             }
             _ => {
                 self.warn(
@@ -1405,7 +1429,7 @@ impl ImportContext {
                     )
                     .to_owned(),
                 );
-                Rect::new(0.0, 0.0, 100.0, 100.0)
+                parent.inside(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0).area
             }
         }
     }
@@ -1650,6 +1674,93 @@ fn page_color(source: &Value) -> Color {
         (Some(r), Some(g), Some(b)) => Color::rgb(r, g, b),
         _ => Color::rgb(30, 31, 36),
     }
+}
+
+/// What a rotation leaves out of how a layer is seen.
+enum Rest {
+    None,
+    /// It is mirrored before it turns.
+    Mirror(Turn),
+    /// It is not a rotation, or its size is not known: the layer is straight.
+    Whole(Turn),
+}
+
+impl Rest {
+    fn turn(self) -> Turn {
+        match self {
+            Self::None => Turn::NONE,
+            Self::Mirror(turn) | Self::Whole(turn) => turn,
+        }
+    }
+}
+
+/// Degrees without the noise of the numbers of a matrix.
+fn rounded(degrees: f64) -> f64 {
+    // Adding zero takes the sign off a negative one.
+    (degrees * 1e4).round() / 1e4 + 0.0
+}
+
+/// The rotation of a matrix, in degrees, and how it is mirrored before that.
+/// Nothing if it also slants or resizes.
+fn turned(turn: Turn) -> Option<(f64, Option<Turn>)> {
+    let Turn { a, b, c, d } = turn;
+    let off = [a.hypot(b) - 1.0, c.hypot(d) - 1.0, a * c + b * d];
+    if off.iter().any(|off| off.abs() > 5e-3) {
+        return None;
+    }
+    let angle = b.atan2(a).to_degrees();
+    if a * d - b * c > 0.0 {
+        return Some((rounded(angle), None));
+    }
+    // Upside down, or the other way around and half a turn: the one that
+    // turns less.
+    let mirror = |a, d| {
+        Some(Turn {
+            a,
+            b: 0.0,
+            c: 0.0,
+            d,
+        })
+    };
+    Some(if angle.abs() <= 90.0 {
+        (rounded(angle), mirror(1.0, -1.0))
+    } else {
+        let angle = designer_core::turn::upright(angle + 180.0);
+        (rounded(angle), mirror(-1.0, 1.0))
+    })
+}
+
+/// What a layer measures before it turns, from the file or else from the
+/// straight box around it. Near an eighth of a turn the box does not say.
+fn own_size(source: &Value, around: Rect, angle: f64) -> Option<(f64, f64)> {
+    let size = &source["size"];
+    if let (Some(width), Some(height)) = (number(size, "x"), number(size, "y")) {
+        return (width >= 0.0 && height >= 0.0).then_some((width, height));
+    }
+    let (width, height) = (around.width, around.height);
+    if source["type"].as_str() == Some("LINE") {
+        return Some((width.hypot(height), 0.0));
+    }
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (sin, cos) = (sin.abs(), cos.abs());
+    let apart = cos * cos - sin * sin;
+    if apart.abs() < 0.05 {
+        return None;
+    }
+    let own = (
+        (width * cos - height * sin) / apart,
+        (height * cos - width * sin) / apart,
+    );
+    (own.0 > -0.01 && own.1 > -0.01).then_some((own.0.max(0.0), own.1.max(0.0)))
+}
+
+/// Whether a layer is filled with a picture.
+fn pictured(source: &Value) -> bool {
+    source["fills"].as_array().is_some_and(|paints| {
+        (paints.iter()).any(|paint| {
+            paint["type"].as_str() == Some("IMAGE") && paint["visible"].as_bool() != Some(false)
+        })
+    })
 }
 
 /// How a layer is turned inside its frame.
@@ -2149,7 +2260,8 @@ impl Links<'_> {
                 let (a, b) = (node.bounds, original.bounds);
                 differs(
                     Overridable::Bounds,
-                    far(a.width, b.width)
+                    far(node.rotation, original.rotation)
+                        || far(a.width, b.width)
                         || far(a.height, b.height)
                         || (!placed && (far(a.x, b.x) || far(a.y, b.y))),
                 );
@@ -2216,7 +2328,7 @@ mod tests {
         let mut root: Value = serde_json::from_str(SOURCE).unwrap();
         root["name"] = serde_json::json!("Shop");
         let node = &mut root["document"]["children"][0]["children"][0];
-        node["rotation"] = serde_json::json!(0.5);
+        node["relativeTransform"] = serde_json::json!([[1, 0.5, 0], [0, 1, 0]]);
         node["interactions"] = serde_json::json!([{"trigger": {"type": "ON_CLICK"}}]);
         let result = import_figma_json(root.to_string().as_bytes()).unwrap();
         assert_eq!(result.document.name, "Shop");
@@ -2381,6 +2493,66 @@ mod tests {
         );
     }
 
+    /// Import a turned frame with another one that is turned inside it.
+    fn turned_card(with_size: bool) -> ImportResult {
+        let page = Placement::PAGE;
+        let card = page.inside(Rect::new(100.0, 50.0, 200.0, 80.0), 20.0);
+        let label = card.inside(Rect::new(10.0, 12.0, 90.0, 30.0), 10.0);
+        let source = |id: &str, place: Placement, own: f64| {
+            let around = place.around();
+            let mut layer = serde_json::json!({
+                "id": id, "type": "FRAME", "name": id, "rotation": own.to_radians(),
+                "absoluteBoundingBox": {"x": around.x, "y": around.y,
+                    "width": around.width, "height": around.height},
+            });
+            if with_size {
+                layer["size"] = serde_json::json!({"x": place.area.width, "y": place.area.height});
+            }
+            layer
+        };
+        let mut root = source("1:1", card, 20.0);
+        root["children"] = serde_json::json!([source("1:2", label, 10.0)]);
+        let file = serde_json::json!({"document": {"children": [
+            {"id": "0:1", "type": "CANVAS", "name": "Page", "children": [root]}]}});
+        import_figma_json(file.to_string().as_bytes()).expect("valid import")
+    }
+
+    #[test]
+    fn turned_layers_keep_their_angle_size_and_place() {
+        for with_size in [true, false] {
+            let result = turned_card(with_size);
+            assert!(result.report.warnings.is_empty(), "{:?}", result.report);
+            let card = &result.document.pages[0].nodes[0];
+            let label = &card.children[0];
+            assert_eq!((card.rotation, label.rotation), (20.0, 10.0));
+            for (found, wanted) in [
+                (card.bounds, Rect::new(100.0, 50.0, 200.0, 80.0)),
+                (label.bounds, Rect::new(10.0, 12.0, 90.0, 30.0)),
+            ] {
+                let off = [
+                    found.x - wanted.x,
+                    found.y - wanted.y,
+                    found.width - wanted.width,
+                    found.height - wanted.height,
+                ];
+                assert!(off.iter().all(|off| off.abs() < 1e-3), "{found:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mirrored_layer_is_not_taken_for_a_turned_one() {
+        let turn = |a, b, c, d| turned(Turn { a, b, c, d });
+        assert!(matches!(turn(-1.0, 0.0, 0.0, 1.0), Some((0.0, Some(_)))));
+        assert!(matches!(turn(1.0, 0.0, 0.0, -1.0), Some((0.0, Some(_)))));
+        assert!(matches!(turn(-1.0, 0.0, 0.0, -1.0), Some((180.0, None))));
+        assert!(matches!(turn(0.0, 1.0, -1.0, 0.0), Some((90.0, None))));
+        assert!(turn(1.0, 0.0, 0.5, 1.0).is_none());
+        // Turned an eighth, the box around a layer does not say its size.
+        let around = Rect::new(0.0, 0.0, 50.0, 50.0);
+        assert!(own_size(&Value::Null, around, 45.0).is_none());
+    }
+
     #[test]
     fn lossy_text_style_and_out_of_range_values_are_reported() {
         let mut root = serde_json::from_str::<Value>(SOURCE).expect("valid fixture");
@@ -2418,7 +2590,7 @@ mod tests {
         for expected in [
             "nombre se acortó",
             "texto se acortó",
-            "rotación no",
+            "inclinación",
             "opacidad se limitó",
             "grosor válido",
             "componentes incompletos",
@@ -2507,7 +2679,6 @@ mod tests {
             pictures: Pictures::default(),
             added: Vec::new(),
             turn: Turn::NONE,
-            placed_by_layout: false,
         };
         for index in 0..MAX_WARNINGS + 3 {
             context.warn(Loss::Data, "page/node", format!("warning {index}"));

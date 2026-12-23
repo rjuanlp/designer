@@ -5,7 +5,7 @@
 //! paste them too.
 
 use super::*;
-use designer_core::ComponentRole;
+use designer_core::{ComponentRole, Placement};
 use designer_ui::ClipboardItem;
 use serde_json::{Value, json};
 
@@ -141,13 +141,14 @@ fn paste_operations(
         .any(|(.., node)| matches!(node.kind, NodeKind::Frame { .. }));
     let parent = crate::text_edit::frame_at(page, middle)
         .filter(|(id, ..)| !frames && page.node(*id).is_some_and(is_open));
-    let origin = parent.map_or((0.0, 0.0), |(_, at, _)| (at.x, at.y));
+    let place = parent.map_or(Placement::PAGE, |(_, place, _)| place);
     for ((.., mut node), at) in nodes.into_iter().zip(places) {
         if !same {
             unlink(&mut node);
         }
-        node.bounds.x = at.0 + dx - origin.0;
-        node.bounds.y = at.1 + dy - origin.1;
+        let area = node.bounds;
+        let area = Rect::new(at.0 + dx, at.1 + dy, area.width, area.height);
+        (node.bounds, _) = place.relative(Placement { area, angle: 0.0 });
         operations.push(Operation::InsertNode {
             page: page.id,
             parent: parent.map(|(id, ..)| id),
@@ -162,8 +163,8 @@ fn copied(document: &Document, page: &Page, nodes: &[&Node], here: &str) -> (Str
     let names: Vec<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
     let places: Vec<(f64, f64)> = nodes
         .iter()
-        .filter_map(|node| designer_render::document::absolute_bounds(page, node.id))
-        .map(|at| (at.x, at.y))
+        .filter_map(|node| page.placement(node.id))
+        .map(|at| (at.area.x, at.area.y))
         .collect();
     let layers: Vec<Operation> = nodes
         .iter()

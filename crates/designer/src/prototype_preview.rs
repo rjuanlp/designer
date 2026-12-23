@@ -200,6 +200,7 @@ mod tests {
             id: PrototypeStateId(1),
             name: "Hover".into(),
             overrides: vec![NodeOverride {
+                rotation: None,
                 node: NodeId(1),
                 bounds: Some(Rect::new(0.0, 0.0, 20.0, 10.0)),
                 fill: Some(FillOverride::Set(Color::rgb(120, 10, 10))),
@@ -211,6 +212,7 @@ mod tests {
             id: PrototypeStateId(2),
             name: "Pressed".into(),
             overrides: vec![NodeOverride {
+                rotation: None,
                 node: NodeId(1),
                 bounds: Some(Rect::new(0.0, 0.0, 30.0, 10.0)),
                 fill: None,
@@ -260,6 +262,7 @@ mod tests {
                 opacity: 1.0,
                 visible: true,
                 locked: false,
+                rotation: 0.0,
                 styles: Default::default(),
                 component: None,
                 layout: Default::default(),

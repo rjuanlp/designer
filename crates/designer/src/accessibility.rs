@@ -926,6 +926,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                             | Field::Height
                             | Field::Fill
                             | Field::Opacity
+                            | Field::Rotation
                     )
                 {
                     let id = A11Y_RESET_BASE + field as u64;

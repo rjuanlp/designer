@@ -5,8 +5,8 @@
 //! left out before their contents are copied. A layer is left out only when
 //! nothing it could paint is in view: in doubt it is drawn.
 use designer_core::{
-    EffectKind, LineHeight, Node, NodeKind, Page, PathData, PathSegment, Rect, TextSizing,
-    TextStyle, effects::grown,
+    EffectKind, LineHeight, Node, NodeKind, Page, PathData, PathSegment, Placement, Rect,
+    TextSizing, TextStyle, effects::grown,
 };
 
 use crate::{
@@ -53,7 +53,15 @@ pub fn visible_items(page: &Page, view: ViewTransform, size: (u32, u32)) -> Vec<
 /// Add the items of a layer of the page, or only those that `seen` shows.
 fn add(page: &Page, node: &Node, seen: Option<Rect>, items: &mut Vec<DrawItem>) {
     let base = Some(page.background);
-    collect(node, (0.0, 0.0), 1.0, base, seen, &mut Vec::new(), items);
+    collect(
+        node,
+        Placement::PAGE,
+        1.0,
+        base,
+        seen,
+        &mut Vec::new(),
+        items,
+    );
 }
 
 /// Leave out some of the items from `start` on.
@@ -102,6 +110,7 @@ fn shows(item: &DrawItem, seen: Rect) -> bool {
     if painted(item).is_some_and(|area| common(area, seen).is_some()) {
         return true;
     }
+    let seen = item.turn.undo().around(seen);
     match &item.shape {
         Shape::Text { content, style } => {
             common(text_reach(content, style, item.bounds), seen).is_some()

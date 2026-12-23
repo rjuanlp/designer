@@ -8,7 +8,9 @@
 //! pixels it needs.
 use std::sync::Arc;
 
-use designer_core::{Color, Effect, EffectKind, Node, NodeKind, Rect, effects::grown};
+use designer_core::{
+    Color, Effect, EffectKind, Node, NodeKind, Placement, Rect, Turn, effects::grown,
+};
 use vello::{AaConfig, RenderParams, Renderer, peniko, wgpu};
 
 use crate::document::{
@@ -107,17 +109,17 @@ pub(crate) fn painted(item: &DrawItem) -> Option<Rect> {
             place: ShadowPlace::Inside,
             caster,
             ..
-        } => return clipped(*caster, &item.clips),
+        } => return clipped(item.turn.around(*caster), &item.clips),
         Shape::BoxShadow { deviation, .. } => deviation * 3.0,
         _ => item.stroke_width.unwrap_or(0.0) / 2.0,
     };
-    clipped(grown(item.bounds, extra), &item.clips)
+    clipped(item.turn.around(grown(item.bounds, extra)), &item.clips)
 }
 
 pub(crate) fn clipped(area: Rect, clips: &[Clip]) -> Option<Rect> {
     clips
         .iter()
-        .try_fold(area, |area, clip| common(area, clip.bounds))
+        .try_fold(area, |area, clip| common(area, clip.around()))
 }
 
 pub(crate) fn common(a: Rect, b: Rect) -> Option<Rect> {
@@ -152,13 +154,14 @@ fn depth(items: &[DrawItem]) -> usize {
 pub(crate) struct Effects<'a> {
     node: &'a Node,
     bounds: Rect,
+    turn: Turn,
     opacity: f64,
     /// The corner radius and opacity of a node that is a painted box.
     solid: Option<(f64, f64)>,
 }
 
 impl<'a> Effects<'a> {
-    pub(crate) fn new(node: &'a Node, bounds: Rect, opacity: f64) -> Self {
+    pub(crate) fn new(node: &'a Node, bounds: Rect, turn: Turn, opacity: f64) -> Self {
         let radius = match node.kind {
             NodeKind::Frame { corner_radius, .. } | NodeKind::Rectangle { corner_radius } => {
                 Some(corner_radius.min(bounds.width.min(bounds.height) / 2.0))
@@ -180,6 +183,7 @@ impl<'a> Effects<'a> {
         Self {
             node,
             bounds,
+            turn,
             opacity,
             solid: radius.and_then(|radius| Some((radius, paint()?))),
         }
@@ -197,6 +201,7 @@ impl<'a> Effects<'a> {
             clips: clips.to_vec(),
             node: self.node.id,
             bounds,
+            turn: self.turn,
             shape,
             fill,
             gradient: None,
@@ -231,10 +236,11 @@ impl<'a> Effects<'a> {
         node.effects.retain(|effect| keep(effect.kind));
         node.opacity = 1.0;
         node.visible = true;
+        node.rotation = 0.0;
         node.bounds = Rect::new(0.0, 0.0, node.bounds.width, node.bounds.height);
         let mut items = Vec::new();
         let clips = &mut Vec::new();
-        collect(&node, (0.0, 0.0), 1.0, None, None, clips, &mut items);
+        collect(&node, Placement::PAGE, 1.0, None, None, clips, &mut items);
         let area = items.iter().filter_map(painted).reduce(union)?;
         Some((items, area))
     }
@@ -342,13 +348,15 @@ impl<'a> Effects<'a> {
             return None;
         }
         let seen = grown(b, blur.deviation() * 3.0);
+        // The picture is straight, and turns with the layer.
+        let (shown, straight) = (self.turn.around(seen), self.turn.undo());
         let items: Vec<DrawItem> = below
             .iter()
-            .filter(|item| painted(item).is_some_and(|area| common(area, seen).is_some()))
+            .filter(|item| painted(item).is_some_and(|area| common(area, shown).is_some()))
             .filter(|item| {
                 !matches!(&item.shape, Shape::Effect { picture, .. } if picture.depth >= MAX_DEPTH)
             })
-            .map(|item| item.translated(-b.x, -b.y))
+            .map(|item| item.clone().turned(&straight).translated(-b.x, -b.y))
             .collect();
         let picture = Picture {
             depth: depth(&items) + 1,
@@ -454,7 +462,7 @@ pub fn plain(items: &[DrawItem]) -> Vec<DrawItem> {
         );
         let opacity = f64::from(item.fill.a) / 255.0;
         result.extend(plain(&picture.items).into_iter().map(|inner| {
-            let mut inner = inner.translated(x, y);
+            let mut inner = inner.translated(x, y).turned(&item.turn);
             inner.clips.splice(0..0, item.clips.iter().copied());
             inner.fill = faded(inner.fill, opacity);
             inner.gradient = inner
@@ -718,7 +726,7 @@ impl EffectPainter {
             let Shape::Effect { picture, .. } = &item.shape else {
                 continue;
             };
-            if clipped(item.bounds, &item.clips)
+            if clipped(item.turn.around(item.bounds), &item.clips)
                 .and_then(|area| common(area, seen))
                 .is_none()
             {

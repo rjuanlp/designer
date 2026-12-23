@@ -138,6 +138,10 @@ pub enum Icon {
     Link,
     /// Width and height on their own.
     Unlink,
+    /// A quarter turn to the left.
+    TurnLeft,
+    /// A quarter turn to the right.
+    TurnRight,
     /// Align text to the left.
     AlignLeft,
     /// Center text.
@@ -256,7 +260,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 121] = [
+    pub const ALL: [Self; 123] = [
         Self::Tiles,
         Self::Interface,
         Self::Palette,
@@ -318,6 +322,8 @@ impl Icon {
         Self::FontCatalog,
         Self::Link,
         Self::Unlink,
+        Self::TurnLeft,
+        Self::TurnRight,
         Self::AlignLeft,
         Self::AlignCenter,
         Self::AlignRight,
@@ -768,6 +774,14 @@ impl Icon {
             Self::Unlink => (
                 "icons/unlink.svg",
                 r#"<path d="M5.5 4.5H5a3.5 3.5 0 0 0 0 7h.5M10.5 4.5h.5a3.5 3.5 0 0 1 0 7h-.5"/>"#,
+            ),
+            Self::TurnLeft => (
+                "icons/turn-left.svg",
+                r#"<path d="M3.1 6.2a5.2 5.2 0 1 1-.3 2.6M2.8 3v3.4h3.4"/>"#,
+            ),
+            Self::TurnRight => (
+                "icons/turn-right.svg",
+                r#"<path d="M12.9 6.2a5.2 5.2 0 1 0 .3 2.6M13.2 3v3.4H9.8"/>"#,
             ),
             Self::AlignLeft => (
                 "icons/align-left.svg",

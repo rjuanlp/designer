@@ -319,10 +319,14 @@ impl Affine {
         )
     }
 
-    /// Whether straight sides stop being so. Flips and quarter turns do not.
-    fn is_turned(self) -> bool {
-        let small = |value: f64| value.abs() < 5e-3;
-        !(small(self.b) && small(self.c) || small(self.a) && small(self.d))
+    /// Whether it does more than move, turn and mirror.
+    fn is_slanted(self) -> bool {
+        let off = [
+            self.a.hypot(self.b) - 1.0,
+            self.c.hypot(self.d) - 1.0,
+            self.a * self.c + self.b * self.d,
+        ];
+        off.iter().any(|off| off.abs() > 5e-3)
     }
 
     /// This one applied after `inner`.
@@ -751,10 +755,10 @@ impl Builder<'_> {
         let own = Affine::read(node.get("transform").unwrap_or(&Value::Null));
         let absolute = place.absolute.after(own);
         let in_frame = place.group.after(own);
-        // A shape that is not straight is kept as the outline it has: the
-        // layers here have no rotation.
-        let turned = matches!(kind, "RECTANGLE" | "ROUNDED_RECTANGLE" | "ELLIPSE")
-            && absolute.is_turned()
+        // A slanted shape is kept as the outline it has: the layers here only
+        // turn.
+        let slanted = matches!(kind, "RECTANGLE" | "ROUNDED_RECTANGLE" | "ELLIPSE")
+            && absolute.is_slanted()
             && !array(node.get("fillGeometry")).is_empty()
             && !array(node.get("fillPaints")).iter().any(|paint| {
                 paint["type"].as_str() == Some("IMAGE") && paint["visible"].as_bool() != Some(false)
@@ -764,7 +768,7 @@ impl Builder<'_> {
             "FRAME" if set("isStateGroup") => "COMPONENT_SET",
             "FRAME" if set("resizeToFit") => "GROUP",
             "ELLIPSE" if partial => "VECTOR",
-            _ if turned => "VECTOR",
+            _ if slanted => "VECTOR",
             "ROUNDED_RECTANGLE" => "RECTANGLE",
             other => other,
         }

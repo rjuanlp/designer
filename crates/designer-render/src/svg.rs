@@ -8,7 +8,8 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use designer_core::{
-    Color, Gradient, GradientKind, ImageFormat, Node, NodeId, NodeKind, Page, Rect, effects::grown,
+    Color, Gradient, GradientKind, ImageFormat, Node, NodeId, NodeKind, Page, Rect, Turn,
+    effects::grown,
 };
 use vello::kurbo::{Affine, BezPath, PathEl};
 
@@ -250,13 +251,23 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn clip(&mut self, shape: &Shape, bounds: Rect) -> String {
+    fn clip(&mut self, shape: &Shape, bounds: Rect, turn: Turn) -> String {
         let rule = match shape_rule(shape) {
             vello::peniko::Fill::EvenOdd => " clip-rule=\"evenodd\"",
             vello::peniko::Fill::NonZero => "",
         };
         let shape = self.shape(shape, bounds);
-        self.define(format!("<clipPath {{}}>{shape}{rule}/></clipPath>"))
+        let turn = self.turn(turn);
+        self.define(format!("<clipPath {{}}>{shape}{rule}{turn}/></clipPath>"))
+    }
+
+    /// The attribute that turns an element, if it is turned.
+    fn turn(&self, turn: Turn) -> String {
+        if turn.is_none() {
+            return String::new();
+        }
+        let turn = turn.translated(self.shift.0, self.shift.1);
+        format!(" transform=\"{}\"", matrix(crate::document::affine(turn)))
     }
 
     /// A filter over an area of the page.
@@ -322,13 +333,20 @@ impl<'a> Writer<'a> {
                         let shape = Shape::Rectangle {
                             corner_radius: clip.corner_radius,
                         };
-                        let clip = self.clip(&shape, clip.bounds);
+                        let clip = self.clip(&shape, clip.bounds, clip.turn);
                         let _ = writeln!(self.body, "<g clip-path=\"url(#{clip})\">");
                     }
                 }
             }
             open = wanted;
+            if item.turn.is_none() {
+                self.item(item, named);
+                continue;
+            }
+            let turn = self.turn(item.turn);
+            let _ = writeln!(self.body, "<g{turn}>");
             self.item(item, named);
+            self.body.push_str("</g>\n");
         }
         for _ in open {
             self.body.push_str("</g>\n");
@@ -357,7 +375,7 @@ impl<'a> Writer<'a> {
             Shape::Image {
                 asset, scale_mode, ..
             } => {
-                let clip = self.clip(&item.shape, item.bounds);
+                let clip = self.clip(&item.shape, item.bounds, Turn::NONE);
                 let Some(found) = self.assets.get(asset) else {
                     return;
                 };
@@ -580,7 +598,7 @@ impl<'a> Writer<'a> {
         let around = grown(item.bounds, reach + 1.0);
         if *place == ShadowPlace::Inside {
             // Everything but the light that comes through the opening.
-            let clip = self.clip(&box_shape, *caster);
+            let clip = self.clip(&box_shape, *caster, Turn::NONE);
             let outside = grown(crate::effects::union(*caster, item.bounds), reach + 1.0);
             let mut dark = outline(&Shape::Rectangle { corner_radius: 0.0 }, outside);
             if item.bounds.width > 0.0 && item.bounds.height > 0.0 {
@@ -673,7 +691,7 @@ impl<'a> Writer<'a> {
                 Some(self.filter(everything, &steps))
             }
         };
-        let clip = within.map(|(shape, bounds)| self.clip(shape, *bounds));
+        let clip = within.map(|(shape, bounds)| self.clip(shape, *bounds, Turn::NONE));
         let clip = clip.map_or(String::new(), |clip| format!(" clip-path=\"url(#{clip})\""));
         let filter = filter.map_or(String::new(), |name| format!(" filter=\"url(#{name})\""));
         let _ = writeln!(self.body, "<g{clip}{}><g{filter}>", opacity(item.fill.a));

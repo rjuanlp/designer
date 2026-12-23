@@ -52,7 +52,7 @@ impl Item<'_> {
         (dx != 0.0 || dy != 0.0).then(|| Operation::SetBounds {
             page: page.id,
             node: self.node.id,
-            bounds: self.node.bounds.translated(dx, dy),
+            bounds: crate::transform::moved(page, self.node, dx, dy),
         })
     }
 }

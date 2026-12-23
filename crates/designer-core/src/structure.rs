@@ -7,8 +7,8 @@
 use std::collections::HashSet;
 
 use crate::{
-    CommandError, ComponentRole, Document, MAX_PAGES, Node, NodeId, NodeKind, Page, PageId, Rect,
-    components,
+    CommandError, ComponentRole, Document, MAX_PAGES, Node, NodeId, NodeKind, Page, PageId,
+    Placement, Rect, Turn, components,
     model::{SharedNode, SharedPage},
 };
 
@@ -31,11 +31,9 @@ fn containers(nodes: &[SharedNode], id: NodeId) -> Option<Vec<&Node>> {
     walk(nodes, id, &mut path).then_some(path)
 }
 
-/// Page position of what is inside these containers.
-fn origin(containers: &[&Node]) -> (f64, f64) {
-    containers.iter().fold((0.0, 0.0), |(x, y), node| {
-        (x + node.bounds.x, y + node.bounds.y)
-    })
+/// Where on the page the innermost of these containers is.
+fn origin(containers: &[&Node]) -> Placement {
+    (containers.iter()).fold(Placement::PAGE, |place, node| place.child(node))
 }
 
 /// The smallest rectangle around some others.
@@ -75,6 +73,20 @@ fn shift(page: &mut Page, id: NodeId, dx: f64, dy: f64) {
     page.prototype.shift_node(id, dx, dy);
 }
 
+/// Turn a node with everything that states how turned it is.
+fn turn(page: &mut Page, id: NodeId, degrees: f64) {
+    if let Some(node) = page.node_mut(id) {
+        node.rotation += degrees;
+    }
+    page.animation.turn_node(id, degrees);
+    page.prototype.turn_node(id, degrees);
+}
+
+/// The straight rectangle around a node, turned or not, in its container.
+fn around(node: &Node) -> Rect {
+    Turn::about(node.rotation, node.bounds.center()).around(node.bounds)
+}
+
 /// The main components that the instances in a tree follow.
 fn followed(node: &Node, mains: &mut HashSet<NodeId>) {
     if let Some(ComponentRole::Instance { main, .. }) = &node.component {
@@ -95,7 +107,7 @@ pub(crate) fn move_node(
     let from = containers(&page.nodes, id).ok_or(CommandError::UnknownNode(id))?;
     let old_parent = from.last().map(|node| node.id);
     let old = origin(&from);
-    let mut new = (0.0, 0.0);
+    let mut new = Placement::PAGE;
     if let Some(parent) = parent {
         let mut path = containers(&page.nodes, parent).ok_or(CommandError::UnknownNode(parent))?;
         path.extend(page.node(parent));
@@ -133,7 +145,13 @@ pub(crate) fn move_node(
     let list = siblings(page, parent)?;
     list.insert(index.unwrap_or(usize::MAX).min(list.len()), node);
     if old_parent != parent {
-        shift(page, id, old.0 - new.0, old.1 - new.1);
+        let node = page.node(id).ok_or(CommandError::UnknownNode(id))?;
+        let (was, rotation) = (node.bounds, node.rotation);
+        let (bounds, turned) = new.relative(old.child(node));
+        shift(page, id, bounds.x - was.x, bounds.y - was.y);
+        if old.angle != new.angle {
+            turn(page, id, turned - rotation);
+        }
     }
     Ok(())
 }
@@ -179,7 +197,8 @@ pub(crate) fn group(
     let to = origin(&place);
     let area = union(members.iter().filter_map(|id| {
         let from = origin(&containers(&page.nodes, *id)?);
-        Some(page.node(*id)?.bounds.translated(from.0, from.1))
+        let (bounds, rotation) = to.relative(from.child(page.node(*id)?));
+        Some(Turn::about(rotation, bounds.center()).around(bounds))
     }))
     .ok_or(CommandError::UnknownNode(top))?;
     let list = siblings(page, parent)?;
@@ -193,7 +212,7 @@ pub(crate) fn group(
             id,
             name: name.to_owned(),
             kind: NodeKind::Group,
-            bounds: area.translated(-to.0, -to.1),
+            bounds: area,
             fill: None,
             stroke: None,
             gradient: None,
@@ -201,6 +220,7 @@ pub(crate) fn group(
             opacity: 1.0,
             visible: true,
             locked: false,
+            rotation: 0.0,
             styles: Default::default(),
             layout: Default::default(),
             component: None,
@@ -273,11 +293,9 @@ pub(crate) fn fit_groups(page: &mut Page, base: Option<&Page>) -> bool {
                 && node.bounds.height == before.bounds.height
                 && (fitted
                     || node.children.len() != before.children.len()
-                    || node
-                        .children
-                        .iter()
-                        .zip(&before.children)
-                        .any(|(a, b)| a.id != b.id || a.bounds != b.bounds))
+                    || node.children.iter().zip(&before.children).any(|(a, b)| {
+                        a.id != b.id || a.bounds != b.bounds || a.rotation != b.rotation
+                    }))
             {
                 found.push(node.id);
             }
@@ -293,10 +311,14 @@ pub(crate) fn fit_groups(page: &mut Page, base: Option<&Page>) -> bool {
         let Some(group) = page.node(id) else {
             continue;
         };
-        let Some(area) = union(group.children.iter().map(|child| child.bounds)) else {
+        let Some(area) = union(group.children.iter().map(|child| around(child))) else {
             continue;
         };
         let bounds = group.bounds;
+        // What it holds stays where it is, although the center it turns
+        // around is another one.
+        let fitted =
+            crate::turn::resized(bounds, area.translated(bounds.x, bounds.y), group.rotation);
         if (area.x, area.y) == (0.0, 0.0)
             && (area.width, area.height) == (bounds.width, bounds.height)
         {
@@ -306,7 +328,7 @@ pub(crate) fn fit_groups(page: &mut Page, base: Option<&Page>) -> bool {
         for child in children {
             shift(page, child, -area.x, -area.y);
         }
-        shift(page, id, area.x, area.y);
+        shift(page, id, fitted.x - bounds.x, fitted.y - bounds.y);
         if let Some(group) = page.node_mut(id) {
             group.bounds.width = area.width;
             group.bounds.height = area.height;

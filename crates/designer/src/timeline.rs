@@ -93,6 +93,7 @@ pub(crate) fn value(node: &Node, property: Property) -> f64 {
         Property::Width => node.bounds.width,
         Property::Height => node.bounds.height,
         Property::Opacity => node.opacity,
+        Property::Rotation => node.rotation,
     }
 }
 

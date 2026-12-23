@@ -801,6 +801,8 @@ impl From<CursorStyle> for winit::window::CursorIcon {
             CursorStyle::ResizeUpDown => Self::NsResize,
             CursorStyle::ResizeUpLeftDownRight => Self::NwseResize,
             CursorStyle::ResizeUpRightDownLeft => Self::NeswResize,
+            // Until there is a picture of it.
+            CursorStyle::Turn(_) => Self::Crosshair,
         }
     }
 }

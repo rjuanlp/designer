@@ -119,6 +119,8 @@ const PATIENCE: u32 = 10;
 
 /// A window with what draws it.
 struct Host {
+    /// The cursors over what can be turned.
+    turns: Vec<winit::window::CustomCursor>,
     native: Arc<winit::window::Window>,
     /// Nothing while it cannot be made again after it was lost.
     gpu: Option<Gpu>,
@@ -234,6 +236,7 @@ impl Host {
             shared.root = Some(build(shared, app));
         }
         let mut host = Self {
+            turns: crate::turn_cursor::all(event_loop, scale),
             native,
             gpu: Some(gpu),
             card,
@@ -320,8 +323,15 @@ impl Host {
     }
 
     fn show_cursor(&self, window: &Window) {
+        let style = window.cursor();
+        if let crate::CursorStyle::Turn(step) = style
+            && let Some(picture) = self.turns.get(usize::from(step))
+        {
+            self.native.set_cursor(picture.clone());
+            return;
+        }
         self.native
-            .set_cursor(winit::window::CursorIcon::from(window.cursor()));
+            .set_cursor(winit::window::CursorIcon::from(style));
     }
 
     /// Do what was left for later, and ask for a frame if anything changed.

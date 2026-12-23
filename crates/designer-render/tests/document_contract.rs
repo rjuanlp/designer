@@ -24,6 +24,7 @@ fn page_scene(
 fn clip(bounds: Rect) -> designer_render::document::Clip {
     designer_render::document::Clip {
         bounds,
+        turn: Default::default(),
         corner_radius: 0.0,
     }
 }
@@ -89,6 +90,7 @@ fn node(id: u64, kind: NodeKind, bounds: Rect, children: Vec<SharedNode>) -> Sha
         opacity: 1.0,
         visible: true,
         locked: false,
+        rotation: 0.0,
         styles: Default::default(),
         component: None,
         layout: Default::default(),

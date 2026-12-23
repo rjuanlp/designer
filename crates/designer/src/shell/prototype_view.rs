@@ -43,6 +43,17 @@ fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
         .collect();
         list.push((Field::X, moved.join(", ")));
     }
+    if let Some(rotation) = change.rotation {
+        list.push((
+            Field::Rotation,
+            format!(
+                "{} {} → {}",
+                strings::rotation(),
+                strings::degrees(node.rotation),
+                strings::degrees(rotation)
+            ),
+        ));
+    }
     if let Some(opacity) = change.opacity {
         list.push((
             Field::Opacity,
@@ -518,12 +529,14 @@ impl Shell {
                     match field {
                         Field::Fill => change.fill = None,
                         Field::Opacity => change.opacity = None,
+                        Field::Rotation => change.rotation = None,
                         Field::Visible => change.visible = None,
                         _ => change.bounds = None,
                     }
                 }
                 state.overrides.retain(|change| {
                     change.bounds.is_some()
+                        || change.rotation.is_some()
                         || change.fill.is_some()
                         || change.opacity.is_some()
                         || change.visible.is_some()
@@ -544,6 +557,7 @@ mod tests {
         node.bounds = Rect::new(948.0, 0.0, 300.0, 600.0);
         node.opacity = 1.0;
         let change = NodeOverride {
+            rotation: None,
             node: node.id,
             bounds: Some(Rect::new(590.0, 0.0, 300.0, 600.0)),
             fill: Some(FillOverride::Set(Color::rgb(255, 0, 16))),

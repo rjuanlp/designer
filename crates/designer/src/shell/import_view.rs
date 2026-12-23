@@ -1508,7 +1508,7 @@ mod tests {
     fn losses_are_grouped_and_know_where_their_layers_are() {
         let turned = |id: &str, x: f64| {
             serde_json::json!({
-                "id": id, "type": "RECTANGLE", "name": id, "rotation": 0.5,
+                "id": id, "type": "RECTANGLE", "name": id, "relativeTransform": [[1, 0.5, 0], [0, 1, 0]],
                 "absoluteBoundingBox": {"x": x, "y": 0, "width": 10, "height": 10},
             })
         };

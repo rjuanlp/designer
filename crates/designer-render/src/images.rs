@@ -77,10 +77,12 @@ impl Default for ImageCache {
 struct Placed {
     /// Its size in its own pixels.
     size: (u32, u32),
-    /// The whole picture, in target pixels.
+    /// The whole picture, in target pixels, before it turns.
     area: kurbo::Rect,
     /// The part in view.
     seen: kurbo::Rect,
+    /// Turns it in target pixels.
+    spin: Affine,
 }
 
 impl Placed {
@@ -99,24 +101,36 @@ impl Placed {
         };
         let size = (asset.width, asset.height);
         let area = on_target(placement(item.bounds, size.0, size.1, mode));
+        let straight = item.turn.undo();
+        let whole = {
+            let (left, top) = view.to_page(0.0, 0.0);
+            let (right, bottom) = view.to_page(f64::from(target.0), f64::from(target.1));
+            Rect::new(left, top, right - left, bottom - top)
+        };
+        let spin = if item.turn.is_none() {
+            Affine::IDENTITY
+        } else {
+            view.affine() * crate::document::affine(item.turn) * view.affine().inverse()
+        };
         let seen = item
             .clips
             .iter()
             .fold(area.intersect(on_target(item.bounds)), |seen, clip| {
-                seen.intersect(on_target(clip.bounds))
+                let turn = straight.after(&clip.turn);
+                seen.intersect(on_target(turn.around(clip.bounds)))
             })
-            .intersect(kurbo::Rect::new(
-                0.0,
-                0.0,
-                f64::from(target.0),
-                f64::from(target.1),
-            ));
+            .intersect(on_target(straight.around(whole)));
         let shows = size.0 > 0
             && size.1 > 0
             && seen.width() > 0.0
             && seen.height() > 0.0
             && area.is_finite();
-        shows.then_some(Self { size, area, seen })
+        shows.then_some(Self {
+            size,
+            area,
+            seen,
+            spin,
+        })
     }
 
     /// The smallest level with a pixel for each one of the target.
@@ -268,7 +282,7 @@ impl ImageCache {
             Found::Reading => {
                 let waiting = Color::from_rgba8(128, 128, 128, 48);
                 let fill = Fill::NonZero;
-                scene.fill(fill, Affine::IDENTITY, waiting, None, &placed.seen);
+                scene.fill(fill, placed.spin, waiting, None, &placed.seen);
                 return true;
             }
             Found::Level(at, level) => (at, level),
@@ -293,12 +307,18 @@ impl ImageCache {
                 continue;
             };
             let [left, top, right, bottom] = block.area;
-            let shown = kurbo::Rect::new(
+            let mut shown = kurbo::Rect::new(
                 edge(area.x0, left, width, across, area.x1),
                 edge(area.y0, top, height, down, area.y1),
                 edge(area.x0, right, width, across, area.x1),
                 edge(area.y0, bottom, height, down, area.y1),
             );
+            if placed.spin != Affine::IDENTITY {
+                // There are no whole pixels between turned blocks: the next
+                // ones go over the soft edges of this one.
+                shown.x1 = (shown.x1 + 1.0).min(area.x1);
+                shown.y1 = (shown.y1 + 1.0).min(area.y1);
+            }
             if shown.width() <= 0.0 || shown.height() <= 0.0 {
                 continue;
             }
@@ -308,7 +328,7 @@ impl ImageCache {
             )) * Affine::scale_non_uniform(across, down);
             scene.fill(
                 Fill::NonZero,
-                Affine::IDENTITY,
+                placed.spin,
                 &ImageBrush::new(block.image.clone()),
                 Some(place),
                 &shown,
@@ -430,6 +450,7 @@ mod tests {
     fn each_zoom_takes_the_blocks_it_needs() {
         let placed = |scale: f64| Placed {
             size: (6000, 4000),
+            spin: Affine::IDENTITY,
             area: kurbo::Rect::new(0.0, 0.0, 6000.0 * scale, 4000.0 * scale),
             seen: kurbo::Rect::new(0.0, 0.0, 6000.0 * scale, 4000.0 * scale)
                 .intersect(kurbo::Rect::new(0.0, 0.0, 1200.0, 800.0)),

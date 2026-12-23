@@ -307,10 +307,13 @@ impl Session {
                             (style.sizing == TextSizing::AutoHeight).then_some(node.bounds.width);
                         let (w, h) = measurer.measure(content, style, max_width);
                         if w.is_finite() && h.is_finite() {
+                            let (was, rotation) = (node.bounds, node.rotation);
                             if style.sizing == TextSizing::AutoWidth {
                                 node.bounds.width = w;
                             }
                             node.bounds.height = h;
+                            // It grows from its first corner, turned or not.
+                            node.bounds = designer_core::turn::resized(was, node.bounds, rotation);
                         }
                     }
                 }

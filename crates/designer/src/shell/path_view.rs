@@ -1,15 +1,16 @@
 //! Canvas path interaction wiring.
 use super::*;
 use crate::path_edit::{Draft, Target};
-use designer_core::PathPoint;
-use designer_render::document::{CanvasOverlay, ViewTransform, absolute_bounds};
+use designer_core::{PathPoint, Placement};
+use designer_render::document::{CanvasOverlay, ViewTransform};
 
 pub(super) struct Editing {
     node: NodeId,
     draft: Draft,
     selected: Option<usize>,
     drag: Option<(Target, Draft)>,
-    origin: (f64, f64),
+    /// Where the layer was: the points are as if it were straight.
+    place: Placement,
 }
 impl Shell {
     /// Leave path edit mode, dropping its status hint if it is still shown.
@@ -51,15 +52,15 @@ impl Shell {
         };
         let path = crate::path_edit::morph_key(page, node.id, self.animation.time_ms)
             .map_or(path, |(_, k)| &k.path);
-        let Some(bounds) = absolute_bounds(page, node.id) else {
+        let Some(place) = page.placement(node.id) else {
             return;
         };
         self.path_edit = Some(Editing {
             node: node.id,
-            draft: Draft::from_path(path, bounds),
+            draft: Draft::from_path(path, place.area),
             selected: None,
             drag: None,
-            origin: (bounds.x - node.bounds.x, bounds.y - node.bounds.y),
+            place,
         });
         self.drag = None;
         self.status = Some(strings::path_hint().into());
@@ -145,7 +146,7 @@ impl Shell {
             edit.draft.anchors.remove(i);
             if let Some(ops) =
                 edit.draft
-                    .edit_operations(page, edit.node, self.animation.time_ms, edit.origin)
+                    .edit_operations(page, edit.node, self.animation.time_ms, edit.place)
                 && let Err(e) = self.session.apply(&ops)
             {
                 self.status = Some(strings::change_failed(&e).into());
@@ -179,7 +180,8 @@ impl Shell {
                 offset_x: 0.0,
                 offset_y: 0.0,
             };
-            if let Some(target) = edit.draft.hit((point.0 * zoom, point.1 * zoom), view) {
+            let own = edit.place.turn().undo().apply(point);
+            if let Some(target) = edit.draft.hit((own.0 * zoom, own.1 * zoom), view) {
                 edit.selected = Some(match target {
                     Target::Anchor(i) | Target::In(i) | Target::Out(i) => i,
                 });
@@ -237,12 +239,12 @@ impl Shell {
             return false;
         };
         edit.draft = original.clone();
-        edit.draft.move_target(*target, p);
+        let (x, y) = edit.place.turn().undo().apply(point);
+        edit.draft.move_target(*target, PathPoint { x, y });
         if let Some(page) = self.session.document().page(self.page)
             && crate::path_edit::has_morph(page, edit.node)
-            && let Some(bounds) = absolute_bounds(page, edit.node)
         {
-            edit.draft.clamp(bounds);
+            edit.draft.clamp(edit.place.area);
         }
         self.preview = self
             .session
@@ -250,7 +252,7 @@ impl Shell {
             .page(self.page)
             .and_then(|page| {
                 edit.draft
-                    .edit_operations(page, edit.node, self.animation.time_ms, edit.origin)
+                    .edit_operations(page, edit.node, self.animation.time_ms, edit.place)
             })
             .and_then(|ops| self.session.document().transact(&ops).ok())
             .map(|(d, _)| d);
@@ -272,7 +274,7 @@ impl Shell {
         if edit.draft != original
             && let Some(ops) = self.session.document().page(self.page).and_then(|page| {
                 edit.draft
-                    .edit_operations(page, edit.node, self.animation.time_ms, edit.origin)
+                    .edit_operations(page, edit.node, self.animation.time_ms, edit.place)
             })
             && let Err(e) = self.session.apply(&ops)
         {
@@ -290,7 +292,8 @@ impl Shell {
     }
     pub(super) fn show_path_edit(&self, page: &mut Page) {
         if let Some(edit) = &self.path_edit
-            && let Some(bounds) = absolute_bounds(page, edit.node)
+            && let Some(shown) = page.placement(edit.node)
+            && let bounds = edit.place.turn().undo().carried(shown.area)
             && let Some(path) = edit.draft.path(bounds)
             && let Some(node) = page.node_mut(edit.node)
         {
@@ -307,6 +310,9 @@ impl Shell {
         } else {
             self.path_edit.as_ref().map(|e| &e.draft)
         };
+        if let Some(edit) = self.path_edit.as_ref().filter(|_| self.tool != Tool::Pen) {
+            overlay.turn = edit.place.turn();
+        }
         if let Some(draft) = draft {
             overlay.anchors = draft
                 .anchors

@@ -2,7 +2,8 @@
 //! transaction it commits.
 
 use designer_core::{
-    Color, Document, NodeId, NodeKind, Operation, Page, PageId, Rect, TextSizing, TextStyle,
+    Color, Document, NodeId, NodeKind, Operation, Page, PageId, Placement, Rect, TextSizing,
+    TextStyle,
 };
 
 use crate::text_field::EditState;
@@ -35,7 +36,7 @@ impl TextEdit {
     pub(crate) fn new_text(
         point: (f64, f64),
         width: Option<f64>,
-        parent: Option<(NodeId, Rect, Option<Color>)>,
+        parent: Option<(NodeId, Placement, Option<Color>)>,
     ) -> Self {
         let style = TextStyle {
             sizing: if width.is_some() {
@@ -45,7 +46,10 @@ impl TextEdit {
             },
             ..TextStyle::default()
         };
-        let parent_origin = parent.map_or((0.0, 0.0), |(_, b, _)| (b.x, b.y));
+        let place = parent.map_or(Placement::PAGE, |(_, place, _)| place);
+        // In a turned frame it is as turned as the rest.
+        let point = place.turn().undo().apply(point);
+        let parent_origin = (place.area.x, place.area.y);
         let height = style.size * 1.3;
         Self {
             node: None,
@@ -199,22 +203,22 @@ impl TextEdit {
 }
 
 /// The innermost visible, unlocked frame under a page point: its id,
-/// page bounds and fill. New text goes inside it.
-pub(crate) fn frame_at(page: &Page, point: (f64, f64)) -> Option<(NodeId, Rect, Option<Color>)> {
+/// place and fill. New text goes inside it.
+pub(crate) fn frame_at(
+    page: &Page,
+    point: (f64, f64),
+) -> Option<(NodeId, Placement, Option<Color>)> {
     fn find(
         nodes: &[designer_core::SharedNode],
-        origin: (f64, f64),
+        parent: Placement,
         point: (f64, f64),
-    ) -> Option<(NodeId, Rect, Option<Color>)> {
+    ) -> Option<(NodeId, Placement, Option<Color>)> {
         nodes.iter().rev().find_map(|node| {
             if !node.visible || node.locked {
                 return None;
             }
-            let b = node.bounds.translated(origin.0, origin.1);
-            let inside = point.0 >= b.x
-                && point.1 >= b.y
-                && point.0 <= b.x + b.width
-                && point.1 <= b.y + b.height;
+            let place = parent.child(node);
+            let inside = place.contains(point);
             let clips = matches!(
                 node.kind,
                 NodeKind::Frame {
@@ -225,13 +229,13 @@ pub(crate) fn frame_at(page: &Page, point: (f64, f64)) -> Option<(NodeId, Rect, 
             if clips && !inside {
                 return None;
             }
-            find(&node.children, (b.x, b.y), point).or_else(|| {
+            find(&node.children, place, point).or_else(|| {
                 (inside && matches!(node.kind, NodeKind::Frame { .. }))
-                    .then_some((node.id, b, node.fill))
+                    .then_some((node.id, place, node.fill))
             })
         })
     }
-    find(&page.nodes, (0.0, 0.0), point)
+    find(&page.nodes, Placement::PAGE, point)
 }
 
 /// Layer name for a new text: its first line, shortened.
@@ -302,7 +306,7 @@ mod tests {
             .find(|n| matches!(n.kind, NodeKind::Frame { .. }) && !n.locked && n.visible)
             .expect("the sample has a frame");
         let inside = (frame.bounds.x + 1.0, frame.bounds.y + 1.0);
-        let (_, bounds, _) = frame_at(page, inside).unwrap();
+        let bounds = frame_at(page, inside).unwrap().1.area;
         assert!(bounds.x <= inside.0 && bounds.y <= inside.1);
         let edit = TextEdit::new_text(inside, None, frame_at(page, inside));
         assert_eq!(edit.origin().0.round(), inside.0.round());

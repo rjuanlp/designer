@@ -761,6 +761,7 @@ impl Shell {
                 &[Property::Width, Property::Height][..],
                 86.0,
             ),
+            (strings::rotation(), &[Property::Rotation][..], 62.0),
             (strings::opacity(), &[Property::Opacity][..], 96.0),
         ];
         let keys = (keys.into_iter().enumerate())

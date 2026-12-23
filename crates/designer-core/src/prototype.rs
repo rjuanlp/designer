@@ -65,6 +65,9 @@ pub struct NodeOverride {
     /// Replacement visibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
+    /// Replacement rotation, in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
 }
 
 /// A named prototype state.
@@ -186,6 +189,9 @@ impl Prototype {
                 if change.bounds.is_some_and(|bounds| !bounds.is_valid())
                     || change.opacity.is_some_and(|opacity| {
                         !opacity.is_finite() || !(0.0..=1.0).contains(&opacity)
+                    })
+                    || change.rotation.is_some_and(|rotation| {
+                        !rotation.is_finite() || rotation.abs() > crate::MAX_ROTATION
                     })
                 {
                     return Err(format!(
@@ -315,6 +321,17 @@ impl Prototype {
         }
     }
 
+    /// Turn a node by some degrees in every state that turns it.
+    pub(crate) fn turn_node(&mut self, node: NodeId, degrees: f64) {
+        for change in (self.states.iter_mut()).flat_map(|state| &mut state.overrides) {
+            if change.node == node
+                && let Some(rotation) = &mut change.rotation
+            {
+                *rotation += degrees;
+            }
+        }
+    }
+
     /// Point every reference at the node that replaces its own.
     pub(crate) fn rename_nodes(&mut self, ids: &std::collections::HashMap<NodeId, NodeId>) {
         let overrides = self
@@ -334,6 +351,7 @@ fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {
         return false;
     }
     target.bounds = interpolate_rect(target.bounds, source.bounds, progress);
+    target.rotation = interpolate(target.rotation, source.rotation, progress);
     // A layer that appears or disappears fades instead of popping at the end.
     if target.visible != source.visible && progress > 0.0 && progress < 1.0 {
         let shown = |node: &Node| if node.visible { node.opacity } else { 0.0 };
@@ -394,6 +412,9 @@ fn apply_overrides(nodes: &mut [SharedNode], changes: &mut HashMap<NodeId, &Node
 fn apply_override(node: &mut Node, change: &NodeOverride) {
     if let Some(bounds) = change.bounds {
         node.bounds = bounds;
+    }
+    if let Some(rotation) = change.rotation {
+        node.rotation = rotation;
     }
     if change.fill.is_some() {
         node.gradient = None;
@@ -474,6 +495,7 @@ mod tests {
             id: PrototypeStateId(1),
             name: "Hover".to_owned(),
             overrides: vec![NodeOverride {
+                rotation: None,
                 node: NodeId(1),
                 bounds: Some(Rect::new(20.0, 10.0, 100.0, 80.0)),
                 fill: Some(FillOverride::Set(Color::rgb(200, 100, 50))),
@@ -505,6 +527,7 @@ mod tests {
                 opacity: 1.0,
                 visible: true,
                 locked: false,
+                rotation: 0.0,
                 styles: Default::default(),
                 component: None,
                 layout: Default::default(),
@@ -590,6 +613,7 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            rotation: 0.0,
             styles: Default::default(),
             component: None,
             layout: Default::default(),

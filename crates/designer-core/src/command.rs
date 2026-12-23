@@ -409,6 +409,15 @@ pub enum Operation {
         /// New bounds relative to the parent's origin.
         bounds: Rect,
     },
+    /// Turn a node, with all that it holds, around the center of its bounds.
+    SetRotation {
+        /// Target page.
+        page: PageId,
+        /// Target node.
+        node: NodeId,
+        /// Degrees, clockwise.
+        rotation: f64,
+    },
     /// Rename a node.
     SetName {
         /// Target page.
@@ -659,7 +668,7 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 55] = [
+    pub const NAMES: [&'static str; 56] = [
         "add_color_style",
         "add_preset",
         "update_preset",
@@ -694,6 +703,7 @@ impl Operation {
         "duplicate_node",
         "delete_node",
         "set_bounds",
+        "set_rotation",
         "set_name",
         "set_fill",
         "set_gradient",
@@ -1289,6 +1299,7 @@ impl Document {
                     opacity: 1.0,
                     visible: true,
                     locked: false,
+                    rotation: 0.0,
                     styles: Default::default(),
                     component: None,
                     layout: Default::default(),
@@ -1349,6 +1360,14 @@ impl Document {
                 target.bounds = *bounds;
                 // Children follow their constraints when the size changes.
                 crate::layout::apply_constraints(target, old, *bounds);
+                affected.push(*node);
+            }
+            Operation::SetRotation {
+                page,
+                node,
+                rotation,
+            } => {
+                self.node_mut(*page, *node)?.rotation = *rotation;
                 affected.push(*node);
             }
             Operation::SetLayout { page, node, layout } => {
@@ -1996,6 +2015,7 @@ impl Document {
                     opacity: source.opacity,
                     visible: true,
                     locked: false,
+                    rotation: 0.0,
                     styles: Default::default(),
                     layout: crate::NodeLayout {
                         auto: source.layout.auto,
@@ -2130,6 +2150,7 @@ impl Document {
                             opacity: 1.0,
                             visible: true,
                             locked: false,
+                            rotation: 0.0,
                             styles: Default::default(),
                             layout: crate::NodeLayout {
                                 auto: Some(crate::AutoLayout {
@@ -2247,8 +2268,8 @@ impl Document {
 
     /// Move nodes of a draft made by [`Self::transact`] to other places,
     /// without the work of a transaction. Only for showing a drag: it does
-    /// nothing and returns false unless each operation just moves a node, or
-    /// resizes one that holds nothing, and
+    /// nothing and returns false unless each operation just moves or turns a node,
+    /// or resizes one that holds nothing, and
     /// that no layout, group or component depends on, so the result is what
     /// the transaction would give.
     pub fn shift(&mut self, operations: &[Operation]) -> bool {
@@ -2264,6 +2285,17 @@ impl Document {
             })
         }
         let shifts = operations.iter().all(|operation| {
+            if let Operation::SetRotation {
+                page,
+                node,
+                rotation,
+            } = operation
+            {
+                let node = (self.page(*page)).and_then(|page| free(&page.nodes, *node));
+                return node.is_some_and(|node| !node.locked && node.component.is_none())
+                    && rotation.is_finite()
+                    && rotation.abs() <= crate::MAX_ROTATION;
+            }
             let Operation::SetBounds { page, node, bounds } = operation else {
                 return false;
             };
@@ -2285,6 +2317,15 @@ impl Document {
                 && let Ok(node) = self.node_mut(*page, *node)
             {
                 node.bounds = *bounds;
+            }
+            if let Operation::SetRotation {
+                page,
+                node,
+                rotation,
+            } = operation
+                && let Ok(node) = self.node_mut(*page, *node)
+            {
+                node.rotation = *rotation;
             }
         }
         true
@@ -2361,6 +2402,7 @@ impl Operation {
         "set_gradient",
         "set_effects",
         "insert_node",
+        "set_rotation",
     ];
     /// Serialized discriminator; exhaustive so new variants require capability updates.
     pub fn discriminator(&self) -> &'static str {
@@ -2406,6 +2448,7 @@ impl Operation {
             Self::AddNode { .. } => Self::DISCRIMINATORS[0],
             Self::DeleteNode { .. } => Self::DISCRIMINATORS[1],
             Self::SetBounds { .. } => Self::DISCRIMINATORS[2],
+            Self::SetRotation { .. } => "set_rotation",
             Self::SetName { .. } => Self::DISCRIMINATORS[3],
             Self::SetFill { .. } => Self::DISCRIMINATORS[4],
             Self::SetGradient { .. } => "set_gradient",
@@ -2898,6 +2941,7 @@ mod tests {
                     id: PrototypeStateId(1),
                     name: "Hover".into(),
                     overrides: vec![NodeOverride {
+                        rotation: None,
                         node: NodeId(1),
                         bounds: None,
                         fill: Some(FillOverride::Set(Color::rgb(10, 20, 30))),
@@ -2944,6 +2988,7 @@ mod tests {
                     id: PrototypeStateId(1),
                     name: "Missing".into(),
                     overrides: vec![NodeOverride {
+                        rotation: None,
                         node: NodeId(999),
                         bounds: None,
                         fill: None,
@@ -3201,6 +3246,11 @@ mod tests {
                 page: PAGE,
                 node: NodeId(1),
                 bounds: Rect::new(1.0, 2.0, 3.0, 4.0),
+            },
+            Operation::SetRotation {
+                page: PAGE,
+                node: NodeId(1),
+                rotation: 30.0,
             },
             Operation::SetName {
                 page: PAGE,

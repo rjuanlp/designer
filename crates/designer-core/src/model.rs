@@ -448,6 +448,10 @@ pub struct Node {
     pub kind: NodeKind,
     /// Bounds relative to the parent's origin.
     pub bounds: Rect,
+    /// Degrees it is turned around the center of its bounds, clockwise, with
+    /// all that it holds.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: f64,
     /// Fill, if the node paints one.
     pub fill: Option<Color>,
     /// Gradient painted instead of the fill, which then holds its first color.
@@ -805,6 +809,8 @@ impl Node {
             _ => true,
         };
         let opacity_valid = self.opacity.is_finite() && (0.0..=1.0).contains(&self.opacity);
+        let rotation_valid =
+            self.rotation.is_finite() && self.rotation.abs() <= crate::MAX_ROTATION;
         let layout_valid = self.layout.is_valid_for(&self.kind);
         let absolute_bounds = self.bounds.translated(parent_origin.0, parent_origin.1);
         if !self.bounds.is_valid()
@@ -812,6 +818,7 @@ impl Node {
             || !radius_valid
             || !kind_valid
             || !opacity_valid
+            || !rotation_valid
             || !layout_valid
         {
             return Err(ModelError::InvalidGeometry(self.id));
@@ -1202,6 +1209,7 @@ mod tests {
             opacity: 1.0,
             visible: true,
             locked: false,
+            rotation: 0.0,
             styles: Default::default(),
             component: None,
             layout: Default::default(),
