@@ -1643,3 +1643,38 @@ Decided here, because neither says it, to be asked to the owner:
 Not tried: a real screen reader, a real mouse, and a second screen of another scale.
 
 `verify.ps1 -Gpu`: exit 0, 554 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: panels and tree, step 5: saved arrangements
+
+By Claude, from the screen `Guardar disposiciones` of page 1, drawn at its size, and the
+end of page 3. `shell/arrangements_view.rs`; what is kept is in the preferences
+(`kept_arrangements`), up to 24.
+
+- Tests: everything at the right in the three modes, one kept designing used in the other
+  two, when two arrangements are the same, names that are not repeated, a damaged entry that
+  does not lose the others, and small drawings that stay inside and show each group.
+- By hand, simulated input, dark and light, Spanish and English, at hand, clear and in a
+  window 700 px wide: a layout changed by hand, kept, with another name, chosen again from
+  another mode, deleted; at the right; back to the original and undone; and everything still
+  there after closing and opening.
+
+Differences with the drawing:
+
+- The small drawings come from the real arrangements, so the pages are lower than drawn.
+- The two buttons are dimmed when they would do nothing: the current one is already kept, or
+  it is the original.
+
+Decided here, to be asked to the owner:
+
+- Choosing «A mano», «Despejado» or «Foco» gives its original panels, also if they had been
+  changed, because the guide says that choosing changes the arrangement and that one press
+  gives back a tidy window. The notice to undo it comes out only when what was there is not
+  one of the list. The cards of the settings change the interface and keep its panels.
+- One kept in a mode has in another one what it needs there: states for pages,
+  interactions for properties, and the timeline in its place.
+- Which tab was shown does not count to say which arrangement is the current one.
+
+Not tried: a real screen reader. The card has no nodes of its own in the accessibility tree,
+nor had the one before; the same choice of interface has them in the settings.
+
+`verify.ps1 -Gpu`: exit 0, 561 passed, 0 failed, 16 ignored.

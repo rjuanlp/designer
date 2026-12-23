@@ -17,6 +17,9 @@
   with the keyboard. Each mode keeps its own arrangement.
 - The pages, the layers, the properties, the timeline, the states and the interactions can
   be closed, and opened again from the menu of panels where they were.
+- Choose an arrangement from its button of the header: at hand, at the right, clear or
+  focus, each with a drawing of what it does. Save your own ones, give them a name, and
+  use them in any mode. Another button goes back to the original. A notice lets you undo it.
 - The curve editor is a panel too, in a tab beside the timeline.
 - Turn layers. Drag from just outside a corner: a dial shows how far, it stops at
   whole degrees and easily at eighths of a turn. Shift goes by 15° and Ctrl by

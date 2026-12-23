@@ -752,6 +752,7 @@ impl Shell {
             self.status = Some(strings::preferences_save_failed(&error).into());
         } else {
             self.pieces.inside.mine = preferences.mine;
+            self.shelf.kept = preferences.kept_arrangements.0;
             self.desktop.look_changed();
         }
         cx.notify();

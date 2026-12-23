@@ -42,7 +42,7 @@ What works today:
   the order you want; and animations as MP4 (Windows only), GIF, APNG or single
   PNG frames.
 - **Interface:** three modes (design, animate, prototype); three arrangements
-  (at hand, clear and focus); panels you move, join in tabs and resize, a quick wheel and a bar beside the
+  (at hand, clear and focus); panels you move, join in tabs and resize, in arrangements you can save; a quick wheel and a bar beside the
   selection; and eighteen color themes, each light and dark.
 - **Agents:** an [MCP server](docs/mcp.md) that edits the open document or a
   file with the same undoable operations as the interface.

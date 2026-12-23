@@ -248,6 +248,66 @@ impl Arrangement {
         own
     }
 
+    /// Everything at hand, but at the right.
+    pub fn at_right(mode: Mode) -> Self {
+        let mut own = Self::usual(Interface::ByHand, mode);
+        let mut left = std::mem::take(&mut own.left.groups);
+        // The layers first, with the rest in tabs after them.
+        left.sort_by_key(|group| !group.tabs.contains(&PanelKind::Layers));
+        let tabs: Vec<PanelKind> = left.into_iter().flat_map(|group| group.tabs).collect();
+        let mut lists = Group::new(&tabs);
+        lists.size = Some(441.0);
+        own.right.groups.insert(0, lists);
+        for closed in &mut own.closed {
+            closed.place = Place::With(PanelKind::Layers);
+        }
+        own
+    }
+
+    /// The same panels in another mode, each with what it has there.
+    pub fn for_mode(&self, interface: Interface, from: Mode, to: Mode) -> Self {
+        let mut own = self.clone();
+        let list = |mode| {
+            if mode == Mode::Prototype {
+                PanelKind::States
+            } else {
+                PanelKind::Pages
+            }
+        };
+        let changes = [
+            (PanelKind::properties(from), PanelKind::properties(to)),
+            (list(from), list(to)),
+        ];
+        let change = |kind: &mut PanelKind| {
+            if let Some((_, other)) = changes.iter().find(|(old, _)| old == kind) {
+                *kind = *other;
+            }
+        };
+        own.groups_mut()
+            .flat_map(|group| &mut group.tabs)
+            .for_each(change);
+        for closed in &mut own.closed {
+            change(&mut closed.kind);
+            if let Place::With(other) = &mut closed.place {
+                change(other);
+            }
+        }
+        own.clean(interface, to);
+        own
+    }
+
+    /// Whether what is seen is in the same places. Which tab is shown and
+    /// where something closed was do not count.
+    pub fn same(&self, other: &Self) -> bool {
+        let seen = |own: &Self| {
+            let mut own = own.clone();
+            own.closed.clear();
+            own.groups_mut().for_each(|group| group.shown = 0);
+            own
+        };
+        seen(self) == seen(other)
+    }
+
     /// A side.
     pub fn edge(&self, side: Side) -> &Edge {
         match side {
@@ -631,6 +691,66 @@ impl Arrangement {
     }
 }
 
+/// How many arrangements a person can keep.
+pub const MAX_KEPT: usize = 24;
+/// The longest name of one.
+const MAX_KEPT_NAME: usize = 40;
+
+/// An arrangement that the person kept with a name.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    /// Its name.
+    pub name: String,
+    /// The interface it is for.
+    pub interface: Interface,
+    /// The mode it was kept in.
+    pub mode: Mode,
+    /// Where the panels are.
+    pub panels: Arrangement,
+}
+
+impl Kept {
+    /// A name nobody has: the word and a number.
+    pub fn next_name(kept: &[Self], word: &str) -> String {
+        (1..)
+            .map(|number| format!("{word} {number}"))
+            .find(|name| kept.iter().all(|own| own.name != *name))
+            .unwrap_or_default()
+    }
+
+    /// Change its name. An empty one leaves it as it was.
+    pub fn rename(&mut self, name: &str) {
+        let name: String = name.trim().chars().take(MAX_KEPT_NAME).collect();
+        if !name.is_empty() {
+            self.name = name;
+        }
+    }
+
+    /// Its panels in a mode.
+    pub fn panels_for(&self, mode: Mode) -> Arrangement {
+        self.panels.for_mode(self.interface, self.mode, mode)
+    }
+}
+
+/// What the person kept. One that cannot be read is left out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "serde_json::Value")]
+pub struct KeptList(pub Vec<Kept>);
+
+impl From<serde_json::Value> for KeptList {
+    fn from(value: serde_json::Value) -> Self {
+        let serde_json::Value::Array(entries) = value else {
+            return Self::default();
+        };
+        let entries = entries.into_iter().filter_map(|entry| {
+            let mut kept: Kept = serde_json::from_value(entry).ok()?;
+            kept.panels.clean(kept.interface, kept.mode);
+            (!kept.name.trim().is_empty()).then_some(kept)
+        });
+        Self(entries.take(MAX_KEPT).collect())
+    }
+}
+
 /// The arrangement of every interface and mode.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "serde_json::Value", into = "Vec<Arranged>")]
@@ -759,6 +879,91 @@ mod tests {
             .chain(own.closed.iter().map(|closed| &closed.kind))
             .filter(|own| **own == kind)
             .count()
+    }
+
+    #[test]
+    fn at_the_right_nothing_is_left_at_the_left() {
+        for mode in Mode::ALL {
+            let own = Arrangement::at_right(mode);
+            assert!(own.left.groups.is_empty());
+            assert_eq!(own.right.groups[0].front(), Some(PanelKind::Layers));
+            assert!(
+                own.right.groups[1]
+                    .tabs
+                    .contains(&PanelKind::properties(mode))
+            );
+            let mut clean = own.clone();
+            clean.clean(Interface::ByHand, mode);
+            assert_eq!(clean, own);
+        }
+    }
+
+    #[test]
+    fn a_kept_one_has_in_each_mode_what_it_needs() {
+        let kept = Kept {
+            name: "Mía 1".into(),
+            interface: Interface::ByHand,
+            mode: Mode::Design,
+            panels: Arrangement::at_right(Mode::Design),
+        };
+        assert_eq!(kept.panels_for(Mode::Design), kept.panels);
+        let states = kept.panels_for(Mode::Prototype);
+        assert!(states.left.groups.is_empty());
+        assert_eq!(
+            states.right.groups[0].tabs,
+            [PanelKind::Layers, PanelKind::States]
+        );
+        assert_eq!(states.right.groups[1].tabs, [PanelKind::Interactions]);
+        let animate = kept.panels_for(Mode::Animate);
+        assert!(animate.holds(PanelKind::Timeline));
+        assert!(animate.holds(PanelKind::Properties));
+    }
+
+    #[test]
+    fn a_shown_tab_or_a_closed_place_is_the_same_arrangement() {
+        let own = Arrangement::usual(Interface::ByHand, Mode::Animate);
+        let mut other = own.clone();
+        other.bottom.groups[0].show(PanelKind::Curves);
+        other.closed.clear();
+        assert!(own.same(&other));
+        other.left.size = Some(300.0);
+        assert!(!own.same(&other));
+    }
+
+    #[test]
+    fn names_of_kept_ones_are_not_repeated() {
+        let mut kept = Kept {
+            name: Kept::next_name(&[], "Mía"),
+            interface: Interface::Clear,
+            mode: Mode::Design,
+            panels: Arrangement::default(),
+        };
+        assert_eq!(kept.name, "Mía 1");
+        assert_eq!(Kept::next_name(std::slice::from_ref(&kept), "Mía"), "Mía 2");
+        kept.rename("  ");
+        assert_eq!(kept.name, "Mía 1");
+        kept.rename(" Dos árboles ");
+        assert_eq!(kept.name, "Dos árboles");
+        assert_eq!(Kept::next_name(&[kept], "Mía"), "Mía 1");
+    }
+
+    #[test]
+    fn a_damaged_kept_one_does_not_lose_the_others() {
+        let good = Kept {
+            name: "Mía 1".into(),
+            interface: Interface::ByHand,
+            mode: Mode::Design,
+            panels: Arrangement::at_right(Mode::Design),
+        };
+        let list = KeptList(vec![good]);
+        let mut value = serde_json::to_value(&list).unwrap();
+        value
+            .as_array_mut()
+            .unwrap()
+            .insert(0, serde_json::json!({"name": 3}));
+        assert_eq!(serde_json::from_value::<KeptList>(value).unwrap(), list);
+        let bad = serde_json::from_value::<KeptList>(serde_json::json!("x")).unwrap();
+        assert!(bad.0.is_empty());
     }
 
     #[test]

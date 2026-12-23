@@ -13,7 +13,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    arrangement::{Arrangements, Mode},
+    arrangement::{Arrangements, KeptList, Mode},
     dsg::write_atomic,
     language::Language,
 };
@@ -506,6 +506,9 @@ pub struct Preferences {
     /// Where the panels are.
     #[serde(default)]
     pub arrangements: Arrangements,
+    /// The arrangements that the person kept with a name.
+    #[serde(default)]
+    pub kept_arrangements: KeptList,
     /// The open panels of an older file. Only read.
     #[serde(default, skip_serializing)]
     open_panels: Vec<PanelPlace>,
@@ -541,6 +544,7 @@ impl Default for Preferences {
             proportional: false,
             interface: Interface::default(),
             arrangements: Arrangements::default(),
+            kept_arrangements: KeptList::default(),
             open_panels: Vec::new(),
             wheel: Wheel::default(),
             mine: Mine::default(),

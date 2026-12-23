@@ -2,6 +2,7 @@
 
 mod all_pages;
 mod arrange_view;
+mod arrangements_view;
 mod benchmark_run;
 mod beside_view;
 mod clear_view;
@@ -359,6 +360,8 @@ pub struct Shell {
     interface: Interface,
     /// Whether its quick choice is open.
     interface_menu: bool,
+    /// The arrangements that the person kept.
+    shelf: arrangements_view::Shelf,
     /// When it was last changed.
     interface_since: Option<Instant>,
     /// The notice that it closed badly the last time.
@@ -686,6 +689,10 @@ impl Shell {
             wheel: wheel_view::WheelState::new(preferences.preferences.wheel.clone()),
             interface: preferences.preferences.interface,
             interface_menu: false,
+            shelf: arrangements_view::Shelf {
+                kept: preferences.preferences.kept_arrangements.0.clone(),
+                ..Default::default()
+            },
             interface_since: None,
             crash: (first && options.benchmark.is_none())
                 .then(crate::crash::left)
@@ -1416,11 +1423,13 @@ impl Shell {
         if let Some((kind, _)) = self.pieces.tab_menu {
             self.focus_tab(kind, window, cx);
         }
+        self.leave_kept_name(cx);
         if std::mem::take(&mut self.file_menu)
             || self.layer_menu.take().is_some()
             || self.page_menu.take().is_some()
             || self.projects.menu.take().is_some()
             || self.pieces.tab_menu.take().is_some()
+            || self.shelf.menu.take().is_some()
             || self.cancel_tab_drag()
             || self.cancel_list_drag()
             || self.bar_drag.take().is_some()
@@ -3284,7 +3293,8 @@ impl Shell {
                     // Its lists open over the tools.
                     .children(list)
                     .children(
-                        (self.font_notice(stage.0, palette, cx))
+                        (self.arrangement_notice(stage.0, palette, cx))
+                            .or_else(|| self.font_notice(stage.0, palette, cx))
                             .or_else(|| self.crash_notice(stage.0, palette, cx)),
                     ),
             )
@@ -3599,7 +3609,7 @@ impl Render for Shell {
             self.wheel_moving(),
             self.interface_moving(),
             self.all_pages_moving(),
-            self.crash_moving(),
+            self.crash_moving() || self.arrangement_moving(),
             self.focus_moving(window),
             self.beside_moving(window),
         ];
@@ -3649,6 +3659,7 @@ impl Render for Shell {
         self.sync_pieces(window, cx);
         self.sync_page_field(window, cx);
         self.sync_workspace_field(window, cx);
+        self.sync_kept_name(window, cx);
         self.sync_canvas_field(window, cx);
         self.sync_arrange_field(window, cx);
         self.sync_effect_fields(window, cx);
@@ -3672,12 +3683,10 @@ impl Render for Shell {
             .layer_menu_view(window, &palette, cx)
             .or_else(|| self.page_menu_view(window, &palette, cx))
             .or_else(|| self.project_menu_view(window, &palette, cx))
-            .or_else(|| self.tab_menu_view(window, &palette, cx));
+            .or_else(|| self.tab_menu_view(window, &palette, cx))
+            .or_else(|| self.kept_menu_view(window, &palette, cx));
         let dragged = self.dragged_label(&palette);
-        let interfaces = {
-            let (right, top) = self.chooser_corner(mode);
-            self.interface_chooser(right, top, &palette, cx)
-        };
+        let interfaces = self.arrangements_view(mode, window, &palette, cx);
         let all_pages = self.all_pages_view(window, &palette, cx);
         let wheel = self
             .turn_view(window, &palette)

@@ -357,6 +357,7 @@ impl Shell {
                 self.dark = chosen.theme != designer_engine::preferences::Theme::Light;
                 self.accent = chosen.accent;
                 self.pieces.inside.mine = chosen.mine;
+                self.shelf.kept = chosen.kept_arrangements.0;
                 self.wheel.wheel = chosen.wheel;
                 self.interface = chosen.interface;
                 if self.projects.bar != chosen.project_bar {

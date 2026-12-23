@@ -2832,6 +2832,34 @@ pub fn wheel_place() -> &'static str {
 pub fn wheel_take() -> &'static str {
     pick("Quitar de la rueda", "Take off the wheel")
 }
+pub fn arrangement_title() -> &'static str {
+    pick("Disposición", "Arrangement")
+}
+pub fn arrangement_right() -> &'static str {
+    pick("A la derecha", "At the right")
+}
+pub fn my_arrangements() -> &'static str {
+    pick("Mías", "Mine")
+}
+/// The first word of the name of a kept arrangement, before its number.
+pub fn my_arrangement() -> &'static str {
+    pick("Mía", "Mine")
+}
+pub fn keep_arrangement() -> &'static str {
+    pick("Guardar disposición", "Save arrangement")
+}
+pub fn usual_arrangement() -> &'static str {
+    pick("Volver a la original", "Back to the original")
+}
+pub fn arrangement_usual_back() -> &'static str {
+    pick("Disposición original", "Original arrangement")
+}
+pub fn arrangement_chosen(name: &str) -> String {
+    say!("Disposición «{name}»", "Arrangement “{name}”")
+}
+pub fn undo_arrangement() -> &'static str {
+    pick("Deshacer", "Undo")
+}
 pub fn interface_title() -> &'static str {
     pick("Interfaz", "Interface")
 }
