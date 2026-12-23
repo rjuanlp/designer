@@ -1136,6 +1136,72 @@ pub fn export_failed(error: &dyn Display) -> String {
     )
 }
 /// What an SVG cannot have just as it is on the canvas.
+pub fn export_picture() -> &'static str {
+    pick("Imagen", "Picture")
+}
+pub fn export_animation() -> &'static str {
+    pick("Animación", "Animation")
+}
+pub fn export_animation_go() -> &'static str {
+    pick("Exportar animación", "Export animation")
+}
+pub fn film_format_hint(format: &str) -> &'static str {
+    match format {
+        "MP4" => pick("Vídeo para todo", "Video for anything"),
+        "GIF" => pick("Chats y correo", "Chats and mail"),
+        "APNG" => pick("Sin fondo", "See-through"),
+        _ => pick("Fotogramas sueltos", "Single frames"),
+    }
+}
+pub fn film_size() -> &'static str {
+    pick("Tamaño", "Size")
+}
+pub fn film_rate() -> &'static str {
+    pick("Fotogramas por segundo", "Frames per second")
+}
+pub fn film_quality() -> &'static str {
+    pick("Calidad", "Quality")
+}
+pub fn film_light() -> &'static str {
+    pick("Ligera", "Light")
+}
+pub fn film_best() -> &'static str {
+    pick("Máxima", "Best")
+}
+pub fn film_lossless() -> &'static str {
+    pick("Sin pérdida", "Lossless")
+}
+pub fn film_clear() -> &'static str {
+    pick("Sin fondo", "No background")
+}
+pub fn film_endless() -> &'static str {
+    pick("Repetir sin fin", "Repeat for ever")
+}
+pub fn film_cancelled() -> &'static str {
+    pick("Exportación cancelada", "Export cancelled")
+}
+pub fn film_folder(name: &str) -> String {
+    say!("{name}, carpeta de fotogramas", "{name}, folder of frames")
+}
+pub fn film_frame(done: u32, total: u32) -> String {
+    say!("Fotograma {done} de {total}", "Frame {done} of {total}")
+}
+pub fn film_files(count: u32) -> String {
+    match count {
+        1 => pick("1 archivo", "1 file").to_owned(),
+        _ => say!("{count} archivos", "{count} files"),
+    }
+}
+/// A length of time, with the decimals it needs.
+pub fn seconds(time_ms: u32) -> String {
+    let time = f64::from(time_ms) / 1000.0;
+    let time = if time_ms.is_multiple_of(100) {
+        format!("{time:.1}")
+    } else {
+        format!("{time:.2}")
+    };
+    format!("{} s", time.replace('.', pick(",", ".")))
+}
 pub fn export_note(note: &designer_render::export::Note) -> String {
     use designer_render::export::Note;
     match note {

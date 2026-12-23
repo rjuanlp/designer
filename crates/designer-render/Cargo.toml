@@ -17,6 +17,7 @@ pollster.workspace = true
 designer-core = { path = "../designer-core" }
 base64 = "=0.22.1"
 png = "=0.18.1"
+gif = { version = "=0.14.2", default-features = false, features = ["std", "raii_no_panic"] }
 skrifa = { version = "=0.49.0", default-features = false, features = ["std"] }
 
 # Only the feasibility examples need these; the library stays GPUI-free.

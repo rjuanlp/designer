@@ -25,7 +25,7 @@ const SQUARE: u32 = 12;
 /// Scales offered for a PNG.
 const SCALES: [f64; 3] = [1.0, 2.0, 3.0];
 /// Width of the column with the choices.
-const COLUMN: f32 = 292.0;
+pub(super) const COLUMN: f32 = 292.0;
 /// How long what draws is kept after its last use.
 const KEEP: Duration = Duration::from_secs(60);
 /// The least the sweep over the picture takes, so that it can be seen.
@@ -82,6 +82,8 @@ pub(super) struct Exporting {
     running: Option<Running>,
     /// Where the last files went.
     told: Option<String>,
+    /// The other face of the window.
+    pub film: film_view::Filming,
     /// Also draws the files that are imported.
     pub exporter: Shared,
     pub used: Option<Instant>,
@@ -152,7 +154,7 @@ impl Output {
 }
 
 /// A name that Windows takes for a file.
-fn file_name(name: &str) -> String {
+pub(super) fn file_name(name: &str) -> String {
     let clean: String = (name.chars())
         .map(|letter| match letter {
             '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
@@ -180,7 +182,7 @@ fn file_name(name: &str) -> String {
 }
 
 /// A file of the folder that is not there nor taken by another one to make.
-fn free_path(folder: &Path, name: &str, ending: &str, taken: &[PathBuf]) -> PathBuf {
+pub(super) fn free_path(folder: &Path, name: &str, ending: &str, taken: &[PathBuf]) -> PathBuf {
     let same = |a: &Path, b: &Path| {
         a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
     };
@@ -228,7 +230,7 @@ fn on_squares(png: &[u8], dark: bool) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
 }
 
-fn put_squares(picture: &mut image::RgbaImage, dark: bool) {
+pub(super) fn put_squares(picture: &mut image::RgbaImage, dark: bool) {
     let board: [u32; 2] = if dark { [44, 56] } else { [255, 232] };
     for (x, y, pixel) in picture.enumerate_pixels_mut() {
         let under = board[((x / SQUARE + y / SQUARE) % 2) as usize];
@@ -301,7 +303,9 @@ impl Shell {
         self.exporting.page = false;
         self.exporting.told = None;
         self.exporting.wanted = true;
+        self.open_film();
         self.drop_export_preview(cx);
+        self.forget_film_picture(cx);
     }
 
     /// The page as the canvas shows it.
@@ -315,6 +319,16 @@ impl Shell {
                 page.clone()
             },
         )
+    }
+
+    /// Look at what there is, for the face of the window that shows.
+    pub(super) fn read_shown(&mut self, cx: &mut Context<Self>) {
+        self.exporting.wanted = false;
+        if self.exporting.film.shown {
+            self.read_film(cx);
+        } else {
+            self.read_export(cx);
+        }
     }
 
     fn read_export(&mut self, cx: &mut Context<Self>) {
@@ -409,8 +423,9 @@ impl Shell {
     /// Whether something of the window is moving; also finishes the sweep.
     pub(super) fn export_moving(&mut self, cx: &mut Context<Self>) -> bool {
         if self.exporting.wanted && !self.canvas.borrow().preparing() {
-            self.read_export(cx);
+            self.read_shown(cx);
         }
+        let filming = self.film_moving(cx);
         let state = &mut self.exporting;
         if state.sweep().is_some_and(|at| at >= 1.0)
             && let Some(result) = (state.running.as_mut()).and_then(|running| running.result.take())
@@ -421,13 +436,14 @@ impl Shell {
         }
         let appearing = (state.preview.as_ref())
             .is_some_and(|preview| motion::enabled() && preview.since.elapsed() < APPEAR);
-        self.dialog == Some(Dialog::Export) && (state.running.is_some() || appearing)
+        filming || self.dialog == Some(Dialog::Export) && (state.running.is_some() || appearing)
     }
 
     /// Free what the window used, a while after its last use.
     pub(super) fn rest_exporter(&mut self, cx: &mut Context<Self>) {
         if self.dialog != Some(Dialog::Export) && self.exporting.running.is_none() {
             self.drop_export_preview(cx);
+            self.rest_film(cx);
             self.exporting.things.clear();
             self.exporting.assets.clear();
         }
@@ -447,6 +463,9 @@ impl Shell {
 
     /// Ask where the files go and make them.
     pub(super) fn export_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.exporting.film.shown {
+            return self.export_film(window, cx);
+        }
         if !self.exporting.is_ready() {
             return;
         }
@@ -660,6 +679,9 @@ impl Shell {
     // The window.
 
     pub(super) fn export_window(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        if self.exporting.film.shown {
+            return self.film_window(palette, cx);
+        }
         div()
             .flex()
             .flex_col()
@@ -721,35 +743,7 @@ impl Shell {
                 paint_picture(&image, bounds, window);
             },
         );
-        let sweep = state.sweep().map(|at| {
-            let colors = crate::brand::logo_colors(self.accent);
-            let stripe = |behind: f32, color: u32| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(gpui::relative(at * 1.06 - behind))
-                    .w(gpui::relative(0.02))
-                    .bg(rgb(color))
-            };
-            div()
-                .absolute()
-                .inset_0()
-                // What is still to be done waits in the shade.
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .left(gpui::relative(at))
-                        .bg(rgb(palette.well))
-                        .opacity(0.6),
-                )
-                .child(stripe(0.06, colors.outer))
-                .child(stripe(0.04, colors.middle))
-                .child(stripe(0.02, palette.accent))
-        });
+        let sweep = state.sweep().map(|at| self.export_sweep(at, palette));
         stage
             .child(
                 div()
@@ -762,6 +756,70 @@ impl Shell {
                     .child(picture.size_full()),
             )
             .children(sweep)
+    }
+
+    /// The colors of the logo, as far as the work is.
+    pub(super) fn export_sweep(&self, at: f32, palette: &Palette) -> Div {
+        let colors = crate::brand::logo_colors(self.accent);
+        let stripe = |behind: f32, color: u32| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(gpui::relative(at * 1.06 - behind))
+                .w(gpui::relative(0.02))
+                .bg(rgb(color))
+        };
+        div()
+            .absolute()
+            .inset_0()
+            // What is still to be done waits in the shade.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .left(gpui::relative(at))
+                    .bg(rgb(palette.well))
+                    .opacity(0.6),
+            )
+            .child(stripe(0.06, colors.outer))
+            .child(stripe(0.04, colors.middle))
+            .child(stripe(0.02, palette.accent))
+    }
+
+    /// The button that does what the window is for.
+    pub(super) fn export_button(
+        &self,
+        icon: Icon,
+        label: impl Into<SharedString>,
+        ready: bool,
+        palette: &Palette,
+    ) -> Stateful<Div> {
+        let hue = theme::hue(self.accent, self.screen);
+        div()
+            .id("export-go")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .relative()
+            .overflow_hidden()
+            .size(px(48.0))
+            .rounded(px(metrics::SPACE_M))
+            .border_2()
+            .border_color(rgb(hue.band))
+            .bg(rgb(hue.band))
+            .tooltip(tooltip(label, palette))
+            .when(!ready, |this| this.opacity(0.45))
+            .when(ready, |this| {
+                this.tab_index(0)
+                    .cursor_pointer()
+                    .focus(|style| style.border_color(rgb(palette.focus_ring)))
+                    .child(motion::hover(hue.deep, metrics::RADIUS_L))
+            })
+            .child(icon_image(icon, 0xffffff).size(px(22.0)))
     }
 
     fn export_choices(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -922,30 +980,11 @@ impl Shell {
         let files = state.files();
         let ready = state.is_ready();
         let label = strings::export_files(files);
-        let hue = theme::hue(self.accent, self.screen);
-        let go = div()
-            .id("export-go")
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .relative()
-            .overflow_hidden()
-            .size(px(48.0))
-            .rounded(px(metrics::SPACE_M))
-            .border_2()
-            .border_color(rgb(hue.band))
-            .bg(rgb(hue.band))
-            .tooltip(tooltip(label.clone(), palette))
-            .when(!ready, |this| this.opacity(0.45))
+        let go = self
+            .export_button(Icon::Export, label.clone(), ready, palette)
             .when(ready, |this| {
-                this.tab_index(0)
-                    .cursor_pointer()
-                    .focus(|style| style.border_color(rgb(palette.focus_ring)))
-                    .child(motion::hover(hue.deep, metrics::RADIUS_L))
-                    .on_click(cx.listener(|this, _, window, cx| this.export_files(window, cx)))
-            })
-            .child(icon_image(Icon::Export, 0xffffff).size(px(22.0)));
+                this.on_click(cx.listener(|this, _, window, cx| this.export_files(window, cx)))
+            });
         div()
             .flex()
             .flex_none()
@@ -953,6 +992,7 @@ impl Shell {
             .gap(px(metrics::SPACE_M))
             .w(px(COLUMN))
             .h_full()
+            .children(self.film_or_picture(palette, cx))
             .children(what)
             .child(
                 div()
@@ -1029,6 +1069,9 @@ impl Shell {
     /// What an assistive program is told of the window.
     pub(super) fn export_told(&self) -> ExportTold {
         let state = &self.exporting;
+        if state.film.shown {
+            return self.film_told();
+        }
         let names: Vec<&str> = (state.things.iter()).map(|thing| &*thing.name).collect();
         let told = (state.told.clone()).unwrap_or_else(|| strings::export_files(state.files()));
         let mut choices = vec![("PNG", !state.svg), ("SVG", state.svg)];
@@ -1037,7 +1080,10 @@ impl Shell {
         }
         ExportTold {
             summary: format!("{}. {told}", names.join(", ")),
-            choices,
+            choices: (choices.into_iter().enumerate())
+                .map(|(index, (label, on))| (A11Y_EXPORT_BASE + index as u64, label, on))
+                .chain(self.kinds_told())
+                .collect(),
             ready: state.is_ready(),
         }
     }

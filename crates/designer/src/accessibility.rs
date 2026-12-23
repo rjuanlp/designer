@@ -107,6 +107,11 @@ pub(crate) const A11Y_EXPORT_BASE: u64 = 3045;
 /// Last of them.
 pub(crate) const A11Y_EXPORT_LAST: u64 = 3049;
 
+/// Picture or animation, and then the choices of the animation.
+pub(crate) const A11Y_FILM_BASE: u64 = 3520;
+/// Last of them.
+pub(crate) const A11Y_FILM_LAST: u64 = 3549;
+
 /// Stable identity of the first language; the others follow.
 pub(crate) const A11Y_LANGUAGE_BASE: u64 = 3051;
 /// Identity of the last language.
@@ -230,8 +235,8 @@ pub(crate) struct A11ySnapshot<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ExportTold {
     pub(crate) summary: String,
-    /// The formats and then the scales, and whether each one is chosen.
-    pub(crate) choices: Vec<(&'static str, bool)>,
+    /// Identity and name of what can be chosen, and whether it is.
+    pub(crate) choices: Vec<(u64, &'static str, bool)>,
     pub(crate) ready: bool,
 }
 
@@ -733,9 +738,8 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         }
         (Some(Dialog::Export), _) => {
             if let Some(export) = export {
-                for (index, (label, chosen)) in export.choices.iter().enumerate() {
-                    let id = A11Y_EXPORT_BASE + index as u64;
-                    controls.push((id, *label, true, Some(*chosen)));
+                for (id, label, chosen) in &export.choices {
+                    controls.push((*id, *label, true, Some(*chosen)));
                 }
                 controls.push((A11Y_EXPORT_GO, strings::export(), export.ready, None));
                 let mut node = A11yNode::new(A11yRole::Label);

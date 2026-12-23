@@ -402,3 +402,63 @@ fn a_png_has_the_pixels_of_the_canvas_across_its_tiles() {
     assert!(exporter.png(&alone, &assets, 1e4, &|_| {}).is_err());
     assert!(exporter.png(&alone, &assets, f64::NAN, &|_| {}).is_err());
 }
+
+#[test]
+#[ignore = "requires a GPU adapter; run scripts/verify.ps1 -Gpu"]
+fn a_film_shows_each_moment_as_a_picture_of_it() {
+    let mut board = Board {
+        nodes: Vec::new(),
+        next: 0,
+    };
+    let mut stage = board.node(
+        "stage",
+        NodeKind::Frame {
+            clips_content: true,
+            corner_radius: 0.0,
+        },
+        Rect::new(100.0, 50.0, 320.0, 180.0),
+    );
+    stage.fill = Some(Color::rgb(250, 240, 220));
+    let ball = board.node("ball", box_kind(), Rect::new(-60.0, 60.0, 60.0, 60.0));
+    let moved = ball.id;
+    stage.children.push(ball.into());
+    let mut page = Page {
+        nodes: vec![stage.into()],
+        ..Page::clone(&sample_document().pages[0])
+    };
+    page.animation = designer_core::Animation {
+        duration_ms: 1000,
+        tracks: vec![designer_core::Track {
+            node: moved,
+            property: designer_core::Property::X,
+            keys: [(0, -60.0), (1000, 260.0)]
+                .map(|(time_ms, value)| designer_core::Keyframe {
+                    time_ms,
+                    value,
+                    easing: designer_core::Easing::Linear,
+                })
+                .to_vec(),
+        }],
+        ..Default::default()
+    };
+    let context = &mut RenderContext::default();
+    let film = designer_render::film::Film::new(page.into(), None, context).expect("film");
+    let size = film.size(360, 4096, true);
+    assert_eq!(size, (640, 360));
+    let mut exporter = Exporter::alone().expect("a card");
+    let mut at = |time: u32, x: usize| {
+        let picture = exporter.picture(&film.at(time), &Assets::new(), size);
+        let picture = picture.expect("picture");
+        assert_eq!(picture.len(), 640 * 360 * 4);
+        let from = (180 * 640 + x) * 4;
+        [picture[from], picture[from + 1], picture[from + 2]]
+    };
+    let (paper, ink) = ([250, 240, 220], [INK.r, INK.g, INK.b]);
+    // It has not entered; half way it is in the middle; it ends at the right.
+    assert_eq!((at(0, 10), at(0, 320), at(0, 630)), (paper, paper, paper));
+    assert_eq!(
+        (at(500, 10), at(500, 260), at(500, 630)),
+        (paper, ink, paper)
+    );
+    assert_eq!((at(1000, 260), at(1000, 580)), (paper, ink));
+}

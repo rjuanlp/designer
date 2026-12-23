@@ -10,6 +10,7 @@ mod component_view;
 mod dialogs;
 mod effects_view;
 mod export_view;
+mod film_view;
 mod floating;
 mod focus_view;
 mod font_search;
@@ -1073,6 +1074,10 @@ impl Shell {
             }
             A11Y_EXPORT_BASE..=A11Y_EXPORT_LAST => {
                 self.choose_export((target - A11Y_EXPORT_BASE) as usize, cx);
+                return;
+            }
+            A11Y_FILM_BASE..=A11Y_FILM_LAST => {
+                self.choose_film_at((target - A11Y_FILM_BASE) as usize, cx);
                 return;
             }
             A11Y_THEME => {

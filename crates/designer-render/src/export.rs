@@ -71,24 +71,8 @@ pub struct Subject {
 impl Subject {
     /// `None` when it shows nothing.
     pub fn new(page: &Page, layer: Option<NodeId>, context: &mut RenderContext) -> Option<Self> {
-        let mut items = Vec::new();
-        let clips = &mut Vec::new();
-        let (background, corner) = match layer {
-            None => {
-                let base = Some(page.background);
-                for node in &page.nodes {
-                    collect(node, (0.0, 0.0), 1.0, base, None, clips, &mut items);
-                }
-                (base, None)
-            }
-            Some(id) => {
-                let node = page.node(id)?;
-                let place = crate::document::absolute_bounds(page, id)?;
-                let origin = (place.x - node.bounds.x, place.y - node.bounds.y);
-                collect(node, origin, 1.0, None, None, clips, &mut items);
-                (None, Some(place))
-            }
-        };
+        let background = layer.is_none().then_some(page.background);
+        let (items, corner) = drawn_items(page, layer, background)?;
         let area = (items.iter())
             .filter_map(|item| inked(item, context))
             .reduce(union)?;
@@ -98,6 +82,22 @@ impl Subject {
             area: whole(area, corner),
             background,
         })
+    }
+
+    /// What shows in a part of the page, whatever its layers take.
+    pub(crate) fn in_area(
+        page: &Page,
+        layer: Option<NodeId>,
+        area: Rect,
+        background: Option<Color>,
+    ) -> Self {
+        let (items, _) = drawn_items(page, layer, background).unwrap_or_default();
+        Self {
+            layers: Layers::new(page, layer),
+            items,
+            area,
+            background,
+        }
     }
 
     /// The part of the page it takes.
@@ -137,6 +137,40 @@ impl Subject {
         // Its pictures are many bytes and change none of this.
         self.svg(&Assets::new(), editable_text, context).1
     }
+}
+
+/// What a page or a layer draws, and where the layer is.
+fn drawn_items(
+    page: &Page,
+    layer: Option<NodeId>,
+    background: Option<Color>,
+) -> Option<(Vec<DrawItem>, Option<Rect>)> {
+    let mut items = Vec::new();
+    let clips = &mut Vec::new();
+    let Some(id) = layer else {
+        for node in &page.nodes {
+            collect(node, (0.0, 0.0), 1.0, background, None, clips, &mut items);
+        }
+        return Some((items, None));
+    };
+    let node = page.node(id)?;
+    let place = crate::document::absolute_bounds(page, id)?;
+    let origin = (place.x - node.bounds.x, place.y - node.bounds.y);
+    collect(node, origin, 1.0, background, None, clips, &mut items);
+    Some((items, Some(place)))
+}
+
+/// The part of the page that a page or a layer marks.
+pub(crate) fn drawn_area(
+    page: &Page,
+    layer: Option<NodeId>,
+    context: &mut RenderContext,
+) -> Option<Rect> {
+    let (items, corner) = drawn_items(page, layer, None)?;
+    let area = (items.iter())
+        .filter_map(|item| inked(item, context))
+        .reduce(union)?;
+    Some(whole(area, corner))
 }
 
 /// The part of the page an item marks. Unlike [`painted`], it is exact.
@@ -368,6 +402,37 @@ impl Exporter {
         rows.finish().map_err(failed)?;
         writer.finish().map_err(failed)?;
         Ok(file)
+    }
+
+    /// The pixels of a whole picture that fills this size, in rows of straight
+    /// RGBA8.
+    pub fn picture(
+        &mut self,
+        subject: &Subject,
+        assets: &Assets,
+        (width, height): (u32, u32),
+    ) -> Result<Vec<u8>, String> {
+        // More than a texture can have on every card.
+        const PART: u32 = 4096;
+        let area = subject.area;
+        let scale = (f64::from(width) / area.width).max(f64::from(height) / area.height);
+        if width <= PART && height <= PART {
+            return self.tile(subject, assets, scale, (0, 0), (width, height));
+        }
+        let row = width as usize * 4;
+        let mut pixels = vec![0; row * height as usize];
+        for top in (0..height).step_by(PART as usize) {
+            for left in (0..width).step_by(PART as usize) {
+                let size = (PART.min(width - left), PART.min(height - top));
+                let tile = self.tile(subject, assets, scale, (left, top), size)?;
+                let lines = pixels.chunks_mut(row).skip(top as usize);
+                for (line, part) in lines.zip(tile.chunks(size.0 as usize * 4)) {
+                    let from = left as usize * 4;
+                    line[from..from + part.len()].copy_from_slice(part);
+                }
+            }
+        }
+        Ok(pixels)
     }
 
     /// The pixels of a part of the picture, in rows of straight RGBA8.

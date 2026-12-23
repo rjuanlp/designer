@@ -17,6 +17,8 @@
 mod shared_canvas;
 #[cfg(windows)]
 mod system;
+#[cfg(windows)]
+mod video;
 
 #[cfg(windows)]
 pub use shared_canvas::{BridgeError, FencePoint, SharedCanvas, SharedFrame, TARGET_FORMAT};
@@ -24,3 +26,5 @@ pub use shared_canvas::{BridgeError, FencePoint, SharedCanvas, SharedFrame, TARG
 pub use system::hear_characters;
 #[cfg(windows)]
 pub use system::{animations_enabled, cursor_position};
+#[cfg(windows)]
+pub use video::Mp4;

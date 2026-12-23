@@ -7,6 +7,7 @@
 pub mod document;
 pub mod effects;
 pub mod export;
+pub mod film;
 pub mod images;
 mod pictures;
 mod svg;

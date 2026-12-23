@@ -621,7 +621,11 @@ impl Shell {
                 div()
                     .text_size(px(metrics::TEXT_L))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(dialog.title()),
+                    .child(if dialog == Dialog::Export && self.exporting.film.shown {
+                        strings::export_animation_go()
+                    } else {
+                        dialog.title()
+                    }),
             )
             .children(self.close_button(palette, cx))
     }
