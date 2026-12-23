@@ -70,6 +70,16 @@ struct ImportInput {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct ProjectInput {
+    project: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct OpenProjectInput {
+    path: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct SnapshotInput {
     page_id: u64,
     time_ms: u32,
@@ -252,6 +262,35 @@ impl DesignerMcp {
     }
 
     #[tool(
+        description = "List the projects open in the running window: id, name, path, unsaved changes and which one is shown."
+    )]
+    fn list_projects(&self) -> Result<Json<Value>, ErrorData> {
+        self.request(SessionRequest::ListProjects)
+    }
+
+    #[tool(
+        description = "Show another open project of the running window. The other tools act on the project shown; read it again before changing it."
+    )]
+    fn activate_project(
+        &self,
+        Parameters(input): Parameters<ProjectInput>,
+    ) -> Result<Json<Value>, ErrorData> {
+        self.request(SessionRequest::ActivateProject {
+            project: input.project,
+        })
+    }
+
+    #[tool(
+        description = "Open a .dsg file, or a new document without a path, in another tab of the running window and show it. The projects already open stay open."
+    )]
+    fn open_project(
+        &self,
+        Parameters(input): Parameters<OpenProjectInput>,
+    ) -> Result<Json<Value>, ErrorData> {
+        self.request(SessionRequest::OpenProject { path: input.path })
+    }
+
+    #[tool(
         description = "Evaluate one page's keyframes at an explicit time and return the still document snapshot without requiring a GPU."
     )]
     fn render_snapshot(
@@ -351,6 +390,9 @@ mod tests {
             "save_as",
             "import_figma_json",
             "render_snapshot",
+            "list_projects",
+            "activate_project",
+            "open_project",
         ] {
             assert!(
                 names.iter().any(|name| name == expected),

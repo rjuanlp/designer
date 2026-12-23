@@ -77,6 +77,12 @@ pub(super) struct EffectFields {
     fields: HashMap<(usize, Part), gpui::Entity<FieldView>>,
 }
 
+impl EffectFields {
+    pub(super) fn views(&self) -> impl Iterator<Item = &gpui::Entity<FieldView>> {
+        self.fields.values()
+    }
+}
+
 /// Whether a layer can have an effect that would be seen.
 fn fits(node: &Node, kind: EffectKind) -> bool {
     kind != EffectKind::BackgroundBlur

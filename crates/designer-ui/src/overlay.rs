@@ -233,7 +233,7 @@ impl Window {
     /// the user leaves without one.
     pub fn prompt(
         &mut self,
-        _level: PromptLevel,
+        level: PromptLevel,
         title: &str,
         detail: Option<&str>,
         answers: &[&str],
@@ -244,7 +244,12 @@ impl Window {
             title: title.to_owned().into(),
             detail: detail.map(|detail| detail.to_owned().into()),
             answers: answers.iter().map(|a| (*a).to_owned().into()).collect(),
-            chosen: 0,
+            // Enter on a warning takes its last answer, the one that loses
+            // nothing.
+            chosen: match level {
+                PromptLevel::Warning => answers.len().saturating_sub(1),
+                _ => 0,
+            },
             sender,
             places: Vec::new(),
         });
@@ -497,9 +502,13 @@ mod tests {
             window.prompt(PromptLevel::Warning, "?", None, &["a", "b"], app)
         };
         let mut answer = ask(&mut window, &mut app);
-        for key in ["x", "right", "enter"] {
+        for key in ["x", "left", "enter"] {
             window.prompt_key(key, false);
         }
+        assert_eq!(answer.try_recv(), Ok(Some(0)));
+        // A warning starts on its last answer, the one that loses nothing.
+        let mut answer = ask(&mut window, &mut app);
+        window.prompt_key("enter", false);
         assert_eq!(answer.try_recv(), Ok(Some(1)));
         let mut answer = ask(&mut window, &mut app);
         window.prompt_key("escape", false);

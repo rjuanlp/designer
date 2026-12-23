@@ -113,13 +113,12 @@ fn shown_size(mut sizes: PanelSizes, panel: Panel, window: (f32, f32)) -> f32 {
 
 impl Shell {
     pub(super) fn panel_size(&self, panel: Panel, window: &Window) -> f32 {
-        let viewport = window.viewport_size();
-        let mut height = f32::from(viewport.height);
+        let (_, _, width, mut height) = self.free_area(window);
         if panel == Panel::Components && self.screen == Screen::Animate {
             // The timeline spans the window below both.
             height -= self.panel_size(Panel::Timeline, window);
         }
-        shown_size(self.panel_sizes, panel, (f32::from(viewport.width), height))
+        shown_size(self.panel_sizes, panel, (width, height))
     }
 
     /// The draggable strip over one edge of a panel, which must be

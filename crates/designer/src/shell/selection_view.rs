@@ -1188,6 +1188,7 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.layer_menu = None;
                         this.page_menu = None;
+                        this.projects.menu = None;
                         cx.notify();
                         run(this, window, cx);
                     }))
@@ -1197,6 +1198,7 @@ impl Shell {
             |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
                 this.layer_menu = None;
                 this.page_menu = None;
+                this.projects.menu = None;
                 cx.stop_propagation();
                 cx.notify();
             };

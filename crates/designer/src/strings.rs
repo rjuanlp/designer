@@ -796,20 +796,62 @@ pub fn no_recent_documents() -> &'static str {
         "There are no recent documents yet.",
     )
 }
-pub fn unsaved_title() -> &'static str {
-    pick("Hay cambios sin guardar", "There are unsaved changes")
-}
-pub fn unsaved_detail() -> &'static str {
-    pick(
-        "Si continúas, los cambios de este documento se perderán.",
-        "If you continue, the changes in this document will be lost.",
+pub fn save_changes_title(name: &str) -> String {
+    say!(
+        "¿Guardar los cambios de «{name}»?",
+        "Save the changes in “{name}”?"
     )
+}
+pub fn save_changes_detail() -> &'static str {
+    pick(
+        "Si no los guardas, se perderán al cerrar esta pestaña. Los demás proyectos siguen abiertos.",
+        "If you do not save them, they will be lost when this tab closes. The other projects stay open.",
+    )
+}
+/// The same question when the window closes with all its projects.
+pub fn save_before_closing_detail() -> &'static str {
+    pick(
+        "Si no los guardas, se perderán al cerrar la ventana.",
+        "If you do not save them, they will be lost when the window closes.",
+    )
+}
+/// Ends the tooltip of a project's tab.
+pub fn unsaved_mark() -> &'static str {
+    pick(" · sin guardar", " · not saved")
+}
+pub fn open_projects() -> &'static str {
+    pick("Proyectos abiertos", "Open projects")
+}
+pub fn open_projects_hint() -> &'static str {
+    pick(
+        "Dónde se ve la barra para cambiar de proyecto",
+        "Where the bar to change project is",
+    )
+}
+pub fn bar_side() -> &'static str {
+    pick("Lateral", "Side")
+}
+pub fn bar_top() -> &'static str {
+    pick("Arriba", "Top")
+}
+pub fn new_project() -> &'static str {
+    pick("Proyecto nuevo (Ctrl+N)", "New project (Ctrl+N)")
+}
+pub fn close_project() -> &'static str {
+    pick("Cerrar", "Close")
+}
+pub fn close_named(name: &str) -> String {
+    say!("Cerrar {name}", "Close {name}")
+}
+/// Note under a recent document that has a tab.
+pub fn already_open() -> &'static str {
+    pick("Abierto", "Open")
 }
 pub fn discard() -> &'static str {
     pick("Descartar cambios", "Discard changes")
 }
-pub fn keep_editing() -> &'static str {
-    pick("Seguir editando", "Keep editing")
+pub fn cancel() -> &'static str {
+    pick("Cancelar", "Cancel")
 }
 pub fn recovery_title() -> &'static str {
     pick("Hay una sesión recuperable", "A session can be recovered")
@@ -824,12 +866,15 @@ pub fn recovery_keep() -> &'static str {
     pick("Dejar intacta", "Leave it as it is")
 }
 
+/// A file is told by its name and folder: a whole path may not fit.
 pub fn recovery_detail(name: &str, path: Option<&Path>) -> String {
-    match path {
-        Some(path) => say!(
-            "Se encontró una copia sin guardar de «{name}», procedente de {}.",
-            "There is an unsaved copy of “{name}”, from {}.",
-            path.display()
+    let file = path.and_then(|path| Some(path.file_stem()?.to_string_lossy()));
+    let folder = path.and_then(|path| Some(path.parent()?.file_name()?.to_string_lossy()));
+    let name = file.as_deref().unwrap_or(name);
+    match folder {
+        Some(folder) => say!(
+            "Se encontró una copia sin guardar de «{name}», de la carpeta «{folder}».",
+            "There is an unsaved copy of “{name}”, from the folder “{folder}”."
         ),
         None => say!(
             "Se encontró una copia sin guardar de «{name}».",
@@ -985,6 +1030,12 @@ pub fn shortcut_groups() -> [(&'static str, Vec<(&'static str, &'static str)>); 
                 ),
                 (pick("Abrir un archivo", "Open a file"), "Ctrl+O"),
                 (pick("Nuevo documento", "New document"), "Ctrl+N"),
+                (pick("Siguiente proyecto", "Next project"), "Ctrl+Tab"),
+                (
+                    pick("Proyecto anterior", "Previous project"),
+                    pick("Ctrl+Mayús+Tab", "Ctrl+Shift+Tab"),
+                ),
+                (pick("Cerrar el proyecto", "Close the project"), "Ctrl+W"),
                 (pick("Deshacer", "Undo"), "Ctrl+Z"),
                 (pick("Rehacer", "Redo"), "Ctrl+Y"),
                 (pick("Seleccionar todo", "Select all"), "Ctrl+A"),

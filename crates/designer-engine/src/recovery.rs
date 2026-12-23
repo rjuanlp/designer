@@ -16,6 +16,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -91,7 +92,7 @@ impl SnapshotTarget {
     }
 }
 
-/// The recovery directory as seen by one running instance.
+/// The recovery directory as seen by one open document.
 #[derive(Debug)]
 pub struct RecoveryStore {
     directory: PathBuf,
@@ -100,13 +101,14 @@ pub struct RecoveryStore {
 }
 
 impl RecoveryStore {
-    /// The store under `data_dir`, with a snapshot identifier unique to this
-    /// process. Nothing is written until the first snapshot.
+    /// The store of one document under `data_dir`, with a snapshot identifier
+    /// of its own. Nothing is written until the first snapshot.
     pub fn new(data_dir: &Path) -> Self {
-        Self::with_id(
-            data_dir,
-            format!("{}-{}", std::process::id(), unix_ms(SystemTime::now())),
-        )
+        static STORES: AtomicU64 = AtomicU64::new(0);
+        let (process, now) = (std::process::id(), unix_ms(SystemTime::now()));
+        // Several documents may open within the same millisecond.
+        let store = STORES.fetch_add(1, Ordering::Relaxed);
+        Self::with_id(data_dir, format!("{process}-{now}-{store}"))
     }
 
     fn with_id(data_dir: &Path, id: String) -> Self {
@@ -249,6 +251,13 @@ pub struct AutosaveClock {
 }
 
 impl AutosaveClock {
+    /// The same document now has another revision, without a change.
+    pub fn renumber(&mut self, before: u64, now: u64) {
+        if self.written_revision == Some(before) {
+            self.written_revision = Some(now);
+        }
+    }
+
     /// Whether a snapshot is due for a session at `revision`. Clean sessions
     /// never need one; an unchanged revision is already written; otherwise
     /// writes are at least [`AUTOSAVE_INTERVAL`] apart.
@@ -296,6 +305,30 @@ mod tests {
             std::env::temp_dir().join(format!("designer-recovery-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn documents_opened_together_have_snapshots_of_their_own() {
+        let stores: Vec<_> = (0..50)
+            .map(|_| RecoveryStore::new(Path::new("x")))
+            .collect();
+        let mut ids: Vec<_> = stores.iter().map(RecoveryStore::id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 50);
+    }
+
+    #[test]
+    fn another_number_for_the_same_document_does_not_write_it_again() {
+        let now = Instant::now();
+        let mut clock = AutosaveClock::default();
+        clock.record(Some(4), now);
+        clock.renumber(4, 9);
+        let later = now + AUTOSAVE_INTERVAL;
+        assert!(!clock.due(true, 9, later) && clock.due(true, 10, later));
+        // What was not written still has to be.
+        clock.renumber(10, 12);
+        assert!(clock.due(true, 12, later));
     }
 
     #[test]

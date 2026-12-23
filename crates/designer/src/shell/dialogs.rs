@@ -3,6 +3,7 @@
 use super::thumbnails::Recent;
 use super::*;
 use crate::{brand::Drawing, motion, strings::SettingsTab};
+use designer_engine::preferences::ProjectBar;
 
 /// Free space kept around a window.
 const MARGIN: f32 = 16.0;
@@ -16,7 +17,7 @@ fn wanted_size(dialog: Dialog, tab: SettingsTab) -> (f32, f32) {
     match (dialog, tab) {
         (Dialog::Documents, _) => (980.0, 620.0),
         (Dialog::Import, _) => (640.0, 520.0),
-        (Dialog::Settings, SettingsTab::Appearance) => (760.0, 616.0),
+        (Dialog::Settings, SettingsTab::Appearance) => (760.0, 704.0),
         (Dialog::Settings, _) => (760.0, 652.0),
     }
 }
@@ -96,7 +97,7 @@ impl Shell {
     }
 
     /// Start a document for a task, in the mode that task uses.
-    pub(super) fn start_task(&mut self, mode: Screen, cx: &mut Context<Self>) {
+    pub(super) fn start_task(&mut self, mode: Screen, window: &mut Window, cx: &mut Context<Self>) {
         let mut session = Session::new(Document::empty(strings::untitled()));
         let page = session.document().pages[0].id;
         let frame = Operation::AddNode {
@@ -111,13 +112,15 @@ impl Shell {
             fill: Some(FRAME_FILL),
         };
         let created = session.apply(&[frame]);
-        self.status = None;
-        self.replace_session(session, cx);
+        self.show_document(session, window, cx);
         match created {
             Ok(nodes) => self.selection = nodes.first().copied(),
             Err(error) => self.status = Some(strings::change_failed(&error).into()),
         }
+        // At once: the project was not seen in another mode.
         self.select_screen(mode, cx);
+        self.recolor = None;
+        self.mode_slide = None;
     }
 
     /// The window and the darkening behind it.
@@ -144,7 +147,7 @@ impl Shell {
         // Every settings tab hangs from the same height, so that the tabs
         // stay under the pointer.
         let y = if dialog == Dialog::Settings {
-            let tallest = wanted_size(dialog, SettingsTab::Shortcuts);
+            let tallest = wanted_size(dialog, SettingsTab::Appearance);
             let available = (f32::from(viewport.width), f32::from(viewport.height));
             frame(tallest, available, top).1
         } else {
@@ -307,7 +310,7 @@ impl Shell {
                             .child(mode.task()),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.guarded(Pending::Task(mode), window, cx);
+                        this.begin(Pending::Task(mode), window, cx);
                     }))
             })
             .collect::<Vec<_>>();
@@ -403,6 +406,7 @@ impl Shell {
                     .file_stem()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.display().to_string());
+                let open = !self.home && self.project_at(path).is_some();
                 let (note, picture) = match self.thumbnails.get(path) {
                     Some(Recent::Ready(thumbnail, time)) => (
                         time.and_then(|time| time.elapsed().ok())
@@ -414,6 +418,11 @@ impl Shell {
                     Some(Recent::Unreadable) => (String::new(), notice(strings::file_unreadable())),
                     Some(Recent::Loading) | None => (String::new(), div().into_any_element()),
                 };
+                let note = if open {
+                    strings::already_open().to_owned()
+                } else {
+                    note
+                };
                 entry(
                     ("recent-document", index).into(),
                     name,
@@ -424,7 +433,7 @@ impl Shell {
                 .track_focus(&self.item_handle(FocusItem::Recent(index), cx))
                 .tooltip(tooltip(path.display().to_string(), palette))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.guarded(Pending::Recent(index), window, cx);
+                    this.begin(Pending::Recent(index), window, cx);
                 }))
             })
             .collect::<Vec<_>>();
@@ -462,7 +471,7 @@ impl Shell {
                     .child(
                         well("open-document", Icon::FolderOpen, strings::open_document()).on_click(
                             cx.listener(|this, _, window, cx| {
-                                this.guarded(Pending::Open, window, cx)
+                                this.begin(Pending::Open, window, cx)
                             }),
                         ),
                     )
@@ -476,7 +485,7 @@ impl Shell {
                     .child(
                         well("open-sample", Icon::Shapes, strings::open_sample()).on_click(
                             cx.listener(|this, _, window, cx| {
-                                this.guarded(Pending::Sample, window, cx)
+                                this.begin(Pending::Sample, window, cx)
                             }),
                         ),
                     )
@@ -855,6 +864,51 @@ impl Shell {
                                         }))
                                 },
                             )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(title(strings::open_projects()))
+                            .child(
+                                muted(strings::open_projects_hint(), palette)
+                                    .text_size(px(metrics::TEXT_S)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .p(px(2.0))
+                            .rounded(px(7.0))
+                            .bg(rgb(palette.well))
+                            .children(
+                                [
+                                    (strings::bar_side(), Icon::BarSide, ProjectBar::Side),
+                                    (strings::bar_top(), Icon::BarTop, ProjectBar::Top),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                .map(
+                                    |(index, (label, icon, bar))| {
+                                        let chosen = self.projects.bar == bar;
+                                        segment(("project-bar", index), palette, chosen)
+                                            .w(px(102.0))
+                                            .gap(px(metrics::SPACE_XS))
+                                            .child(icon_image(icon, palette.text))
+                                            .child(label)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.set_project_bar(bar, window, cx);
+                                            }))
+                                    },
+                                ),
+                            ),
                     ),
             )
             .child(title(strings::theme()))

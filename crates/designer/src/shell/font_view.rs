@@ -80,7 +80,7 @@ impl Shell {
 
     fn choose_catalog_font(&mut self, id: NodeId, family: CatalogFamily, cx: &mut Context<Self>) {
         self.font_picker = None;
-        let page = self.page;
+        let (project, page) = (self.projects.current(), self.page);
         let name = family.family.clone();
         self.status = Some(strings::font_downloading(&name).into());
         self.font_download = Some(name.clone());
@@ -92,7 +92,10 @@ impl Shell {
                 .await;
             this.update(cx, |this, cx| {
                 this.font_download = None;
-                let result = files.and_then(|files| this.use_font(page, id, &name, files, cx));
+                let result = files.and_then(|files| {
+                    this.on_project(project, |this| this.use_font(page, id, &name, files, cx))
+                        .unwrap_or_else(|| Err(strings::font_layer_gone().to_owned()))
+                });
                 this.status = Some(
                     match result {
                         Ok(_) => strings::font_embedded(&name),

@@ -92,6 +92,10 @@ pub struct CanvasHost {
     benchmark_base: Option<ViewTransform>,
 }
 
+/// The zoom and position of a document that is not on the canvas.
+#[derive(Default)]
+pub struct View(Option<(u64, PageId, ViewTransform)>);
+
 /// Where the canvas element is in the window.
 #[derive(Clone, Copy)]
 struct Placement {
@@ -284,6 +288,18 @@ impl CanvasHost {
         self.view = Some((epoch, page, view));
         self.view_revision += 1;
         true
+    }
+
+    /// Exchange the view with the one of another document. Nothing drawn for
+    /// this one is used for the other: their pages may have the same number.
+    pub fn exchange_view(&mut self, other: &mut View) {
+        std::mem::swap(&mut self.view, &mut other.0);
+        self.view_revision += 1;
+        self.rendered = None;
+        self.shown = None;
+        if let Some(layers) = &mut self.layers {
+            layers.clear();
+        }
     }
 
     /// Name of the adapter used for rendering.

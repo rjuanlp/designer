@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Several projects in one window, each in a tab with its own undo history, view
+  and selection. The bar is at the side, with three letters of the name, or at
+  the top, with whole names that shorten as it fills: Settings, Appearance.
+  Drag to reorder, `Ctrl+Tab` to change and `Ctrl+W` to close.
+- New, open, recent and import open a tab instead of replacing the document.
+  Closing asks project by project, and each is recovered on its own.
+- MCP: `list_projects`, `activate_project` and `open_project`.
 - The interface is drawn by an engine of our own, `designer-ui`, instead of
   GPUI. It looks the same. GPUI can still be chosen when building.
 - If the graphics driver stops or is updated, the window goes on with the

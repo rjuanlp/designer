@@ -79,7 +79,7 @@ impl FieldView {
         self.inset = metrics::SPACE_XS;
         self
     }
-    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.text != self.state.original {
             let value = self.state.commit();
             self.state = EditState::new((self.commit)(value, window, cx));

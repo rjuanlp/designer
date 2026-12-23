@@ -174,6 +174,10 @@ pub enum Icon {
     Detach,
     /// Settings.
     Settings,
+    /// The bar of projects at the left of the window.
+    BarSide,
+    /// The bar of projects over the header.
+    BarTop,
     /// Close a floating window.
     Close,
     /// Something opens below.
@@ -218,7 +222,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 102] = [
+    pub const ALL: [Self; 104] = [
         Self::DropShadow,
         Self::InnerShadow,
         Self::LayerBlur,
@@ -241,6 +245,8 @@ impl Icon {
         Self::SpreadX,
         Self::SpreadY,
         Self::Settings,
+        Self::BarSide,
+        Self::BarTop,
         Self::Close,
         Self::ChevronDown,
         Self::ChevronUp,
@@ -463,6 +469,14 @@ impl Icon {
             Self::Settings => (
                 "icons/settings.svg",
                 r#"<path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="2"/><circle cx="6" cy="11" r="2"/>"#,
+            ),
+            Self::BarSide => (
+                "icons/bar-side.svg",
+                r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M5.5 2.5v11M3 5h1M3 7.500h1"/>"#,
+            ),
+            Self::BarTop => (
+                "icons/bar-top.svg",
+                r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6h13M6 2.500v3.500M10 2.500v3.500"/>"#,
             ),
             Self::Close => ("icons/close.svg", r#"<path d="M4 4 12 12M12 4 4 12"/>"#),
             Self::ChevronDown => ("icons/chevron-down.svg", r#"<path d="M4 6 8 10 12 6"/>"#),

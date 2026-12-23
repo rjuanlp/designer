@@ -11,6 +11,10 @@ pub(crate) const A11Y_CONTENT_GROUP: u64 = 101;
 pub(crate) const A11Y_STATUS_NODE: u64 = 102;
 pub(crate) const A11Y_LAYER_LIST: u64 = 103;
 pub(crate) const A11Y_TOOLBAR_GROUP: u64 = 104;
+/// Stable identity of the list of open projects.
+pub(crate) const A11Y_PROJECTS: u64 = 105;
+/// Opens a new project beside the others.
+pub(crate) const A11Y_PROJECT_ADD: u64 = 106;
 pub(crate) const A11Y_NAV_BASE: u64 = 1_000;
 pub(crate) const A11Y_TOOL_BASE: u64 = 2_000;
 pub(crate) const A11Y_LAYER_BASE: u64 = 1 << 32;
@@ -136,6 +140,11 @@ pub(crate) const A11Y_ORIGINAL_SIZE: u64 = 5300;
 pub(crate) const A11Y_AUTO_LAYOUT: u64 = 5301;
 pub(crate) const A11Y_LAYER_CONTROL_BASE: u64 = 1 << 48;
 
+/// Open projects, by their identity.
+pub(crate) const A11Y_PROJECT_BASE: u64 = 1 << 56;
+/// The buttons that close them.
+pub(crate) const A11Y_PROJECT_CLOSE_BASE: u64 = 1 << 57;
+
 /// Prototype identity range.
 pub(crate) const A11Y_STATE_BASE: u64 = 1u64 << 63;
 
@@ -150,6 +159,9 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) accent: Accent,
     /// Names of the recent documents.
     pub(crate) recent: Vec<String>,
+    /// The open projects: identity, name with its state, and whether it is
+    /// the one shown.
+    pub(crate) projects: Vec<(u64, String, bool)>,
     pub(crate) tool: Tool,
     pub(crate) selection: Option<NodeId>,
     /// The other selected layers.
@@ -193,6 +205,7 @@ impl A11ySnapshot<'_> {
             can_close,
             accent,
             recent,
+            projects,
             tool,
             selection,
             others,
@@ -223,6 +236,7 @@ impl A11ySnapshot<'_> {
             can_close,
             accent,
             recent,
+            projects,
             tool,
             selection,
             others,
@@ -256,6 +270,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         can_close,
         accent,
         recent,
+        projects,
         tool,
         selection,
         others,
@@ -281,7 +296,36 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         zoom,
     } = snapshot;
     let mut nodes = Vec::new();
-    let root_children = vec![A11yNodeId(A11Y_NAV_GROUP), A11yNodeId(A11Y_CONTENT_GROUP)];
+    let mut root_children = vec![A11yNodeId(A11Y_NAV_GROUP), A11yNodeId(A11Y_CONTENT_GROUP)];
+    if dialog.is_none() && !projects.is_empty() {
+        root_children.insert(0, A11yNodeId(A11Y_PROJECTS));
+        let mut list = A11yNode::new(A11yRole::TabList);
+        let mut children = Vec::new();
+        for (project, name, shown) in projects {
+            let (id, close) = (
+                A11yNodeId(A11Y_PROJECT_BASE + project),
+                A11yNodeId(A11Y_PROJECT_CLOSE_BASE + project),
+            );
+            let mut tab = A11yNode::new(A11yRole::Tab);
+            let mut button = A11yNode::new(A11yRole::Button);
+            button.set_label(strings::close_named(&name));
+            button.add_action(A11yAction::Click);
+            tab.set_label(name);
+            tab.set_selected(shown);
+            tab.add_action(A11yAction::Click);
+            tab.add_action(A11yAction::Focus);
+            children.extend([id, close]);
+            nodes.extend([(id, tab), (close, button)]);
+        }
+        let mut add = A11yNode::new(A11yRole::Button);
+        add.set_label(strings::new_project());
+        add.add_action(A11yAction::Click);
+        children.push(A11yNodeId(A11Y_PROJECT_ADD));
+        nodes.push((A11yNodeId(A11Y_PROJECT_ADD), add));
+        list.set_label(strings::open_projects());
+        list.set_children(children);
+        nodes.push((A11yNodeId(A11Y_PROJECTS), list));
+    }
 
     let mut navigation = A11yNode::new(A11yRole::TabList);
     let mut navigation_children = Vec::new();
@@ -1272,6 +1316,7 @@ mod tests {
             can_close: true,
             accent: Accent::Plum,
             recent: vec!["Tienda".into()],
+            projects: vec![(1, "Percha".into(), true), (4, "Tienda".into(), false)],
             tool: Tool::Move,
             selection: None,
             others: Vec::new(),
@@ -1302,6 +1347,20 @@ mod tests {
             dialog: Some(dialog),
             ..snapshot(Screen::Design)
         }
+    }
+
+    #[test]
+    fn open_projects_are_tabs_that_can_be_shown_and_closed() {
+        let tree = build_accessibility_tree(snapshot(Screen::Design));
+        let find = |id: u64| tree.nodes.iter().find(|(n, _)| n.0 == id).map(|n| &n.1);
+        let second = find(A11Y_PROJECT_BASE + 4).expect("a tab");
+        assert_eq!(second.label(), Some("Tienda"));
+        assert_eq!(second.is_selected(), Some(false));
+        assert!(second.supports_action(A11yAction::Click));
+        assert!(find(A11Y_PROJECT_CLOSE_BASE + 4).is_some());
+        // Behind a window they are out of reach.
+        let tree = build_accessibility_tree(window(Dialog::Settings));
+        assert!(tree.nodes.iter().all(|(id, _)| id.0 != A11Y_PROJECTS));
     }
 
     #[test]
@@ -1359,7 +1418,11 @@ mod tests {
             let root = &tree.nodes.iter().find(|(id, _)| id.0 == 0).expect("root").1;
             assert_eq!(
                 root.children(),
-                &[A11yNodeId(A11Y_NAV_GROUP), A11yNodeId(A11Y_CONTENT_GROUP)]
+                &[
+                    A11yNodeId(A11Y_PROJECTS),
+                    A11yNodeId(A11Y_NAV_GROUP),
+                    A11yNodeId(A11Y_CONTENT_GROUP)
+                ]
             );
             let tab = &tree
                 .nodes

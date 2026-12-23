@@ -13,6 +13,11 @@ Preferences display the active named pipe and both live (`--connect`) and
 headless (`--open`) client command forms. Opened and saved documents are tracked
 in the desktop shell's recent-document list.
 
+A window can have several projects open. Revisions are never shared between
+them, so an edit meant for one is refused when another is shown. Without a
+window (`--open`) there is a single project, and the other two project tools
+are refused.
+
 ## Tools
 
 | Tool | Purpose |
@@ -23,6 +28,9 @@ in the desktop shell's recent-document list.
 | `new_document` | Replace the current document with a new empty document as one undoable change. |
 | `undo` / `redo` | Move history at an expected revision. |
 | `save` / `save_as` | Save the current document. The path must end in `.dsg`. |
+| `list_projects` | The projects open in the window: identity, name, file, unsaved changes and which one is shown. |
+| `activate_project` | Show one of them. Every other tool works on the project shown, and its answer names it. |
+| `open_project` | Open a `.dsg` file in a tab, or go to the tab it already has. Without a path, a new project. |
 | `import_figma_json` | Import a Figma `.fig` file, or structured JSON with the pictures of a folder beside it ([details](figma-migration.md)), replace the current document as one undoable change and return the loss report. |
 | `render_snapshot` | Evaluate a page at an explicit time and return its still document tree without requiring a GPU. |
 

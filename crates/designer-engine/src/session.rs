@@ -192,6 +192,26 @@ impl Session {
         self
     }
 
+    /// Give this session a revision greater than `others`, without changing
+    /// anything else. A request read from any of them can then never pass a
+    /// revision check here.
+    ///
+    /// # Panics
+    /// Panics if `others` has exhausted the revision counter.
+    pub fn outrank(&mut self, others: u64) {
+        self.revision =
+            (self.revision).max(others.checked_add(1).expect("session revision exhausted"));
+    }
+
+    /// Whether the file of this document is the one at `path`, however it is
+    /// written.
+    pub fn is_at(&self, path: &Path) -> bool {
+        self.path.as_deref().is_some_and(|own| {
+            own == path
+                || matches!((normalized_path(own), normalized_path(path)), (Ok(own), Ok(path)) if own == path)
+        })
+    }
+
     /// The current document.
     pub fn document(&self) -> &Document {
         &self.current.document
@@ -392,6 +412,35 @@ mod tests {
 
     fn count(session: &Session) -> usize {
         session.document().pages[0].nodes.len()
+    }
+
+    #[test]
+    fn a_session_shown_again_outranks_the_others_and_keeps_its_state() {
+        let mut session = Session::new(Document::empty("x"));
+        session.apply(&[add(0.0)]).expect("edit");
+        let clean = Session::new(Document::empty("y"));
+        session.outrank(7);
+        assert_eq!(session.revision(), 8);
+        // One that is ahead already stays there.
+        session.outrank(3);
+        assert_eq!(session.revision(), 8);
+        assert!(session.is_dirty() && session.can_undo() && !clean.is_dirty());
+        assert!(session.undo() && !session.is_dirty());
+    }
+
+    #[test]
+    fn a_file_is_recognized_however_its_path_is_written() {
+        let dir = std::env::temp_dir().join(format!("designer-is-at-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("in")).expect("a folder");
+        let path = dir.join("a.dsg");
+        let mut session = Session::new(Document::empty("x"));
+        assert!(!session.is_at(&path));
+        session.save_as(&path).expect("saved");
+        assert!(session.is_at(&path));
+        assert!(session.is_at(&dir.join("in").join("..").join("a.dsg")));
+        assert!(!session.is_at(&dir.join("b.dsg")));
+        drop(session);
+        std::fs::remove_dir_all(dir).expect("removable");
     }
 
     #[test]

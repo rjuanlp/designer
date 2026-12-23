@@ -15,6 +15,9 @@ mod library_view;
 mod pages_view;
 mod panels;
 mod path_view;
+mod project_bar;
+mod project_names;
+mod projects;
 mod prototype_view;
 mod selection_view;
 mod splash;
@@ -102,6 +105,12 @@ actions!(
         Open,
         /// Start a new, empty document.
         NewDocument,
+        /// Show the next open project.
+        NextProject,
+        /// Show the previous open project.
+        PreviousProject,
+        /// Close the project shown.
+        CloseProject,
         /// Delete the selected layer.
         DeleteSelection,
         /// Copy the selected layers to the clipboard.
@@ -187,8 +196,7 @@ enum Drag {
     },
 }
 
-/// Something that replaces or closes the document, and so may need the user
-/// to confirm losing unsaved changes first.
+/// Something that opens a project beside the ones already open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pending {
     New,
@@ -198,8 +206,6 @@ enum Pending {
     Open,
     /// The recent document at this position.
     Recent(usize),
-    Import,
-    Close,
 }
 
 /// What a drag preview was worked out from.
@@ -220,6 +226,7 @@ enum ListMove {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum FocusItem {
+    Project(projects::ProjectId),
     Layer(NodeId),
     Recent(usize),
     State(PrototypeStateId),
@@ -346,6 +353,9 @@ pub struct Shell {
     catalogs: [font_view::Catalog; 2],
     /// Catalog family being downloaded.
     font_download: Option<String>,
+    /// The open projects. The fields that describe a document belong to the
+    /// one shown.
+    projects: projects::Projects,
     session: Session,
     /// The uncommitted result of the drag in progress, shown instead of the
     /// session document.
@@ -372,7 +382,6 @@ pub struct Shell {
     status: Option<SharedString>,
     import_preview: Option<ImportResult>,
     import_report: Option<ImportReport>,
-    pending_import: Option<ImportResult>,
     recent_documents: Vec<PathBuf>,
     /// What is known of the recent documents, for their miniatures.
     thumbnails: HashMap<PathBuf, thumbnails::Recent>,
@@ -537,10 +546,12 @@ impl Shell {
         if crate::bridge::start_pipe_server(bridge_sender).is_err() {
             status = Some(strings::mcp_taken().into());
         }
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while let Some(request) = bridge_receiver.recv().await {
                 let reply = this
-                    .update(cx, |this, cx| this.handle_mcp_request(request.command, cx))
+                    .update_in(cx, |this, window, cx| {
+                        this.handle_mcp_request(request.command, window, cx)
+                    })
                     .unwrap_or_else(|error| SessionReply::Error {
                         error: format!("the editor window is unavailable: {error}"),
                     });
@@ -572,6 +583,7 @@ impl Shell {
             },
             splash_drawn: false,
             benchmark,
+            projects: projects::Projects::new(preferences.preferences.project_bar),
             session,
             easing_target: None,
             easing_fields: Vec::new(),
@@ -619,7 +631,6 @@ impl Shell {
             status,
             import_preview: None,
             import_report: None,
-            pending_import: None,
             recent_documents: preferences.preferences.recent.clone(),
             thumbnails: HashMap::new(),
             current_thumbnail: None,
@@ -678,7 +689,7 @@ impl Shell {
                 // GPUI's executor has no Tokio runtime; use its own timer.
                 cx.background_executor().timer(AUTOSAVE_POLL_INTERVAL).await;
                 if this
-                    .update_in(cx, |this, window, cx| this.autosave_recovery(window, cx))
+                    .update_in(cx, |this, window, cx| this.autosave_projects(window, cx))
                     .is_err()
                 {
                     break;
@@ -746,10 +757,7 @@ impl Shell {
 
     /// Name of the document: its file's, without the extension.
     fn document_name(&self) -> String {
-        match self.session.path().and_then(Path::file_stem) {
-            Some(file) => file.to_string_lossy().into_owned(),
-            None => self.session.document().name.clone(),
-        }
+        projects::name_of(&self.session)
     }
 
     fn title(&self) -> String {
@@ -791,42 +799,10 @@ impl Shell {
         }
     }
 
-    fn replace_session(&mut self, session: Session, cx: &mut Context<Self>) {
-        self.discard_paths();
-        self.request_recovery_clear();
-        self.fields.clear();
-        self.item_focus.borrow_mut().clear();
-        self.field_target = None;
-        self.animation = crate::timeline::Timeline::default();
-        self.page = session
-            .document()
-            .pages
-            .first()
-            .map_or(PageId(0), |page| page.id);
-        // `succeeding` keeps the previous session's text measurer.
-        self.session = session.succeeding(&self.session);
-        if let Some(page) = self.session.document().page(self.page) {
-            self.prototype_preview = PrototypePreview::new(page);
-        }
-        self.selection = None;
-        self.selection_box = None;
-        self.folded.clear();
-        self.drag = None;
-        self.preview = None;
-        self.import_preview = None;
-        self.tool = Tool::Move;
-        self.view_epoch += 1;
-        self.interaction = None;
-        self.drop_current_thumbnail(cx);
-        self.set_mode(Screen::Design);
-        self.home = false;
-        self.dismiss_dialog();
-        self.redraw(cx);
-    }
-
     fn handle_mcp_request(
         &mut self,
         request: SessionRequest,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SessionReply {
         let replace_document = matches!(
@@ -836,6 +812,7 @@ impl Shell {
         let changes_session = !matches!(
             &request,
             SessionRequest::ReadDocument
+                | SessionRequest::ListProjects
                 | SessionRequest::DescribeCapabilities
                 | SessionRequest::RenderSnapshot { .. }
         );
@@ -850,8 +827,16 @@ impl Shell {
                 .into(),
             };
         }
+        let request = match self.project_request(request, window, cx) {
+            Ok(Ok(mut result)) => {
+                self.name_project(&mut result);
+                return SessionReply::Ok { result };
+            }
+            Ok(Err(error)) => return SessionReply::Error { error },
+            Err(request) => request,
+        };
         match execute_session_request(&mut self.session, request) {
-            Ok(result) => {
+            Ok(mut result) => {
                 if changes_session {
                     if replace_document {
                         self.page = self
@@ -866,7 +851,6 @@ impl Shell {
                         self.set_mode(Screen::Design);
                         self.import_preview = None;
                         self.import_report = None;
-                        self.pending_import = None;
                     }
                     self.status = Some(strings::mcp_updated().into());
                     self.leave_home();
@@ -875,6 +859,7 @@ impl Shell {
                         self.load_thumbnails(cx);
                     }
                 }
+                self.name_project(&mut result);
                 SessionReply::Ok { result }
             }
             Err(error) => SessionReply::Error { error },
@@ -911,11 +896,15 @@ impl Shell {
         let target = request.target_node.0;
         match target {
             A11Y_NEW => {
-                self.guarded(Pending::New, window, cx);
+                self.begin(Pending::New, window, cx);
                 return;
             }
             A11Y_OPEN => {
-                self.guarded(Pending::Open, window, cx);
+                self.begin(Pending::Open, window, cx);
+                return;
+            }
+            A11Y_PROJECT_ADD => {
+                self.begin(Pending::New, window, cx);
                 return;
             }
             A11Y_SAVE => {
@@ -939,11 +928,11 @@ impl Shell {
                 return;
             }
             A11Y_SAVE_AS => {
-                self.save_as(cx);
+                self.save_as(window, cx);
                 return;
             }
             A11Y_SAMPLE => {
-                self.guarded(Pending::Sample, window, cx);
+                self.begin(Pending::Sample, window, cx);
                 return;
             }
             A11Y_FOLD_ALL => {
@@ -1001,6 +990,16 @@ impl Shell {
             self.select_prototype_state(PrototypeStateId(id), cx);
             return;
         }
+        if let Some(id) = target.checked_sub(A11Y_PROJECT_CLOSE_BASE) {
+            self.close_project(projects::ProjectId(id), window, cx);
+            return;
+        }
+        if let Some(id) = target.checked_sub(A11Y_PROJECT_BASE) {
+            self.settled(window, cx, move |this, window, cx| {
+                this.activate_project(projects::ProjectId(id), window, cx);
+            });
+            return;
+        }
         // The position of the target in a range of identities.
         let within = |base: u64, len: usize| {
             target
@@ -1012,9 +1011,9 @@ impl Shell {
             self.set_accent(Accent::ALL[index], cx);
             self.save_preferences(window);
         } else if let Some(index) = within(A11Y_TASK_BASE, Screen::ALL.len()) {
-            self.guarded(Pending::Task(Screen::ALL[index]), window, cx);
+            self.begin(Pending::Task(Screen::ALL[index]), window, cx);
         } else if let Some(index) = within(A11Y_RECENT_BASE, self.recent_documents.len()) {
-            self.guarded(Pending::Recent(index), window, cx);
+            self.begin(Pending::Recent(index), window, cx);
         } else if (A11Y_NAV_BASE..A11Y_NAV_BASE + Screen::ALL.len() as u64).contains(&target) {
             let screen = Screen::ALL[(target - A11Y_NAV_BASE) as usize];
             self.select_screen(screen, cx);
@@ -1068,6 +1067,18 @@ impl Shell {
                     )
                 })
                 .collect(),
+            projects: {
+                let current = self.projects.current();
+                let named = |tab: projects::Tab| {
+                    let mark = if tab.dirty {
+                        strings::unsaved_mark()
+                    } else {
+                        ""
+                    };
+                    (tab.id.0, format!("{}{mark}", tab.name), tab.id == current)
+                };
+                self.tabs().into_iter().map(named).collect()
+            },
             timeline_state: Some((
                 self.animation.channel,
                 self.animation.active_sequence,
@@ -1078,7 +1089,7 @@ impl Shell {
             can_play: self
                 .current_page()
                 .is_some_and(|p| timeline_view::has_tracks(&p.animation)),
-            narrow: layout_mode(f32::from(window.bounds().size.width)) == LayoutMode::Narrow,
+            narrow: layout_mode(self.free_area(window).2) == LayoutMode::Narrow,
             panel: self.narrow_panel,
             prototype_state: self.prototype_preview.state(),
             can_import: self.import_preview.is_some(),
@@ -1210,6 +1221,8 @@ impl Shell {
         if std::mem::take(&mut self.file_menu)
             || self.layer_menu.take().is_some()
             || self.page_menu.take().is_some()
+            || self.projects.menu.take().is_some()
+            || self.cancel_tab_drag()
             || self.cancel_list_drag()
             || self.bar_drag.take().is_some()
         {
@@ -1239,29 +1252,51 @@ impl Shell {
         self.redraw(cx);
     }
 
-    fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+    fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_and(None, window, cx);
+    }
+
+    /// Save the project shown and then, if it was saved, do something else.
+    fn save_and(
+        &mut self,
+        then: Option<projects::Then>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.home {
             return;
         }
         match self.session.save() {
             Ok(true) => {
                 self.status = Some(strings::saved(self.session.path()).into());
-                self.clear_recovery_after_save();
+                self.request_recovery_clear();
                 if let Some(path) = self.session.path().map(Path::to_owned) {
                     self.remember_document(&path);
                 }
+                if let Some(then) = then {
+                    then(self, window, cx);
+                }
             }
-            Ok(false) => return self.save_as(cx),
+            Ok(false) => return self.save_as_and(then, window, cx),
             Err(error) => self.status = Some(strings::save_failed(&error).into()),
         }
         cx.notify();
     }
 
-    fn save_as_action(&mut self, _: &SaveAs, _: &mut Window, cx: &mut Context<Self>) {
-        self.save_as(cx);
+    fn save_as_action(&mut self, _: &SaveAs, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_as(window, cx);
     }
 
-    fn save_as(&mut self, cx: &mut Context<Self>) {
+    fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_as_and(None, window, cx);
+    }
+
+    fn save_as_and(
+        &mut self,
+        then: Option<projects::Then>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.home {
             return;
         }
@@ -1280,24 +1315,34 @@ impl Shell {
         let name =
             name.unwrap_or_else(|| format!("{}.{}", self.session.document().name, dsg::EXTENSION));
         let chosen = cx.prompt_for_new_path(&directory, Some(&name));
-        cx.spawn(async move |this, cx| {
+        // Another project may be shown by the time a file is chosen.
+        let project = self.projects.current();
+        cx.spawn_in(window, async move |this, cx| {
             let result = chosen.await;
-            this.update(cx, |this, cx| {
-                this.status = match result {
-                    Ok(Ok(Some(path))) => {
-                        let path = with_extension(path);
-                        match this.session.save_as(&path) {
-                            Ok(()) => {
-                                this.clear_recovery_after_save();
-                                this.remember_document(&path);
-                                Some(strings::saved(Some(&path)).into())
-                            }
-                            Err(error) => Some(strings::save_failed(&error).into()),
-                        }
-                    }
+            this.update_in(cx, |this, window, cx| {
+                let path = match result {
+                    Ok(Ok(Some(path))) => with_extension(path),
                     Ok(Ok(None)) | Err(_) => return,
-                    Ok(Err(error)) => Some(strings::dialog_failed(&error).into()),
+                    Ok(Err(error)) => {
+                        this.status = Some(strings::dialog_failed(&error).into());
+                        return cx.notify();
+                    }
                 };
+                let saved = this.on_project(project, |this| match this.session.save_as(&path) {
+                    Ok(()) => {
+                        this.request_recovery_clear();
+                        this.remember_document(&path);
+                        this.status = Some(strings::saved(Some(&path)).into());
+                        true
+                    }
+                    Err(error) => {
+                        this.status = Some(strings::save_failed(&error).into());
+                        false
+                    }
+                });
+                if let (Some(true), Some(then)) = (saved, then) {
+                    then(this, window, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -1305,19 +1350,19 @@ impl Shell {
         .detach();
     }
 
-    fn open_dialog(&mut self, cx: &mut Context<Self>) {
+    fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: false,
+            multiple: true,
             prompt: None,
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = chosen.await;
-            this.update(cx, |this, cx| match result {
+            this.update_in(cx, |this, window, cx| match result {
                 Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.first() {
-                        this.open_path(path, cx);
+                    for path in paths {
+                        this.open_path(&path, window, cx);
                     }
                 }
                 Ok(Ok(None)) | Err(_) => {}
@@ -1332,7 +1377,7 @@ impl Shell {
     }
 
     /// Choose PNG or JPEG files and insert them centered in the view.
-    pub(crate) fn insert_image_dialog(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn insert_image_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.covered() || !self.screen.edits() {
             return;
         }
@@ -1342,10 +1387,17 @@ impl Shell {
             multiple: true,
             prompt: Some(strings::insert_image_confirm().into()),
         });
-        cx.spawn(async move |this, cx| {
+        let project = self.projects.current();
+        cx.spawn_in(window, async move |this, cx| {
             let result = chosen.await;
-            this.update(cx, |this, cx| match result {
-                Ok(Ok(Some(paths))) => this.insert_images(paths, None, cx),
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    // The project they were chosen for.
+                    this.activate_project(project, window, cx);
+                    if this.projects.current() == project {
+                        this.insert_images(paths, None, cx);
+                    }
+                }
                 Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(error)) => {
                     this.status = Some(strings::dialog_failed(&error).into());
@@ -1474,14 +1526,17 @@ impl Shell {
         .detach();
     }
 
-    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        match self.session.reopen(path) {
+    /// Open a file in a tab of its own, or go to the one it already has.
+    fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.project_at(path).filter(|_| !self.home) {
+            return self.activate_project(id, window, cx);
+        }
+        match Session::open(path) {
             Ok(session) => {
-                self.status = None;
-                self.replace_session(session, cx);
+                self.show_document(session, window, cx);
                 self.remember_document(path);
             }
-            // The current document stays open and untouched.
+            // The open projects stay as they are.
             Err(error) => {
                 self.status = Some(strings::open_failed(path, &error).into());
                 cx.notify();
@@ -1489,76 +1544,27 @@ impl Shell {
         }
     }
 
-    fn perform(&mut self, pending: Pending, window: &mut Window, cx: &mut Context<Self>) {
-        match pending {
+    /// Open something once what is being typed is in its document.
+    fn begin(&mut self, pending: Pending, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prompt_pending {
+            return;
+        }
+        self.settled(window, cx, move |this, window, cx| match pending {
             Pending::New => {
-                self.status = None;
-                self.replace_session(Session::new(Document::empty(strings::untitled())), cx);
+                let session = Session::new(Document::empty(strings::untitled()));
+                this.add_project(session, window, cx);
             }
-            Pending::Task(mode) => self.start_task(mode, cx),
+            Pending::Task(mode) => this.start_task(mode, window, cx),
             Pending::Recent(index) => {
-                if let Some(path) = self.recent_documents.get(index).cloned() {
-                    self.open_path(&path, cx);
+                if let Some(path) = this.recent_documents.get(index).cloned() {
+                    this.open_path(&path, window, cx);
                 }
             }
             Pending::Sample => {
-                self.status = None;
-                self.replace_session(Session::new(sample_document()), cx);
+                this.show_document(Session::new(sample_document()), window, cx);
             }
-            Pending::Open => self.open_dialog(cx),
-            Pending::Import => {
-                if let Some(imported) = self.pending_import.take() {
-                    let imported_count = imported.report.imported_nodes;
-                    let warning_count = import_warning_count(&imported.report);
-                    self.import_report = Some(imported.report);
-                    self.import_preview = None;
-                    self.replace_session(Session::new(imported.document), cx);
-                    self.status =
-                        Some(strings::import_applied(imported_count, warning_count).into());
-                }
-            }
-            Pending::Close => {
-                if self.autosave_in_flight {
-                    self.request_recovery_clear();
-                    self.close_after_autosave = true;
-                    return;
-                }
-                self.request_recovery_clear();
-                self.save_preferences(window);
-                self.close_approved = true;
-                window.remove_window();
-            }
-        }
-    }
-
-    /// Run `pending`, asking first if it would lose unsaved changes.
-    fn guarded(&mut self, pending: Pending, window: &mut Window, cx: &mut Context<Self>) {
-        self.finish_text_edit(Some(window), cx);
-        if !self.session.is_dirty() {
-            return self.perform(pending, window, cx);
-        }
-        self.prompt_pending = true;
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            strings::unsaved_title(),
-            Some(strings::unsaved_detail()),
-            &[strings::discard(), strings::keep_editing()],
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, _| this.prompt_pending = false).ok();
-            if answer == Ok(0) {
-                this.update_in(cx, |this, window, cx| this.perform(pending, window, cx))
-                    .ok();
-            } else if pending == Pending::Import {
-                this.update(cx, |this, _| {
-                    this.import_preview = this.pending_import.take();
-                })
-                .ok();
-            }
-        })
-        .detach();
+            Pending::Open => this.open_dialog(window, cx),
+        });
     }
 
     /// Give the canvas a GPU, once there is one.
@@ -1575,37 +1581,31 @@ impl Shell {
         .detach();
     }
 
-    /// Whether the window may close now. With unsaved changes the user is
-    /// asked, and the window closes later if they agree.
-    pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.close_approved {
-            self.close_approved = false;
-            return true;
-        }
-        // What is being written is a change too.
-        self.finish_text_edit(Some(window), cx);
-        if !self.session.is_dirty() {
-            if self.autosave_in_flight {
-                self.request_recovery_clear();
-                self.close_after_autosave = true;
-                return false;
-            }
-            self.request_recovery_clear();
-            self.save_preferences(window);
-            return true;
-        }
-        cx.defer_in(window, |this, window, cx| {
-            this.guarded(Pending::Close, window, cx);
-        });
-        false
-    }
-
     fn new_document(&mut self, _: &NewDocument, window: &mut Window, cx: &mut Context<Self>) {
-        self.guarded(Pending::New, window, cx);
+        self.begin(Pending::New, window, cx);
     }
 
     fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
-        self.guarded(Pending::Open, window, cx);
+        self.begin(Pending::Open, window, cx);
+    }
+
+    fn next_project(&mut self, _: &NextProject, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_project(1, window, cx);
+    }
+
+    fn previous_project(
+        &mut self,
+        _: &PreviousProject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_project(-1, window, cx);
+    }
+
+    fn close_current(&mut self, _: &CloseProject, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.covered() {
+            self.close_project(self.projects.current(), window, cx);
+        }
     }
 
     fn zoom_canvas(&mut self, factor: f64, cx: &mut Context<Self>) {
@@ -2208,6 +2208,7 @@ impl Shell {
         preferences.accent = self.accent;
         preferences.language = designer_engine::language::current();
         preferences.toolbar = self.toolbar;
+        preferences.project_bar = self.projects.bar;
         preferences.timeline_open = self.screen == Screen::Animate;
         preferences.components_open = self.components_open;
         preferences.panels = self.panel_sizes;
@@ -2232,10 +2233,6 @@ impl Shell {
         }
     }
 
-    fn clear_recovery_after_save(&mut self) {
-        self.request_recovery_clear();
-    }
-
     fn request_recovery_clear(&mut self) {
         if self.autosave_in_flight {
             self.recovery_clear_pending = true;
@@ -2248,30 +2245,24 @@ impl Shell {
         }
     }
 
-    fn autosave_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Write the snapshot of a project, which is the one in the shell now, if
+    /// it is due. Returns whether it is being written.
+    fn autosave_recovery(
+        &mut self,
+        project: projects::ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.session.is_dirty() {
-            if self.autosave_in_flight {
-                self.recovery_clear_pending = true;
-                return;
+            if self.autosave_in_flight || self.recovery.has_snapshot() {
+                self.request_recovery_clear();
             }
-            if self.recovery.has_snapshot() {
-                match self.recovery.clear() {
-                    Ok(()) => self.autosave_clock.reset(),
-                    Err(error) => {
-                        self.status = Some(strings::recovery_failed(&error).into());
-                    }
-                }
-            }
-            return;
+            return false;
         }
         let now = Instant::now();
         let revision = self.session.revision();
-        if self.autosave_in_flight
-            || !self
-                .autosave_clock
-                .due(self.session.is_dirty(), revision, now)
-        {
-            return;
+        if self.autosave_in_flight || !self.autosave_clock.due(true, revision, now) {
+            return false;
         }
         let target = match self.recovery.prepare() {
             Ok(target) => target,
@@ -2279,7 +2270,7 @@ impl Shell {
                 self.autosave_clock.record(None, now);
                 self.status = Some(strings::recovery_save_failed(&error).into());
                 cx.notify();
-                return;
+                return false;
             }
         };
         let document = self.session.document().clone();
@@ -2291,41 +2282,12 @@ impl Shell {
                 .background_spawn(async move { target.write(&document, original.as_deref()) })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                this.autosave_in_flight = false;
-                if this.recovery_clear_pending {
-                    this.recovery_clear_pending = false;
-                    if let Err(error) = this.recovery.clear() {
-                        this.status = Some(strings::recovery_failed(&error).into());
-                    } else {
-                        this.autosave_clock.reset();
-                    }
-                } else {
-                    match result {
-                        Ok(()) if !this.session.is_dirty() => {
-                            if let Err(error) = this.recovery.clear() {
-                                this.status = Some(strings::recovery_failed(&error).into());
-                            } else {
-                                this.autosave_clock.reset();
-                            }
-                        }
-                        Ok(()) => {}
-                        Err(error) => {
-                            this.autosave_clock.record(None, Instant::now());
-                            this.status = Some(strings::recovery_save_failed(&error).into());
-                        }
-                    }
-                }
-                if this.close_after_autosave {
-                    this.close_after_autosave = false;
-                    this.save_preferences(window);
-                    this.close_approved = true;
-                    window.remove_window();
-                }
-                cx.notify();
+                this.autosave_ended(project, result, window, cx);
             })
             .ok();
         })
         .detach();
+        true
     }
 
     fn offer_next_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2387,16 +2349,22 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let invalid = orphan.document.is_err();
-        let mut opened_recovery = false;
         match (invalid, answer) {
             (false, Some(0)) => {
                 let info = orphan.info.ok();
                 let original = info.and_then(|info| info.original_path);
                 match orphan.document {
                     Ok(document) => {
+                        // The file may be open as it was last saved. Its tab
+                        // gives way, and with it the lock on the file.
+                        let saved = (original.as_deref())
+                            .and_then(|path| self.project_at(path))
+                            .filter(|_| !self.home);
+                        if let Some(id) = saved {
+                            self.give_way(id);
+                        }
                         let session = Session::recovered(document, original.as_deref());
-                        opened_recovery = true;
-                        self.replace_session(session, cx);
+                        self.show_document(session, window, cx);
                         let result = self
                             .recovery
                             .prepare()
@@ -2427,9 +2395,7 @@ impl Shell {
             }
             _ => {}
         }
-        if !opened_recovery {
-            self.offer_next_recovery(window, cx);
-        }
+        self.offer_next_recovery(window, cx);
     }
 
     fn set_theme(&mut self, dark: bool, cx: &mut Context<Self>) {
@@ -2458,11 +2424,16 @@ impl Shell {
     }
     fn apply_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.a11y_focus = A11yNodeId(A11Y_IMPORT_APPLY);
-        if let Some(imported) = self.import_preview.take() {
-            self.import_report = Some(imported.report.clone());
-            self.pending_import = Some(imported);
-            self.guarded(Pending::Import, window, cx);
-        }
+        let Some(imported) = self.import_preview.take() else {
+            return;
+        };
+        self.settled(window, cx, move |this, window, cx| {
+            let count = imported.report.imported_nodes;
+            let warnings = import_warning_count(&imported.report);
+            this.import_report = Some(imported.report);
+            this.show_document(Session::new(imported.document), window, cx);
+            this.status = Some(strings::import_applied(count, warnings).into());
+        });
     }
     fn select_prototype_state(&mut self, id: PrototypeStateId, cx: &mut Context<Self>) {
         self.a11y_focus = A11yNodeId(A11Y_STATE_BASE.saturating_add(id.0));
@@ -2530,6 +2501,13 @@ impl Shell {
                     .scroll_to_item(index, gpui::ScrollStrategy::Center);
             }
             FocusItem::Recent(_) => {}
+            FocusItem::Project(id) => {
+                self.settled(window, cx, move |this, window, cx| {
+                    this.activate_project(id, window, cx);
+                    window.focus(&this.item_handle(item, cx));
+                });
+                return;
+            }
             FocusItem::State(id) => self.select_prototype_state(id, cx),
             FocusItem::Sequence(sequence) => self.select_sequence(sequence, cx),
             FocusItem::Keyframe(time) => self.seek_animation(time, cx),
@@ -3264,19 +3242,20 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let viewport = window.viewport_size();
+        let (left, top, window_width, window_height) = self.free_area(window);
+        let top = top + metrics::HEADER_HEIGHT;
         let animating = self.screen == Screen::Animate;
         let timeline = if animating {
             self.panel_size(panels::Panel::Timeline, window)
         } else {
             0.0
         };
-        let height = f32::from(viewport.height) - metrics::HEADER_HEIGHT - timeline;
+        let height = window_height - metrics::HEADER_HEIGHT - timeline;
         let body = match mode {
             LayoutMode::Wide => {
                 let layers = self.panel_size(panels::Panel::Layers, window);
                 let inspector = self.panel_size(panels::Panel::Inspector, window);
-                let width = f32::from(viewport.width) - layers - inspector;
+                let width = window_width - layers - inspector;
                 div()
                     .flex()
                     .flex_1()
@@ -3293,7 +3272,7 @@ impl Shell {
                             .child(self.grip(panels::Panel::Layers, layers, palette, cx)),
                     )
                     .child(div().flex_1().min_w_0().h_full().child(self.canvas_panel(
-                        (layers, metrics::HEADER_HEIGHT),
+                        (left + layers, top),
                         (width, height),
                         palette,
                         cx,
@@ -3315,8 +3294,8 @@ impl Shell {
                 let panel = match self.narrow_panel {
                     NarrowPanel::Layers => self.layers_panel(window, palette, cx),
                     NarrowPanel::Canvas => self.canvas_panel(
-                        (0.0, metrics::HEADER_HEIGHT + above),
-                        (f32::from(viewport.width), height - above),
+                        (left, top + above),
+                        (window_width, height - above),
                         palette,
                         cx,
                     ),
@@ -3451,7 +3430,7 @@ impl Render for Shell {
         }
         let build_began = Instant::now();
         let palette = self.palette();
-        let mode = layout_mode(f32::from(window.viewport_size().width));
+        let mode = layout_mode(self.free_area(window).2);
         self.register_document_fonts();
         self.sync_fields(window, cx);
         self.sync_easing_fields(window, cx);
@@ -3472,10 +3451,13 @@ impl Render for Shell {
             }
         });
         let header = shown.then(|| self.header(mode, window, &palette, cx));
+        let bar = (shown.then(|| self.project_bar(window, &palette, cx))).flatten();
+        let (bar_left, bar_top) = self.bar_room();
         let menu = self.file_menu_view(&palette, cx);
         let layer_menu = self
             .layer_menu_view(window, &palette, cx)
-            .or_else(|| self.page_menu_view(window, &palette, cx));
+            .or_else(|| self.page_menu_view(window, &palette, cx))
+            .or_else(|| self.project_menu_view(window, &palette, cx));
         let dragged = self.dragged_label(&palette);
         let picker = self.picker_view(&palette, cx).filter(|_| shown);
         let dialog = if shown {
@@ -3500,6 +3482,9 @@ impl Render for Shell {
             .on_action(cx.listener(Self::save_as_action))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::new_document))
+            .on_action(cx.listener(Self::next_project))
+            .on_action(cx.listener(Self::previous_project))
+            .on_action(cx.listener(Self::close_current))
             .on_action(cx.listener(Self::delete_selection))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::duplicate))
@@ -3514,7 +3499,9 @@ impl Render for Shell {
             .on_action(cx.listener(Self::zoom_out))
             .on_action(cx.listener(Self::zoom_fit))
             .on_action(cx.listener(Self::zoom_reset))
-            .on_action(cx.listener(|this, _: &InsertImage, _, cx| this.insert_image_dialog(cx)))
+            .on_action(cx.listener(|this, _: &InsertImage, window, cx| {
+                this.insert_image_dialog(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CreateComponent, _, cx| {
                 if let Some(id) = this.selection
                     && this.screen.edits()
@@ -3540,6 +3527,7 @@ impl Render for Shell {
                 this.playhead_move(event, cx);
                 this.row_drag_move(event, cx);
                 this.page_drag_move(event, cx);
+                this.tab_drag_move(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -3550,6 +3538,7 @@ impl Render for Shell {
                     this.playhead_drag = None;
                     this.end_row_drag(cx);
                     this.end_page_drag(cx);
+                    this.end_tab_drag(cx);
                 }),
             )
             .on_mouse_up_out(
@@ -3561,6 +3550,7 @@ impl Render for Shell {
                     this.playhead_drag = None;
                     this.end_row_drag(cx);
                     this.end_page_drag(cx);
+                    this.end_tab_drag(cx);
                 }),
             )
             .on_key_down(cx.listener(Self::track_space))
@@ -3569,11 +3559,16 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
+            // Only what flows gives room to the bar; what floats keeps the
+            // coordinates of the window.
+            .pl(px(bar_left))
+            .pt(px(bar_top))
             .bg(rgb(palette.app))
             .text_color(rgb(palette.text))
             .text_size(px(metrics::TEXT_M))
             .children(header)
             .children(content)
+            .children(bar)
             .children(menu)
             .children(layer_menu)
             .children(dragged)

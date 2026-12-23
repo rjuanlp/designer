@@ -1024,3 +1024,60 @@ changing mode, later. The runs of thirty minutes are in the next entry.
 The proposal for projects in tabs and workspaces is `propuestas/workspaces.dsg`,
 made through `designer-mcp`. Its nine pages, four animations and prototype were
 tried in the application. It waits for approval; nothing of it is programmed.
+
+## 2026-12-22 — Thirty minutes of use, and several projects in a window
+
+By Claude. `soak.ps1`, thirty minutes, both engines at the same time on the same
+computer and, near the end, with compilations running. The times are a guide and not a
+clean comparison:
+
+| | `designer-ui` | GPUI |
+| --- | --- | --- |
+| Actions | 74,744 | 78,757 |
+| Memory at the end | 721 MB, +35 | 1,032 MB, +120 |
+| Median, p99, worst answer | 0.3, 18.5, 164.4 ms | 0.4, 21.0, 621.1 ms |
+| Result of the script | ok | fails: more than 60 MB of growth, one line in the log |
+
+That line is the MCP pipe, which the other program held; it is not a fault of
+GPUI.
+
+Branch `claude/workspaces`: the approved proposal, first part. The state of a
+document is exchanged with the one on screen, without copying it. Work that ends
+late (saving, recovery copies, choosing pictures, fonts) goes to the project
+that asked for it.
+
+Tried in the real application, in Spanish: 30 projects, both bars, dark; the
+top bar in light and 390 pixels wide; reordering, the menu of a tab, `Ctrl+Tab`,
+`Ctrl+W`, saving from the question, the setting; ending the program by
+force with two changed projects and recovering both; closing the window,
+cancelling, and discarding one by one. Fixed on the way: the close button
+covered letters of narrow tabs, a long path left the box of the recovery
+question, and closing the window spoke of closing a tab.
+
+RTX 4050 Laptop, 1440 x 900, longest time without an answer when changing
+project:
+
+| Open | Median | Worst | Private memory |
+| --- | --- | --- | --- |
+| 5 small | 7.1 ms | 8.0 ms | 686 MB |
+| 20 small | 8.2 ms | 10.9 ms | 689 MB |
+| 2 of 10,000 layers | 48.6 ms | 50.5 ms | 713 MB |
+
+With nothing open it is 679 MB.
+
+Found, older than this work and not fixed:
+
+- Of eight pictures of 24 megapixels on screen only two are drawn. Vello puts
+  all of them in one texture of 8192 pixels a side and skips what does not fit.
+- 200 edits of a page of 10,000 layers take 863 MB of history: each keeps a copy
+  of its page.
+- Every layer of a page is encoded on each frame, also outside the view.
+
+The question of a warning now starts on its last answer, so Enter saves or keeps
+instead of discarding. A tab being dragged is drawn over the others. With GPUI:
+both `Ctrl+Tab` and dragging a tab of the top bar.
+
+`check-close.ps1`, twice with this engine: ok. `scripts\verify.ps1 -Gpu`: exit 0.
+
+Not tried: the English texts on screen, a screen reader, pressing the middle button.
+Several windows and moving a tab to another one are not made.

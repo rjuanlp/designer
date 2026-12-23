@@ -67,6 +67,18 @@ pub enum SessionRequest {
         /// Source JSON file.
         path: String,
     },
+    /// List the projects open in the window.
+    ListProjects,
+    /// Show another open project. The other requests act on the one shown.
+    ActivateProject {
+        /// Identifier from the list of projects.
+        project: u64,
+    },
+    /// Open a project beside the others and show it.
+    OpenProject {
+        /// The `.dsg` file, or nothing for a new document.
+        path: Option<String>,
+    },
     /// Evaluate a page at the requested time.
     RenderSnapshot {
         /// Page identifier.
@@ -201,6 +213,16 @@ pub fn execute_session_request(
                 "revision": session.revision(),
                 "report": report
             }))
+        }
+        // The application answers these itself when it has several.
+        SessionRequest::ListProjects => Ok(json!({"projects": [{
+            "name": session.document().name,
+            "path": session.path().map(|path| path.to_string_lossy().into_owned()),
+            "dirty": session.is_dirty(),
+            "active": true
+        }]})),
+        SessionRequest::ActivateProject { .. } | SessionRequest::OpenProject { .. } => {
+            Err("only the running application holds several projects".into())
         }
         SessionRequest::RenderSnapshot { page_id, time_ms } => {
             let page = session

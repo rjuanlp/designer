@@ -91,6 +91,17 @@ impl Accent {
     }
 }
 
+/// Where the bar with the open projects is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectBar {
+    /// At the left, with short names; the default.
+    #[default]
+    Side,
+    /// Over the header, with whole names while they fit.
+    Top,
+}
+
 /// The canvas edge the tool bar rests on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -174,6 +185,9 @@ pub struct Preferences {
     /// Position of the floating tool bar.
     #[serde(default)]
     pub toolbar: ToolbarPlace,
+    /// Where the bar with the open projects is.
+    #[serde(default)]
+    pub project_bar: ProjectBar,
     /// Whether the timeline starts expanded.
     #[serde(default)]
     pub timeline_open: bool,
@@ -199,6 +213,7 @@ impl Default for Preferences {
             accent: Accent::Plum,
             language: Language::Spanish,
             toolbar: ToolbarPlace::default(),
+            project_bar: ProjectBar::default(),
             timeline_open: false,
             components_open: false,
             window_size: None,
@@ -357,6 +372,7 @@ mod tests {
         assert_eq!(old.theme, Theme::Light);
         assert_eq!(old.accent, Accent::Plum);
         assert_eq!(old.toolbar, ToolbarPlace::default());
+        assert_eq!(old.project_bar, ProjectBar::Side);
     }
 
     #[test]

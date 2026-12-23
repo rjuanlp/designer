@@ -22,6 +22,8 @@ pub const HOVER_IN: Duration = Duration::from_millis(140);
 pub const HOVER_OUT: Duration = Duration::from_millis(180);
 /// The mode switcher slides and the header changes color.
 pub const MODE: Duration = Duration::from_millis(220);
+/// The tabs of the projects and the mark of the one shown move.
+pub const TAB: Duration = Duration::from_millis(220);
 /// The tool bar reaches the place where it was dropped.
 pub const DROP: Duration = Duration::from_millis(220);
 /// A window comes in.

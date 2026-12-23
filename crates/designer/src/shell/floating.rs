@@ -443,11 +443,11 @@ impl Shell {
                     false,
                 )
                 .size(px(metrics::TOOL))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     if !this.screen.edits() {
                         this.select_screen(Screen::Design, cx);
                     }
-                    this.insert_image_dialog(cx);
+                    this.insert_image_dialog(window, cx);
                 })),
             )
             .into_any_element()

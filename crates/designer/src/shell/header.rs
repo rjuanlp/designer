@@ -114,7 +114,7 @@ impl Shell {
             .text_color(rgb(band.text))
             .children(self.recolor.filter(|change| change.sweep).map(|change| {
                 // The old color stays at the right until the new one arrives.
-                let width = f32::from(window.viewport_size().width);
+                let width = self.free_area(window).2;
                 let from = width * motion::sweep(change.progress());
                 div()
                     .absolute()
@@ -321,10 +321,11 @@ impl Shell {
                 .child(div().flex_1().child(label))
                 .child(muted(keys, palette).text_size(px(metrics::TEXT_S)))
         };
+        let (left, top) = self.bar_room();
         let menu = div()
             .absolute()
-            .left(px(MENU.0))
-            .top(px(MENU.1))
+            .left(px(left + MENU.0))
+            .top(px(top + MENU.1))
             .w(px(MENU.2))
             .occlude()
             .flex()
@@ -355,9 +356,9 @@ impl Shell {
                     strings::save_as(),
                     strings::save_as_keys(),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     this.file_menu = false;
-                    this.save_as(cx);
+                    this.save_as(window, cx);
                 })),
             )
             .child(

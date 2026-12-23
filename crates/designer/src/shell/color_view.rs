@@ -122,6 +122,13 @@ pub(super) struct Picker {
     used: Vec<Color>,
 }
 
+impl Picker {
+    /// Its fields, which may hold a value not accepted yet.
+    pub(super) fn fields(&self) -> [&gpui::Entity<FieldView>; 3] {
+        [&self.hex, &self.opacity, &self.angle]
+    }
+}
+
 /// The colors a page uses, most frequent first.
 fn page_colors(page: &Page) -> Vec<Color> {
     /// How often each color appears, and when it was first seen.
