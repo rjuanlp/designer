@@ -30,8 +30,9 @@ What works today:
   the preview.
 - **Files:** save, open, recovery after an unexpected exit, and import of
   Figma `.fig` files, or structured JSON, with a report of what was lost.
-- **Export:** PNG and SVG of a page or a layer, and animations as MP4 (Windows
-  only), GIF, APNG or single PNG frames.
+- **Export:** PNG and SVG of a page or a layer; PDF with a sheet for each frame, in
+  the order you want; and animations as MP4 (Windows only), GIF, APNG or single
+  PNG frames.
 - **Interface:** three modes (design, animate, prototype); three arrangements
   (at hand, clear and focus); floating panels, a quick wheel and a bar beside the
   selection; and eighteen color themes, each light and dark.
@@ -67,7 +68,7 @@ Development and testing have only been done on Windows 11.
 - [Migration from Figma](docs/figma-migration.md)
 - [Document format](docs/dsg-format.md): [text and images](docs/text-images-format.md),
   [layout](docs/layout-format.md), [components and styles](docs/components-format.md)
-- [Architecture](replica/architecture.md), [interface engine](docs/interface-engine.md) and [GPU interop](docs/gpu-interop.md)
+- [Architecture](replica/architecture.md) and [interface engine](docs/interface-engine.md)
 - [Benchmark](docs/benchmark.md)
 - [Release procedure](docs/releases.md)
 - [Forking and maintaining a derivative](docs/forking.md)

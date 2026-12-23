@@ -93,7 +93,7 @@ impl EditState {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
     }
 
-    /// Selection in the UTF-16 offsets used by GPUI's input handler.
+    /// Selection in the UTF-16 offsets used by the input handler.
     pub fn selection_utf16(&self) -> Range<usize> {
         let range = self.selection();
         self.text[..range.start].encode_utf16().count()

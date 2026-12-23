@@ -1,7 +1,7 @@
-//! GPUI single-line input backed by the pure editing state.
+//! Single-line input backed by the pure editing state.
 use super::EditState;
 use crate::theme::{Palette, metrics};
-use gpui::{prelude::*, *};
+use designer_ui::{prelude::*, *};
 use std::ops::Range;
 type Commit = dyn Fn(String, &mut Window, &mut App) -> String;
 /// Adjust a numeric field by a number of steps; returns the text to show.

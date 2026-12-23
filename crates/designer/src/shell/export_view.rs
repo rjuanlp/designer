@@ -16,7 +16,7 @@ use designer_render::{
     RenderContext,
     export::{Assets, Exporter, MAX_SIDE, Note, Subject, make},
 };
-use gpui::{Corners, RenderImage, size};
+use designer_ui::{Corners, RenderImage, size};
 
 /// Longest side of the picture shown, in pixels.
 const PREVIEW_SIDE: u32 = 960;
@@ -330,7 +330,7 @@ pub(super) fn fitted(image: &RenderImage, at: Bounds<Pixels>) -> Bounds<Pixels> 
     let place = (f32::from(at.size.width), f32::from(at.size.height));
     let scale = (place.0 / width).min(place.1 / height);
     let shown = size(px(width * scale), px(height * scale));
-    let corner = gpui::point(
+    let corner = designer_ui::point(
         at.left() + (at.size.width - shown.width) / 2.0,
         at.top() + (at.size.height - shown.height) / 2.0,
     );
@@ -839,8 +839,8 @@ impl Shell {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(gpui::relative(at * 1.06 - behind))
-                .w(gpui::relative(0.02))
+                .left(designer_ui::relative(at * 1.06 - behind))
+                .w(designer_ui::relative(0.02))
                 .bg(rgb(color))
         };
         div()
@@ -853,7 +853,7 @@ impl Shell {
                     .top_0()
                     .bottom_0()
                     .right_0()
-                    .left(gpui::relative(at))
+                    .left(designer_ui::relative(at))
                     .bg(rgb(palette.well))
                     .opacity(0.6),
             )
@@ -938,7 +938,7 @@ impl Shell {
         let title = |label: &'static str| {
             div()
                 .text_size(px(14.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .child(label)
         };
         let well = || {
@@ -1019,7 +1019,7 @@ impl Shell {
                                 div()
                                     .text_size(px(14.0))
                                     .when(chosen, |this| {
-                                        this.font_weight(gpui::FontWeight::SEMIBOLD)
+                                        this.font_weight(designer_ui::FontWeight::SEMIBOLD)
                                     })
                                     .child(format!("{scale}x")),
                             )

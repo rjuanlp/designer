@@ -34,8 +34,8 @@ pub(super) struct Parked {
     autosave_clock: AutosaveClock,
     autosave_in_flight: bool,
     recovery_clear_pending: bool,
-    layers_scroll: gpui::UniformListScrollHandle,
-    pages_scroll: gpui::ScrollHandle,
+    layers_scroll: designer_ui::UniformListScrollHandle,
+    pages_scroll: designer_ui::ScrollHandle,
     view_epoch: u64,
     view: View,
 }
@@ -59,8 +59,8 @@ impl Parked {
             autosave_clock: AutosaveClock::default(),
             autosave_in_flight: false,
             recovery_clear_pending: false,
-            layers_scroll: gpui::UniformListScrollHandle::new(),
-            pages_scroll: gpui::ScrollHandle::new(),
+            layers_scroll: designer_ui::UniformListScrollHandle::new(),
+            pages_scroll: designer_ui::ScrollHandle::new(),
             view_epoch: 0,
             view: View::default(),
         }
@@ -100,7 +100,7 @@ pub(super) struct Projects {
     pub bar: ProjectBar,
     pub drag: Option<TabDrag>,
     pub menu: Option<(ProjectId, Point<Pixels>)>,
-    pub scroll: gpui::ScrollHandle,
+    pub scroll: designer_ui::ScrollHandle,
     pub drawn: project_bar::Drawn,
 }
 
@@ -123,7 +123,7 @@ impl Projects {
             bar,
             drag: None,
             menu: None,
-            scroll: gpui::ScrollHandle::new(),
+            scroll: designer_ui::ScrollHandle::new(),
             drawn: Default::default(),
         }
     }
@@ -325,8 +325,8 @@ impl Shell {
     // Changing the project shown.
 
     /// The fields with a value typed and not accepted yet.
-    fn typed_fields(&self, cx: &App) -> Vec<gpui::Entity<FieldView>> {
-        let mut fields: Vec<&gpui::Entity<FieldView>> = Vec::new();
+    fn typed_fields(&self, cx: &App) -> Vec<designer_ui::Entity<FieldView>> {
+        let mut fields: Vec<&designer_ui::Entity<FieldView>> = Vec::new();
         fields.extend(self.fields.iter().map(|(_, view)| view));
         fields.extend(self.pieces.inside.name.iter().map(|(_, view)| view));
         fields.extend(&self.easing_fields);

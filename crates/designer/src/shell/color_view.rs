@@ -9,7 +9,7 @@ use crate::inspector::{self, Field};
 use crate::shell::inspector_view::Target;
 use crate::text_field::view::FieldView;
 use designer_core::{Gradient, GradientKind, GradientStop, MAX_GRADIENT_STOPS, StyleId, StyleSlot};
-use gpui::{FocusHandle, linear_color_stop, linear_gradient, relative};
+use designer_ui::{FocusHandle, linear_color_stop, linear_gradient, relative};
 
 /// Width of the palette.
 const WIDTH: f32 = 252.0;
@@ -122,16 +122,16 @@ pub(super) struct Picker {
     draft: Option<Paint>,
     /// Where each part was painted last.
     areas: Rc<RefCell<HashMap<Part, Bounds<Pixels>>>>,
-    hex: gpui::Entity<FieldView>,
-    opacity: gpui::Entity<FieldView>,
-    angle: gpui::Entity<FieldView>,
+    hex: designer_ui::Entity<FieldView>,
+    opacity: designer_ui::Entity<FieldView>,
+    angle: designer_ui::Entity<FieldView>,
     /// Colors the page already uses.
     used: Vec<Color>,
 }
 
 impl Picker {
     /// Its fields, which may hold a value not accepted yet.
-    pub(super) fn fields(&self) -> [&gpui::Entity<FieldView>; 3] {
+    pub(super) fn fields(&self) -> [&designer_ui::Entity<FieldView>; 3] {
         [&self.hex, &self.opacity, &self.angle]
     }
 }
@@ -256,17 +256,17 @@ pub(super) fn paint_sample(
             };
             let quad = |x: f32, y: f32, size: f32| {
                 Bounds::new(
-                    bounds.origin + gpui::point(px(x), px(y)),
-                    gpui::size(px(size.min(width - x)), px(size.min(height - y))),
+                    bounds.origin + designer_ui::point(px(x), px(y)),
+                    designer_ui::size(px(size.min(width - x)), px(size.min(height - y))),
                 )
             };
             if clear {
                 for (x, y, n) in cells(CELL) {
-                    window.paint_quad(gpui::fill(quad(x, y, CELL), checks[n % 2]));
+                    window.paint_quad(designer_ui::fill(quad(x, y, CELL), checks[n % 2]));
                 }
             }
             let Some(gradient) = &gradient else {
-                window.paint_quad(gpui::fill(bounds, thumbnails::hsla(color)));
+                window.paint_quad(designer_ui::fill(bounds, thumbnails::hsla(color)));
                 return;
             };
             let (w, h) = (f64::from(width.max(1.0)), f64::from(height.max(1.0)));
@@ -281,7 +281,7 @@ pub(super) fn paint_sample(
                     linear_color_stop(at(x), 0.0),
                     linear_color_stop(at(x + cell), 1.0),
                 );
-                window.paint_quad(gpui::fill(quad(x, y, cell), blend));
+                window.paint_quad(designer_ui::fill(quad(x, y, cell), blend));
             }
         },
     )
@@ -908,7 +908,7 @@ impl Shell {
             .children(self.color_editor(picker, &paint, palette, cx))
             .children(self.swatch_groups(picker, palette, cx));
         // The panels are at the right, so it opens to the left of them.
-        let corner = gpui::point(picker.at.x - px(metrics::SPACE_L), picker.at.y);
+        let corner = designer_ui::point(picker.at.x - px(metrics::SPACE_L), picker.at.y);
         Some(
             div()
                 .absolute()
@@ -919,8 +919,8 @@ impl Shell {
                 .child(Self::follow_pointer(cx))
                 .children(self.layer_places(picker, &paint, palette, cx))
                 .child(
-                    gpui::anchored()
-                        .anchor(gpui::Corner::TopRight)
+                    designer_ui::anchored()
+                        .anchor(designer_ui::Corner::TopRight)
                         .position(corner)
                         .snap_to_window_with_margin(px(metrics::SPACE_S))
                         .child(panel),
@@ -1001,12 +1001,14 @@ impl Shell {
             move |_, (), window, _| {
                 let moved = shell.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase == gpui::DispatchPhase::Capture {
+                    if phase == designer_ui::DispatchPhase::Capture {
                         let _ = moved.update(cx, |this, cx| this.pick_moved(event, cx));
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
+                    if phase == designer_ui::DispatchPhase::Capture
+                        && event.button == MouseButton::Left
+                    {
                         let _ = shell.update(cx, |this, cx| this.end_pick(cx));
                     }
                 });
@@ -1062,7 +1064,7 @@ impl Shell {
                         None => mark.left(relative(x as f32)).top(relative(y as f32)),
                     })
                     .occlude()
-                    .cursor(gpui::CursorStyle::PointingHand)
+                    .cursor(designer_ui::CursorStyle::PointingHand)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -1096,8 +1098,8 @@ impl Shell {
             let (right, bottom) =
                 canvas.window_point(bounds.x + bounds.width, bounds.y + bounds.height)?;
             Some(Bounds::from_corners(
-                gpui::point(px(left), px(top)),
-                gpui::point(px(right), px(bottom)),
+                designer_ui::point(px(left), px(top)),
+                designer_ui::point(px(right), px(bottom)),
             ))
         };
         match paint {
@@ -1142,7 +1144,7 @@ impl Shell {
             .id("gradient-colors")
             .relative()
             .h(px(height))
-            .cursor(gpui::CursorStyle::Crosshair)
+            .cursor(designer_ui::CursorStyle::Crosshair)
             .tooltip(tooltip(strings::gradient_add_here(), palette))
             .child(framed(palette).child(paint_sample(
                 gradient.first_color(),
@@ -1290,7 +1292,7 @@ impl Shell {
             .id("color-square")
             .relative()
             .h(px(SQUARE))
-            .cursor(gpui::CursorStyle::Crosshair)
+            .cursor(designer_ui::CursorStyle::Crosshair)
             .child(
                 framed(palette)
                     .child(layer().bg(blend(90.0, white, pure(hsv.hue))))
@@ -1310,7 +1312,7 @@ impl Shell {
             .id("color-hue")
             .relative()
             .h(px(BAR))
-            .cursor(gpui::CursorStyle::Crosshair)
+            .cursor(designer_ui::CursorStyle::Crosshair)
             .child(framed(palette).flex().children(hues))
             .child(Self::part_area(picker, Part::Hue))
             .child(mark(hsv.hue, 0.5, pure(hsv.hue)))
@@ -1324,7 +1326,7 @@ impl Shell {
                     .id("color-opacity")
                     .relative()
                     .h(px(BAR))
-                    .cursor(gpui::CursorStyle::Crosshair)
+                    .cursor(designer_ui::CursorStyle::Crosshair)
                     .tooltip(tooltip(strings::color_opacity(), palette))
                     .child(framed(palette).child(paint_sample(color, Some(fade), CELL, palette)))
                     .child(Self::part_area(picker, Part::Alpha))

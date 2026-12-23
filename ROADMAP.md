@@ -39,12 +39,11 @@ wait for the beta, which has everything planned and only gets fixes.
 
 Wanted by the project owner; not scheduled.
 
-- **Our own interface layer in place of GPUI.** Built and used by default:
-  `crates/designer-ui` ([how](docs/build.md#interface-engine)). GPUI can still
-  be chosen when building, until the new one has been tried on more computers;
-  then it, its patch and the texture bridge can go. Not tried: a screen reader,
-  input methods with lists of candidates, two screens with different scales and
-  other computers.
+- **Our own interface layer in place of GPUI.** Done:
+  `crates/designer-ui` ([how](docs/build.md#interface-engine)). GPUI, its patch and
+  the texture bridge were removed on 2026-12-23. Not tried: a screen reader, input
+  methods with lists of candidates, two screens with different scales and other
+  computers.
 - **A prototype as one HTML file**, at the size it was designed, to send to someone.
   Not to publish web sites.
 - **Faster start**, for example by keeping compiled GPU shaders on disk.

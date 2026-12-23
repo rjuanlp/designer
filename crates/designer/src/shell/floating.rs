@@ -377,9 +377,9 @@ impl Shell {
                 this.h_full().w(px(metrics::TOOLBAR_HANDLE))
             })
             .cursor(if lifted {
-                gpui::CursorStyle::ClosedHand
+                designer_ui::CursorStyle::ClosedHand
             } else {
-                gpui::CursorStyle::OpenHand
+                designer_ui::CursorStyle::OpenHand
             })
             .when(!lifted, |this| {
                 this.tooltip(tooltip(strings::toolbar_handle(), palette))

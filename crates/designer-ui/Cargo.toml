@@ -23,19 +23,15 @@ pollster.workspace = true
 taffy = { version = "=0.9.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "block_layout"] }
 # Its own windows for files need no manifest; the questions with buttons do.
 rfd = { version = "=0.18.0", default-features = false }
-# The same version GPUI uses.
 usvg = { version = "=0.45.1", default-features = false }
 vello.workspace = true
 winit = "=0.30.13"
 
-# The probe is one program built twice: with GPUI and with this crate.
+# For the probe.
 [dev-dependencies]
 designer-core = { path = "../designer-core" }
 designer-engine = { path = "../designer-engine" }
 designer-render = { path = "../designer-render" }
-
-[target.'cfg(windows)'.dev-dependencies]
-gpui.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.5"

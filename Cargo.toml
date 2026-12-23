@@ -1,4 +1,4 @@
-﻿[workspace]
+[workspace]
 members = [
     "crates/designer-core",
     "crates/designer-engine",
@@ -9,7 +9,7 @@ members = [
     "crates/designer",
 ]
 # Patched third-party source; built as a dependency, never linted as our code.
-exclude = ["vendor/gpui", "vendor/vello_encoding", "vendor/vello_shaders"]
+exclude = ["vendor/vello_encoding", "vendor/vello_shaders"]
 resolver = "3"
 
 [workspace.package]
@@ -23,15 +23,9 @@ accesskit = "=0.25.2"
 vello = "=0.12.0"
 parley = "=0.13.0"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
-gpui = { version = "=0.2.2", default-features = false, features = ["windows-manifest"] }
-# Must stay on the same minor version as the one wgpu-hal links, because the
-# bridge passes its COM interface types to wgpu.
 windows = { version = "0.62", default-features = false, features = [
     "std",
     "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Graphics_Direct3D12",
-    "Win32_Graphics_Dxgi_Common",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_ProcessStatus",
@@ -43,11 +37,8 @@ windows = { version = "0.62", default-features = false, features = [
 pollster = "0.4"
 anyhow = "1"
 
-# GPUI 0.2.2 plus the Windows external-texture patch described in
-# vendor/README.md. Remove once upstream can composite a GPU texture.
+# Finer curves, and room for pages with very many of them; see vendor/README.md.
 [patch.crates-io]
-gpui = { path = "vendor/gpui" }
-# Finer curves, and room for pages with very many of them.
 vello_encoding = { path = "vendor/vello_encoding" }
 vello_shaders = { path = "vendor/vello_shaders" }
 

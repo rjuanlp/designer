@@ -68,13 +68,13 @@ use designer_engine::{
     recovery::{AutosaveClock, Orphan, RecoveryStore},
 };
 use designer_render::document::hit_test;
-pub(crate) use font_search::FontState;
-use gpui::{
+use designer_ui::{
     AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle, KeyDownEvent, KeyUpEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
     PromptLevel, ScrollWheelEvent, SharedString, Stateful, Window, actions, canvas, div,
     prelude::*, px, rgb, svg, transparent_black,
 };
+pub(crate) use font_search::FontState;
 use workspaces::{Start, Windows};
 
 use crate::{
@@ -328,11 +328,11 @@ pub struct Shell {
     /// The hardware benchmark, when the command line asked for one.
     benchmark: Option<benchmark_run::BenchmarkRun>,
     easing_target: Option<timeline_view::EasingTarget>,
-    easing_fields: Vec<gpui::Entity<crate::text_field::view::FieldView>>,
+    easing_fields: Vec<designer_ui::Entity<crate::text_field::view::FieldView>>,
     easing_draft: Option<(usize, Easing, Point<Pixels>)>,
     fields: Vec<(
         crate::inspector::Field,
-        gpui::Entity<crate::text_field::view::FieldView>,
+        designer_ui::Entity<crate::text_field::view::FieldView>,
     )>,
     field_target: Option<inspector_view::Target>,
     /// Installed font families, filled in the background after start.
@@ -352,7 +352,7 @@ pub struct Shell {
     /// The panel with all the pages, while it is open.
     all_pages: Option<all_pages::AllPages>,
     /// The miniatures of the pages, and the page they were last moved to.
-    strip_scroll: gpui::ScrollHandle,
+    strip_scroll: designer_ui::ScrollHandle,
     strip_page: Cell<Option<PageId>>,
     /// Whether the properties of the page were asked for, with nothing
     /// selected.
@@ -368,7 +368,10 @@ pub struct Shell {
     /// Keyboard focus while typing on the canvas.
     text_focus: FocusHandle,
     /// The page whose name is being typed.
-    renaming_page: Option<(PageId, gpui::Entity<crate::text_field::view::FieldView>)>,
+    renaming_page: Option<(
+        PageId,
+        designer_ui::Entity<crate::text_field::view::FieldView>,
+    )>,
     /// The focus of the field where it is typed.
     page_name_focus: Option<FocusHandle>,
     panel_sizes: designer_engine::preferences::PanelSizes,
@@ -386,7 +389,7 @@ pub struct Shell {
     picker: Option<color_view::Picker>,
     /// Room left between arranged layers, and its field.
     arrange_gap: f64,
-    arrange_field: Option<gpui::Entity<crate::text_field::view::FieldView>>,
+    arrange_field: Option<designer_ui::Entity<crate::text_field::view::FieldView>>,
     /// Fields for the numbers of shadows and blurs.
     effect_fields: effects_view::EffectFields,
     /// What the drag preview was worked out from, if its layers may be moved
@@ -439,7 +442,7 @@ pub struct Shell {
     current_thumbnail: Option<std::sync::Arc<thumbnails::Thumbnail>>,
     item_focus: RefCell<HashMap<FocusItem, FocusHandle>>,
     /// Scroll position of the virtualized layer list.
-    layers_scroll: gpui::UniformListScrollHandle,
+    layers_scroll: designer_ui::UniformListScrollHandle,
     /// Focus of the layer list itself, which keeps its keyboard context when
     /// the focused row scrolls out of the virtualized list.
     layers_focus: FocusHandle,
@@ -464,12 +467,15 @@ pub struct Shell {
     row_drag: Option<selection_view::RowDrag>,
     /// Layers whose content is hidden in the tree.
     folded: std::collections::HashSet<NodeId>,
-    pages_scroll: gpui::ScrollHandle,
+    pages_scroll: designer_ui::ScrollHandle,
     page_drag: Option<pages_view::PageDrag>,
     /// The page menu: its page, if any, and where it is open.
     page_menu: Option<(Option<PageId>, Point<Pixels>)>,
     /// The canvas color field of a page, while no layer is selected.
-    canvas_field: Option<(PageId, gpui::Entity<crate::text_field::view::FieldView>)>,
+    canvas_field: Option<(
+        PageId,
+        designer_ui::Entity<crate::text_field::view::FieldView>,
+    )>,
     /// Where the layer menu is open, in window coordinates.
     layer_menu: Option<Point<Pixels>>,
     screen: Screen,
@@ -664,7 +670,7 @@ impl Shell {
                 .flatten()
                 .map(crash_view::CrashNotice::new),
             all_pages: None,
-            strip_scroll: gpui::ScrollHandle::new(),
+            strip_scroll: designer_ui::ScrollHandle::new(),
             strip_page: Cell::new(None),
             page_card: false,
             beside: beside_view::Beside::default(),
@@ -714,7 +720,7 @@ impl Shell {
             thumbnails: HashMap::new(),
             current_thumbnail: None,
             item_focus: RefCell::new(HashMap::new()),
-            layers_scroll: gpui::UniformListScrollHandle::new(),
+            layers_scroll: designer_ui::UniformListScrollHandle::new(),
             layers_focus: cx.focus_handle(),
             recovery,
             recovery_queue,
@@ -733,7 +739,7 @@ impl Shell {
             hovered_handle: None,
             row_drag: None,
             folded: Default::default(),
-            pages_scroll: gpui::ScrollHandle::new(),
+            pages_scroll: designer_ui::ScrollHandle::new(),
             page_drag: None,
             page_menu: None,
             canvas_field: None,
@@ -766,7 +772,7 @@ impl Shell {
         };
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                // GPUI's executor has no Tokio runtime; use its own timer.
+                // The executor of the interface has no Tokio runtime; use its own timer.
                 cx.background_executor().timer(AUTOSAVE_POLL_INTERVAL).await;
                 if this
                     .update_in(cx, |this, window, cx| {
@@ -2592,7 +2598,7 @@ impl Shell {
             FocusItem::Layer(id) => {
                 self.select_layer(id, cx);
                 self.layers_scroll
-                    .scroll_to_item(index, gpui::ScrollStrategy::Center);
+                    .scroll_to_item(index, designer_ui::ScrollStrategy::Center);
             }
             FocusItem::Recent(_) => {}
             FocusItem::Project(id) => {
@@ -2776,7 +2782,8 @@ fn full_row(id: impl Into<ElementId>, palette: &Palette, selected: bool) -> Stat
         .cursor_pointer()
         .focus(|style| style.border_color(rgb(palette.focus_ring)))
         .when(selected, |this| {
-            this.bg(rgb(soft)).font_weight(gpui::FontWeight::SEMIBOLD)
+            this.bg(rgb(soft))
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
         })
         .when(!selected, |this| {
             this.child(motion::hover(hover, metrics::RADIUS))
@@ -2816,12 +2823,12 @@ fn edge_scroll(y: Pixels, bounds: Bounds<Pixels>, elapsed: Duration) -> f32 {
 }
 
 /// Move a list by that much. Returns whether it moved.
-fn scroll_by(handle: &gpui::ScrollHandle, by: f32) -> bool {
+fn scroll_by(handle: &designer_ui::ScrollHandle, by: f32) -> bool {
     let at = handle.offset();
     let y = f32::from(at.y);
     let to = (y + by).clamp(-f32::from(handle.max_offset().height), 0.0);
     if to != y {
-        handle.set_offset(gpui::point(at.x, px(to)));
+        handle.set_offset(designer_ui::point(at.x, px(to)));
     }
     to != y
 }
@@ -2832,17 +2839,17 @@ fn segment(id: impl Into<ElementId>, palette: &Palette, active: bool) -> Statefu
         .justify_center()
         .when(active, |this| {
             this.bg(rgb(palette.raised))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .shadow(vec![raised_shadow(palette, 0.25)])
         })
         .when(!active, |this| this.text_color(rgb(palette.text_muted)))
 }
 
 /// The shadow under a raised surface; `weight` scales its reach.
-fn raised_shadow(palette: &Palette, weight: f32) -> gpui::BoxShadow {
-    gpui::BoxShadow {
-        color: gpui::rgba(palette.shadow).into(),
-        offset: gpui::point(px(0.0), px(metrics::SHADOW_OFFSET * weight)),
+fn raised_shadow(palette: &Palette, weight: f32) -> designer_ui::BoxShadow {
+    designer_ui::BoxShadow {
+        color: designer_ui::rgba(palette.shadow).into(),
+        offset: designer_ui::point(px(0.0), px(metrics::SHADOW_OFFSET * weight)),
         blur_radius: px(metrics::SHADOW_BLUR * weight),
         spread_radius: px(0.0),
     }
@@ -2874,7 +2881,7 @@ impl Render for Tooltip {
 fn tooltip(
     label: impl Into<SharedString>,
     palette: &Palette,
-) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+) -> impl Fn(&mut Window, &mut App) -> designer_ui::AnyView + 'static {
     let (text, palette) = (label.into(), *palette);
     move |_, cx| {
         cx.new(|_| Tooltip {
@@ -2907,7 +2914,7 @@ fn layer_icon(node: &Node) -> Icon {
 }
 
 /// An icon tinted with an interface color.
-fn icon_image(icon: Icon, color: u32) -> gpui::Svg {
+fn icon_image(icon: Icon, color: u32) -> designer_ui::Svg {
     svg()
         .path(icon.path())
         .flex_none()
@@ -2944,7 +2951,7 @@ fn command(
     label: &'static str,
     available: bool,
     palette: &Palette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: impl Fn(&designer_ui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     if available {
         icon_button(id, icon, label, palette, false)
@@ -2974,7 +2981,7 @@ fn section_title(label: &'static str, palette: &Palette) -> Div {
         .pt(px(metrics::SPACE_M))
         .pb(px(metrics::SPACE_XS))
         .text_size(px(metrics::TEXT_S))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .font_weight(designer_ui::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.text_muted))
         .child(label)
 }
@@ -3054,7 +3061,7 @@ impl Shell {
             .collect();
         // Only the rows in view are built: a page can have thousands of
         // layers, and every built row costs layout and paint on each frame.
-        let layers = gpui::uniform_list(
+        let layers = designer_ui::uniform_list(
             "layer-rows",
             rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
@@ -3246,7 +3253,7 @@ impl Shell {
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::pan_end))
             .on_scroll_wheel(cx.listener(Self::canvas_scroll))
             .on_drop(
-                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                cx.listener(|this, paths: &designer_ui::ExternalPaths, window, cx| {
                     if let [path] = paths.paths()
                         && path
                             .extension()

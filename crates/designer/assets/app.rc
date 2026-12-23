@@ -1,2 +1,2 @@
-// GPUI loads the window icon from resource 1.
+// The window loads the window icon from resource 1.
 1 ICON "logo.ico"

@@ -127,12 +127,12 @@ fn paint_part(
     each: f32,
 ) {
     let at = |radius: f32, angle: f32| {
-        center + gpui::point(px(radius * angle.cos()), px(radius * angle.sin()))
+        center + designer_ui::point(px(radius * angle.cos()), px(radius * angle.sin()))
     };
     // The same space between parts all the way.
     let half = |radius: f32| (each / 2.0 - (SPLIT / 2.0 / radius).asin()).max(0.0);
     const STEPS: usize = 20;
-    let mut path = gpui::PathBuilder::fill();
+    let mut path = designer_ui::PathBuilder::fill();
     for step in 0..=STEPS {
         let turn = half(outer) * (2.0 * step as f32 / STEPS as f32 - 1.0);
         let point = at(outer, direction + turn);
@@ -659,7 +659,7 @@ impl Shell {
                 .child(
                     div()
                         .text_size(px(14.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(title),
                 )
                 .child(
@@ -828,7 +828,7 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(14.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                             .child(strings::wheel()),
                     )
                     .child(muted(strings::wheel_hint(), palette).text_size(px(metrics::TEXT_S))),

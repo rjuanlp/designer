@@ -147,7 +147,7 @@ pub(super) struct Inside {
     asking: Option<(StyleId, Box<Look>)>,
     carry: Option<Carry>,
     /// The field with the name of the chosen one.
-    pub name: Option<(Saved, gpui::Entity<FieldView>)>,
+    pub name: Option<(Saved, designer_ui::Entity<FieldView>)>,
     pub mine: Mine,
     samples: RefCell<HashMap<SampleOf, Kept>>,
     pictures: Pictures,
@@ -206,9 +206,10 @@ pub(super) fn small_curve(easing: Easing, color: u32) -> impl IntoElement {
             // Room for those that go past their ends.
             let at = |t: f64| {
                 let value = easing.progress(t).clamp(-0.4, 1.4) as f32;
-                bounds.origin + gpui::point(px(t as f32 * width), px((1.4 - value) / 1.8 * height))
+                bounds.origin
+                    + designer_ui::point(px(t as f32 * width), px((1.4 - value) / 1.8 * height))
             };
-            let mut path = gpui::PathBuilder::stroke(px(2.0));
+            let mut path = designer_ui::PathBuilder::stroke(px(2.0));
             path.move_to(at(0.0));
             for step in 1..=32 {
                 path.line_to(at(f64::from(step) / 32.0));
@@ -389,7 +390,7 @@ fn small(text: impl Into<SharedString>, palette: &Palette) -> Div {
 fn heading(text: &'static str, palette: &Palette) -> AnyElement {
     small(text, palette)
         .pt(px(GAP))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .font_weight(designer_ui::FontWeight::SEMIBOLD)
         .into_any_element()
 }
 
@@ -1201,9 +1202,11 @@ impl Shell {
         items.push(
             self.add_tile("add-color", strings::panel_add_color(), true, palette)
                 .size(px(SWATCH))
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                    this.add_color(event.position(), window, cx);
-                }))
+                .on_click(
+                    cx.listener(|this, event: &designer_ui::ClickEvent, window, cx| {
+                        this.add_color(event.position(), window, cx);
+                    }),
+                )
                 .into_any_element(),
         );
         let mut rows = Vec::new();
@@ -1230,7 +1233,7 @@ impl Shell {
                         strings::open_palette(),
                         true,
                         palette,
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.listener(move |this, event: &designer_ui::ClickEvent, window, cx| {
                             let target = color_view::PickTarget::Style(id);
                             this.open_picker(target, event.position(), window, cx);
                         }),
@@ -1413,7 +1416,7 @@ impl Shell {
             );
             let font = |this: Div| {
                 this.font_family(SharedString::from(style.family.clone()))
-                    .font_weight(gpui::FontWeight(f32::from(style.weight)))
+                    .font_weight(designer_ui::FontWeight(f32::from(style.weight)))
             };
             let item = Item::Saved(saved);
             rows.push(
@@ -2262,7 +2265,7 @@ enum LiveEvent {
 }
 
 /// A picture filling its parent, whole.
-fn whole_picture(picture: Arc<gpui::RenderImage>) -> impl IntoElement {
+fn whole_picture(picture: Arc<designer_ui::RenderImage>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
@@ -2270,9 +2273,9 @@ fn whole_picture(picture: Arc<gpui::RenderImage>) -> impl IntoElement {
             let (w, h) = (pixels.width.0 as f32, pixels.height.0 as f32);
             let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let scale = (width / w.max(1.0)).min(height / h.max(1.0));
-            let size = gpui::size(px(w * scale), px(h * scale));
+            let size = designer_ui::size(px(w * scale), px(h * scale));
             let corner = bounds.origin
-                + gpui::point((bounds.size.width - size.width) / 2.0, {
+                + designer_ui::point((bounds.size.width - size.width) / 2.0, {
                     (bounds.size.height - size.height) / 2.0
                 });
             let place = Bounds::new(corner, size);

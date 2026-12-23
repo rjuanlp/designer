@@ -218,7 +218,7 @@ pub(super) struct Desktop {
     windows: Windows,
     id: WorkspaceId,
     /// The name being written, and of which workspace.
-    renaming: Option<(WorkspaceId, gpui::Entity<FieldView>)>,
+    renaming: Option<(WorkspaceId, designer_ui::Entity<FieldView>)>,
     /// Every workspace is offered, not only the last ones.
     all: bool,
 }
@@ -708,7 +708,7 @@ impl Shell {
             .child(
                 div()
                     .text_size(px(14.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(strings::new_workspace()),
             )
             .child(muted(strings::new_window_keys(), palette).text_size(px(metrics::TEXT_S)))
@@ -730,7 +730,7 @@ impl Shell {
                             .child(
                                 div()
                                     .text_size(px(16.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                                     .child(strings::your_workspaces()),
                             )
                             .child(
@@ -841,7 +841,7 @@ impl Shell {
                             .truncate()
                             .pl(px(metrics::SPACE_XS))
                             .text_size(px(14.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                             .child(name.to_owned()),
                     )
                     .child(buttons),

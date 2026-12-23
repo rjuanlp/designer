@@ -244,13 +244,13 @@ impl Shell {
             .when(
                 matches!(dialog, Dialog::Documents | Dialog::Import),
                 |this| {
-                    this.on_drop(
-                        cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    this.on_drop(cx.listener(
+                        |this, paths: &designer_ui::ExternalPaths, window, cx| {
                             if let Some(path) = import_view::importable(paths.paths()) {
                                 this.read_import(path.clone(), window, cx);
                             }
-                        }),
-                    )
+                        },
+                    ))
                 },
             )
             .when(dialog == Dialog::Import, |this| {
@@ -287,7 +287,7 @@ impl Shell {
                                 div()
                                     .absolute()
                                     .inset_0()
-                                    .bg(gpui::rgba(palette.scrim))
+                                    .bg(designer_ui::rgba(palette.scrim))
                                     .opacity(opacity * fading),
                             )
                         })
@@ -361,7 +361,7 @@ impl Shell {
                             .left_0()
                             .w_full()
                             .h(px(CARD.1))
-                            .object_fit(gpui::ObjectFit::Contain),
+                            .object_fit(designer_ui::ObjectFit::Contain),
                     )
                     .child(
                         div()
@@ -369,7 +369,7 @@ impl Shell {
                             .left(px(20.0))
                             .bottom(px(16.0))
                             .text_size(px(metrics::TEXT_L))
-                            .font_weight(gpui::FontWeight::BOLD)
+                            .font_weight(designer_ui::FontWeight::BOLD)
                             .text_color(rgb(0xffffff))
                             .child(mode.task()),
                     )
@@ -425,7 +425,7 @@ impl Shell {
                         .pt(px(metrics::SPACE_XS))
                         .truncate()
                         .text_size(px(14.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(name),
                 )
                 .child(
@@ -529,7 +529,7 @@ impl Shell {
                             .truncate()
                             .pl(px(metrics::SPACE_S))
                             .text_size(px(metrics::TEXT_XL))
-                            .font_weight(gpui::FontWeight::BOLD)
+                            .font_weight(designer_ui::FontWeight::BOLD)
                             .child(Dialog::Documents.title()),
                     )
                     .child(
@@ -576,7 +576,7 @@ impl Shell {
                             .pt(px(metrics::SPACE_L))
                             .pb(px(metrics::SPACE_S))
                             .text_size(px(16.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                             .child(strings::your_documents()),
                     )
                     .when(nothing, |this| {
@@ -627,7 +627,7 @@ impl Shell {
             .child(
                 div()
                     .text_size(px(metrics::TEXT_L))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(if dialog == Dialog::Export && self.exporting.film.shown {
                         strings::export_animation_go()
                     } else {
@@ -669,7 +669,7 @@ impl Shell {
                     div()
                         .flex_1()
                         .text_size(px(metrics::TEXT_L))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(strings::wheel()),
                 )
                 .children(self.close_button(palette, cx));
@@ -691,7 +691,9 @@ impl Shell {
                     .child(
                         control(("settings-tab", index), palette, false)
                             .text_size(px(14.0))
-                            .when(active, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                            .when(active, |this| {
+                                this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                            })
                             .when(!active, |this| this.text_color(rgb(palette.text_muted)))
                             .child(tab.label())
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -801,7 +803,9 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(14.0))
-                            .when(chosen, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                            .when(chosen, |this| {
+                                this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                            })
                             .child(strings::accent_label(accent)),
                     )
                     .rounded(px(metrics::SPACE_M))
@@ -815,7 +819,7 @@ impl Shell {
         let title = |label: &'static str| {
             div()
                 .text_size(px(14.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .child(label)
         };
         div()
@@ -953,7 +957,7 @@ impl Shell {
         let heading = |label: &'static str| {
             div()
                 .text_size(px(14.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .child(label)
         };
         let line = |label: &'static str, value: String| {
@@ -1018,7 +1022,7 @@ fn shortcuts(palette: &Palette) -> Div {
                     div()
                         .pb(px(metrics::SPACE_S))
                         .text_size(px(14.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(title),
                 )
                 .children(list.iter().map(|(action, keys)| {

@@ -255,10 +255,10 @@ fn paint_curve(
 ) {
     let at = |x: f64, y: f64| {
         let (x, y) = curve::plot(x, y);
-        origin + gpui::point(px(x as f32), px(y as f32))
+        origin + designer_ui::point(px(x as f32), px(y as f32))
     };
     let mut stroke = |from: Point<Pixels>, rest: &[Point<Pixels>], width: f32, color: u32| {
-        let mut path = gpui::PathBuilder::stroke(px(width));
+        let mut path = designer_ui::PathBuilder::stroke(px(width));
         path.move_to(from);
         for point in rest {
             path.line_to(*point);
@@ -287,15 +287,15 @@ fn paint_curve(
     }
     stroke(at(0.0, easing.progress(0.0)), &points, 2.0, accent);
     for (_, handle) in handles.into_iter().flatten() {
-        let side = gpui::size(px(10.0), px(10.0));
-        let corner = handle - gpui::point(px(5.0), px(5.0));
-        window.paint_quad(gpui::quad(
+        let side = designer_ui::size(px(10.0), px(10.0));
+        let corner = handle - designer_ui::point(px(5.0), px(5.0));
+        window.paint_quad(designer_ui::quad(
             Bounds::new(corner, side),
             px(5.0),
             rgb(back),
             px(2.0),
             rgb(accent),
-            gpui::BorderStyle::Solid,
+            designer_ui::BorderStyle::Solid,
         ));
     }
 }
@@ -538,7 +538,7 @@ impl Shell {
     ) -> Div {
         let (accent, line, back) = (palette.accent, palette.text_muted, palette.panel);
         // The canvas records the plot's window origin for pointer hit testing.
-        let origin = std::rc::Rc::new(std::cell::Cell::new(gpui::point(px(0.0), px(0.0))));
+        let origin = std::rc::Rc::new(std::cell::Cell::new(designer_ui::point(px(0.0), px(0.0))));
         let paint_origin = origin.clone();
         let plot = div()
             .id("easing-plot")
@@ -929,7 +929,7 @@ impl Shell {
                     .children(ticks.iter().map(|at| {
                         div()
                             .absolute()
-                            .left(gpui::relative(*at as f32 / duration.max(1) as f32))
+                            .left(designer_ui::relative(*at as f32 / duration.max(1) as f32))
                             .ml(px(-20.0))
                             .w(px(40.0))
                             .top(px(14.0))
@@ -941,7 +941,7 @@ impl Shell {
                     .child(
                         div()
                             .absolute()
-                            .left(gpui::relative(shown))
+                            .left(designer_ui::relative(shown))
                             .ml(px(-22.0))
                             .top(px(metrics::SPACE_S))
                             .w(px(44.0))
@@ -953,7 +953,7 @@ impl Shell {
                             .bg(rgb(palette.selected))
                             .text_color(rgb(palette.selected_text))
                             .text_size(px(metrics::TEXT_S))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                             .child(time.to_string()),
                     ),
             );
@@ -966,7 +966,7 @@ impl Shell {
             .child(track_area().children(ticks.iter().map(|at| {
                 div()
                     .absolute()
-                    .left(gpui::relative(*at as f32 / duration.max(1) as f32))
+                    .left(designer_ui::relative(*at as f32 / duration.max(1) as f32))
                     .top_0()
                     .h_full()
                     .w(px(1.0))
@@ -983,7 +983,7 @@ impl Shell {
                 track_area().child(
                     div()
                         .absolute()
-                        .left(gpui::relative(shown))
+                        .left(designer_ui::relative(shown))
                         .ml(px(-1.0))
                         .top_0()
                         .h_full()
@@ -1149,7 +1149,7 @@ impl Shell {
                         .pl(px(metrics::SPACE_XS))
                         .child(
                             div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                                 .child(time.to_string()),
                         )
                         .child(muted(strings::of_duration(duration), palette)),
@@ -1190,7 +1190,7 @@ impl Shell {
                 .h(px(TRACK_HEIGHT))
                 .px(px(metrics::SPACE_M))
                 .bg(rgb(palette.row))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .child(div().min_w_0().truncate().child(line.name))
                 .on_click(cx.listener(move |this, _, _, cx| this.select_layer(node, cx)))
@@ -1213,7 +1213,7 @@ impl Shell {
                 div()
                     .id((name.clone(), *key as usize))
                     .absolute()
-                    .left(gpui::relative(at(*key)))
+                    .left(designer_ui::relative(at(*key)))
                     .ml(px(-KEY / 2.0))
                     .top(px((TRACK_HEIGHT - KEY) / 2.0))
                     .size(px(KEY))
@@ -1270,7 +1270,7 @@ impl Shell {
                     .cursor_pointer()
                     .when(active, |this| {
                         this.bg(rgb(palette.selected_soft))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     })
                     .when(!active, |this| {
                         this.child(motion::hover(palette.hover, 0.0))
@@ -1288,8 +1288,8 @@ impl Shell {
                         .children(span.map(|(first, last)| {
                             div()
                                 .absolute()
-                                .left(gpui::relative(at(*first)))
-                                .w(gpui::relative(at(*last) - at(*first)))
+                                .left(designer_ui::relative(at(*first)))
+                                .w(designer_ui::relative(at(*last) - at(*first)))
                                 .top(px(TRACK_HEIGHT / 2.0 - 2.0))
                                 .h(px(4.0))
                                 .bg(rgb(palette.accent))
@@ -1342,7 +1342,7 @@ impl Shell {
                     .text_size(px(metrics::TEXT_S))
                     .when(chosen, |this| {
                         this.bg(rgb(palette.selected_soft))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     })
                     .child(name)
                     .track_focus(&self.item_handle(FocusItem::Sequence(id), cx))
@@ -1515,7 +1515,7 @@ impl Shell {
                     .child(
                         muted(strings::curve(), palette)
                             .text_size(px(metrics::TEXT_S))
-                            .font_weight(gpui::FontWeight::SEMIBOLD),
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD),
                     )
                     .child(if editable {
                         control("key-easing", palette, false)

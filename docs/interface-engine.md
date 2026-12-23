@@ -1,23 +1,16 @@
 # The interface engine
 
 `crates/designer-ui` opens the windows, lays the interface out, draws it and
-tells it what the user does. It is a piece that can be replaced: the
-application is also built and tested with GPUI, by `scripts/verify.ps1` and by
-CI.
+tells it what the user does. Until December 2026 the application could also be built
+with GPUI, which this crate replaced.
 
 ## Where it joins the application
 
-- The application writes `gpui::` everywhere. `main.rs` makes that name mean
-  `designer-ui` when it is built with `own-engine`, which is the default.
-- What is not the same in both is behind `crates/designer/src/engine/`: `own.rs`
-  and `gpui.rs` give the canvas its device and put its texture in the window.
-  Nothing else should ask which engine there is.
-- So `designer-ui` offers names and signatures of GPUI, and only those that
-  Designer uses. When the application needs another one, it is added with the
-  signature that `vendor/gpui` has.
-
-A third engine is another crate with those names, and another file in
-`engine/`.
+- The application uses `designer_ui::` everywhere.
+- `crates/designer/src/engine.rs` gives the canvas the device of the window and puts
+  its texture under the interface.
+- Many names and signatures are those of GPUI, because the application was written
+  for it. `designer-ui` has only what Designer uses; add what is missing.
 
 ## Its parts
 
@@ -77,7 +70,7 @@ for any of these is a few lines there.
 `scripts/verify.ps1` for the code; `scripts/soak.ps1` uses the real application
 for as long as wanted and reports errors, growth and answer times;
 `scripts/check-close.ps1` closes it with unsaved changes; `--benchmark` gives
-frame times. Run them with both engines to compare.
+frame times.
 
 Not tried by a person or on other equipment: screen readers, lists of
 candidates for Chinese or Japanese, two screens with different scales, and

@@ -1,4 +1,4 @@
-//! Offscreen Vello smoke test. This does not validate GPUI composition or FPS.
+//! Offscreen Vello smoke test. This does not validate the window or FPS.
 use anyhow::{Context, Result, ensure};
 use designer_render::{scene_at, tokens};
 use vello::{AaConfig, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
@@ -70,8 +70,6 @@ async fn run() -> Result<()> {
         submission_index: None,
         timeout: Some(std::time::Duration::from_secs(30)),
     })?;
-    println!(
-        "120 offscreen frames submitted and completed. GPUI composition and frame pacing are NOT tested."
-    );
+    println!("120 offscreen frames submitted and completed. Frame pacing is NOT tested.");
     Ok(())
 }

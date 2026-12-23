@@ -23,11 +23,11 @@ const FROM: (f32, f32) = (232.0, 80.0);
 
 /// The panel while it is open.
 pub(super) struct AllPages {
-    search: gpui::Entity<FieldView>,
+    search: designer_ui::Entity<FieldView>,
     /// The focus of the search, to know it without reading the field.
     focus: FocusHandle,
     since: Instant,
-    scroll: gpui::ScrollHandle,
+    scroll: designer_ui::ScrollHandle,
 }
 
 /// Places of the pages whose name has what was typed.
@@ -89,7 +89,7 @@ impl Shell {
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let focus = search.read(cx).focus.clone();
         window.focus(&focus);
-        let scroll = gpui::ScrollHandle::new();
+        let scroll = designer_ui::ScrollHandle::new();
         let mut pages = self.session.document().pages.iter();
         if let Some(index) = pages.position(|page| page.id == self.page) {
             let room = self.free_area(window).2 - 2.0 * metrics::FLOAT_MARGIN;
@@ -205,7 +205,7 @@ impl Shell {
             .child(
                 div()
                     .text_size(px(metrics::TEXT_S))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(self.session.document().pages.len().to_string()),
             )
             .on_click(cx.listener(|this, _, window, cx| this.toggle_all_pages(window, cx)))
@@ -353,7 +353,7 @@ impl Shell {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(gpui::rgba((0x55 as f32 * part) as u32))
+                .bg(designer_ui::rgba((0x55 as f32 * part) as u32))
                 .on_mouse_down(MouseButton::Left, cx.listener(close))
                 .on_mouse_down(MouseButton::Right, cx.listener(close))
                 .child(
@@ -395,7 +395,9 @@ impl Shell {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .when(chosen, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(chosen, |this| {
+                    this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                })
                 .child(page.name.clone()),
         };
         div()

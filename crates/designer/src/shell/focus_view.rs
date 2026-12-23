@@ -581,7 +581,9 @@ impl Shell {
                         div()
                             .min_w_0()
                             .truncate()
-                            .when(here, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                            .when(here, |this| {
+                                this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                            })
                             .when(!here, |this| this.text_color(rgb(palette.text_muted)))
                             .child(name),
                     )
@@ -684,18 +686,21 @@ impl Shell {
                 |_, _, _| (),
                 move |bounds, (), window, _| {
                     let at = |(x, y): (f32, f32)| {
-                        gpui::point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+                        designer_ui::point(bounds.origin.x + px(x), bounds.origin.y + px(y))
                     };
                     for (from, to) in lines {
-                        let mut path = gpui::PathBuilder::stroke(px(1.25));
+                        let mut path = designer_ui::PathBuilder::stroke(px(1.25));
                         path.move_to(at(from));
                         path.line_to(at(to));
                         if let Ok(path) = path.build() {
                             window.paint_path(path, rgb(accent));
                         }
-                        let dot =
-                            Bounds::new(at((to.0 - 3.5, to.1 - 3.5)), gpui::size(px(7.0), px(7.0)));
-                        window.paint_quad(gpui::fill(dot, rgb(accent)).corner_radii(px(3.5)));
+                        let dot = Bounds::new(
+                            at((to.0 - 3.5, to.1 - 3.5)),
+                            designer_ui::size(px(7.0), px(7.0)),
+                        );
+                        window
+                            .paint_quad(designer_ui::fill(dot, rgb(accent)).corner_radii(px(3.5)));
                     }
                 },
             )
@@ -739,7 +744,7 @@ impl Shell {
                             .child(
                                 div()
                                     .truncate()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                                     .child(note.value),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -925,7 +930,7 @@ impl Shell {
                             .min_w_0()
                             .truncate()
                             .when(open || depth == 0, |this| {
-                                this.font_weight(gpui::FontWeight::SEMIBOLD)
+                                this.font_weight(designer_ui::FontWeight::SEMIBOLD)
                             })
                             .child(one.name.clone()),
                     )

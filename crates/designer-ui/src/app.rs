@@ -600,8 +600,7 @@ pub struct ClipboardItem {
     metadata: Option<String>,
 }
 
-/// What goes with a text in the clipboard, in the same place where GPUI puts
-/// it, so that programs with one and the other understand each other.
+/// What goes with a text in the clipboard, for other windows of Designer.
 #[cfg(windows)]
 mod clipboard {
     use std::hash::{Hash as _, Hasher as _};
@@ -610,8 +609,8 @@ mod clipboard {
 
     fn formats() -> Option<(u32, u32)> {
         Some((
-            register_format("GPUI internal text hash")?.get(),
-            register_format("GPUI internal metadata")?.get(),
+            register_format("Designer text hash")?.get(),
+            register_format("Designer metadata")?.get(),
         ))
     }
 

@@ -105,7 +105,7 @@ enum Command {
     Delete,
 }
 
-fn additive(modifiers: &gpui::Modifiers) -> bool {
+fn additive(modifiers: &designer_ui::Modifiers) -> bool {
     modifiers.shift || modifiers.control
 }
 
@@ -199,7 +199,7 @@ impl Shell {
     pub(super) fn press_layers(
         &mut self,
         point: (f64, f64),
-        modifiers: &gpui::Modifiers,
+        modifiers: &designer_ui::Modifiers,
         inside: bool,
     ) -> Option<Drag> {
         let page = self.session.document().page(self.page)?;
@@ -339,7 +339,7 @@ impl Shell {
         } else if let Some(page) = self.session.document().page(self.page) {
             self.folded.extend(layers::parents(&page.nodes));
             self.layers_scroll
-                .scroll_to_item(0, gpui::ScrollStrategy::Top);
+                .scroll_to_item(0, designer_ui::ScrollStrategy::Top);
         }
     }
 
@@ -363,7 +363,7 @@ impl Shell {
         let rows = layers::rows(&page.nodes, &self.folded);
         if let Some(index) = rows.iter().position(|row| row.node.id == id) {
             self.layers_scroll
-                .scroll_to_item(index, gpui::ScrollStrategy::Center);
+                .scroll_to_item(index, designer_ui::ScrollStrategy::Center);
         }
     }
 
@@ -420,7 +420,7 @@ impl Shell {
         self.set_selected(nodes);
     }
 
-    fn click_row(&mut self, id: NodeId, event: &gpui::ClickEvent, cx: &mut Context<Self>) {
+    fn click_row(&mut self, id: NodeId, event: &designer_ui::ClickEvent, cx: &mut Context<Self>) {
         if self.row_drag.as_ref().is_some_and(|drag| drag.moved) {
             return self.end_row_drag(cx);
         }
@@ -679,7 +679,7 @@ impl Shell {
                     }),
                 )
                 .on_click(
-                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.listener(move |this, event: &designer_ui::ClickEvent, window, cx| {
                         this.click_row(id, event, cx);
                         if event.click_count() == 2 && !this.many_selected() {
                             this.rename_layer(window, cx);

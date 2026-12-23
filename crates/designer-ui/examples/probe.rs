@@ -1,10 +1,4 @@
-//! The probe with Designer's own interface layer.
-
-// GPUI has more fields in some structures than this crate.
-#![allow(clippy::needless_update)]
-
-// The application says `gpui` everywhere. This line is the whole change.
-extern crate designer_ui as gpui;
+//! A window with the panels of Designer, a canvas and a bar over it.
 
 include!("probe/shared.rs");
 
@@ -16,7 +10,7 @@ mod host {
         RenderContext,
         document::{CanvasOverlay, ViewTransform, page_scene},
     };
-    use gpui::{App, Bounds, Pixels, Window};
+    use designer_ui::{App, Bounds, Pixels, Window};
     use vello::{Scene, kurbo::Affine, peniko::Fill};
 
     /// The canvas is one more part of the window.

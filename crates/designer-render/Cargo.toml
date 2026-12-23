@@ -21,11 +21,7 @@ gif = { version = "=0.14.2", default-features = false, features = ["std", "raii_
 krilla = { version = "=0.8.2", default-features = false, features = ["raster-images"] }
 skrifa = { version = "=0.49.0", default-features = false, features = ["std"] }
 
-# Only the feasibility examples need these; the library stays GPUI-free.
 [dev-dependencies]
 anyhow.workspace = true
 usvg = { version = "=0.45.1", default-features = false }
 hayro = "=0.10.0"
-
-[target.'cfg(windows)'.dev-dependencies]
-gpui.workspace = true

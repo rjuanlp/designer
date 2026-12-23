@@ -1,7 +1,6 @@
 //! The probe: a list of ten thousand rows, the text field and the colors of
-//! Designer, a canvas and a bar floating over it. It is written for GPUI and
-//! knows nothing about which library it is built with; `host` hides the only
-//! difference, how the canvas reaches the window.
+//! Designer, a canvas and a bar floating over it. `host` is how the
+//! canvas reaches the window.
 
 use std::{
     cell::RefCell,
@@ -14,7 +13,7 @@ use accesskit::{Action, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate};
 use designer_core::{Page, benchmark};
 use designer_engine::preferences::Accent;
 use designer_render::document::ViewTransform;
-use gpui::{
+use designer_ui::{
     App, Application, Bounds, BoxShadow, Context, Entity, FocusHandle, FontWeight, KeyDownEvent,
     ScrollStrategy, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
     canvas, div, point, prelude::*, px, rgb, rgba, size, uniform_list,
@@ -384,9 +383,7 @@ pub fn run(title: &'static str) {
                 window_min_size: Some(size(px(640.0), px(400.0))),
                 titlebar: Some(TitlebarOptions {
                     title: Some(title.into()),
-                    ..Default::default()
                 }),
-                ..Default::default()
             },
             move |window, cx| {
                 let probe = cx.new(|cx| Probe::new(options, started, window, cx));

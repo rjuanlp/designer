@@ -7,7 +7,7 @@
 use super::*;
 use crate::text_edit::{self, TextEdit};
 use designer_render::{document::CanvasOverlay, text};
-use gpui::{ClipboardItem, ElementInputHandler, EntityInputHandler, UTF16Selection};
+use designer_ui::{ClipboardItem, ElementInputHandler, EntityInputHandler, UTF16Selection};
 use std::ops::Range;
 
 /// Caret width in document units before the one-pixel minimum.
@@ -315,7 +315,7 @@ impl Shell {
     /// Register the platform text input while typing, so typed characters,
     /// dead keys and IME composition reach the text.
     pub(super) fn register_text_input(
-        entity: gpui::Entity<Self>,
+        entity: designer_ui::Entity<Self>,
         focus: &FocusHandle,
         bounds: Bounds<Pixels>,
         window: &mut Window,
@@ -409,8 +409,8 @@ impl EntityInputHandler for Shell {
         let (x0, y0) = canvas.window_point(caret.x, caret.y)?;
         let (x1, y1) = canvas.window_point(caret.x + caret.width, caret.y + caret.height)?;
         Some(Bounds::new(
-            gpui::point(px(x0), px(y0)),
-            gpui::size(px((x1 - x0).max(1.0)), px((y1 - y0).max(1.0))),
+            designer_ui::point(px(x0), px(y0)),
+            designer_ui::size(px((x1 - x0).max(1.0)), px((y1 - y0).max(1.0))),
         ))
     }
 

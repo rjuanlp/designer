@@ -23,7 +23,7 @@ Codex:
   delicado: render, concurrencia, FFI y formato. Decir en el informe quién hizo
   cada parte.
 - **Esfuerzo:** `high` para trabajo con diseño delicado, concurrencia, FFI o
-  parches al GPUI vendorizado; `medium` para cambios mecánicos, pruebas y
+  parches a Vello; `medium` para cambios mecánicos, pruebas y
   documentación.
 - **Rama:** Codex trabaja siempre en una rama de Git separada
   (`codex/<tema>`), nunca directamente sobre `main`.
@@ -56,10 +56,9 @@ esta salida en verde y sin registrar la evidencia en `replica/build-log.md`.
 
 - Código, comentarios y documentación del repositorio en inglés; textos de la
   interfaz en español (`crates/designer/src/strings.rs`).
-- El motor de interfaz normal es `crates/designer-ui`; el código lo sigue
-  llamando `gpui`. GPUI se elige con `--no-default-features --features
-  gpui-engine` y `verify.ps1` prueba los dos.
-- `vendor/gpui` es un parche de terceros: cambios mínimos y anotados en
+- El motor de interfaz es `crates/designer-ui`, propio. GPUI se quitó del
+  proyecto en diciembre de 2026.
+- `vendor/` tiene dos partes de Vello modificadas: cambios mínimos y anotados en
   `vendor/README.md`.
 - `replica/features.csv` y `ROADMAP.md` describen el estado honestamente: no
   marcar como hecho lo que no se ha validado.

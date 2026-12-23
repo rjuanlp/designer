@@ -298,7 +298,9 @@ impl Shell {
                         .text_center()
                         .truncate()
                         .text_size(px(10.0))
-                        .when(chosen, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                        .when(chosen, |this| {
+                            this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                        })
                         .when(!chosen, |this| this.text_color(rgb(palette.text_muted)))
                         .child(name),
                 )
@@ -402,12 +404,12 @@ impl Shell {
         let shown = f32::from(handle.bounds().size.width);
         let more = shown > 0.0 && all > shown + 0.5;
         let gone = -f32::from(handle.offset().x);
-        let clear = |alpha: u32| gpui::rgba((palette.panel << 8) | alpha);
+        let clear = |alpha: u32| designer_ui::rgba((palette.panel << 8) | alpha);
         let edge = |angle: f32| {
-            (div().absolute().top_0().h(px(TILE.1)).w(px(20.0))).bg(gpui::linear_gradient(
+            (div().absolute().top_0().h(px(TILE.1)).w(px(20.0))).bg(designer_ui::linear_gradient(
                 angle,
-                gpui::linear_color_stop(clear(0), 0.0),
-                gpui::linear_color_stop(clear(255), 1.0),
+                designer_ui::linear_color_stop(clear(0), 0.0),
+                designer_ui::linear_color_stop(clear(255), 1.0),
             ))
         };
         div()

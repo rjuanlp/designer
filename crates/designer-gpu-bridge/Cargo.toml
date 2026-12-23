@@ -1,6 +1,6 @@
 [package]
 name = "designer-gpu-bridge"
-description = "Shares Vello render targets with a Direct3D 11 compositor without CPU readback"
+description = "What Designer asks of Windows directly: video, clock, memory and typed characters"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,15 +22,5 @@ undocumented_unsafe_blocks = "deny"
 winit = ["dep:winit"]
 
 [target.'cfg(windows)'.dependencies]
-vello.workspace = true
 windows.workspace = true
 winit = { version = "=0.30.13", optional = true }
-
-[dev-dependencies]
-designer-render = { path = "../designer-render" }
-pollster.workspace = true
-anyhow.workspace = true
-log = "0.4"
-
-[target.'cfg(windows)'.dev-dependencies]
-gpui.workspace = true

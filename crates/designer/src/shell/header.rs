@@ -135,7 +135,7 @@ impl Shell {
                 .child(
                     div()
                         .flex_1()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(strings::APP_NAME),
                 )
                 .child(settings);
@@ -260,7 +260,7 @@ impl Shell {
                     .min_w_0()
                     .truncate()
                     .text_size(px(14.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(self.title()),
             )
             .child(icon_image(Icon::ChevronDown, band.text).size(px(metrics::ICON_SMALL)))
@@ -343,7 +343,9 @@ impl Shell {
                     } else {
                         band.band_text
                     }))
-                    .when(active, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .when(active, |this| {
+                        this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                    })
                     .child(screen.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_screen(screen, cx);

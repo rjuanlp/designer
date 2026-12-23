@@ -6,7 +6,7 @@
 
 web
 
-Designer is a native Windows desktop application (Rust, GPUI, Vello). The
+Designer is a native Windows desktop application (Rust, Vello). The
 schema has no desktop value; `web` stands for "not a mobile platform".
 
 ## Users
@@ -40,7 +40,7 @@ interface is in Spanish; repository documentation is in English.
 - One selected layer at a time; flat color fills only. See
   `replica/features.csv` for the current state.
 - Action buttons are icons with a tooltip; names and values are text.
-- No cloud, collaboration, code generation or animation export in scope.
+- No cloud, collaboration or code generation in scope.
 
 ## Brand Commitments
 

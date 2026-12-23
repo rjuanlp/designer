@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::*;
 use designer_core::{AssetId, ImageAsset, ImageScaleMode, LineHeight, PathSegment, TextAlign};
 use designer_render::document::{DrawItem, ShadowPlace, Shape, content_bounds, display_list};
-use gpui::{ContentMask, Corners, PathBuilder, RenderImage, TextRun, point, size};
+use designer_ui::{ContentMask, Corners, PathBuilder, RenderImage, TextRun, point, size};
 
 /// Shapes drawn at most; the smallest ones are left out first.
 const MAX_ITEMS: usize = 700;
@@ -99,7 +99,7 @@ pub(super) fn decode_to(side: u32, wanted: Vec<(AssetId, ImageAsset)>) -> Pictur
         .filter_map(|(id, asset)| {
             room = room.checked_sub(u64::from(asset.width) * u64::from(asset.height))?;
             let (width, height, mut pixels) = designer_render::images::small_copy(&asset, side)?;
-            // GPUI paints BGRA.
+            // The interface paints BGRA.
             for pixel in pixels.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
@@ -232,7 +232,7 @@ impl Thumbnail {
             )
         };
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            window.paint_quad(gpui::fill(bounds, hsla(self.background)));
+            window.paint_quad(designer_ui::fill(bounds, hsla(self.background)));
             for item in &self.items {
                 let mask = item
                     .clips
@@ -255,11 +255,11 @@ impl Thumbnail {
     ) {
         let color = hsla(item.fill);
         // A miniature is too small to need more than the two ends.
-        let paint: gpui::Background = match &item.gradient {
-            Some(gradient) => gpui::linear_gradient(
+        let paint: designer_ui::Background = match &item.gradient {
+            Some(gradient) => designer_ui::linear_gradient(
                 gradient.angle as f32 + 90.0,
-                gpui::linear_color_stop(color, 0.0),
-                gpui::linear_color_stop(hsla(gradient.color_at(1.0)), 1.0),
+                designer_ui::linear_color_stop(color, 0.0),
+                designer_ui::linear_color_stop(hsla(gradient.color_at(1.0)), 1.0),
             ),
             None => color.into(),
         };
@@ -268,20 +268,22 @@ impl Thumbnail {
             .map(|width| px(((width * scale) as f32).max(0.5)));
         let side = |shown: bool| stroke.filter(|_| shown).unwrap_or(px(0.0));
         let round = |window: &mut Window, radius: Pixels| match stroke {
-            Some(width) => window.paint_quad(gpui::quad(
+            Some(width) => window.paint_quad(designer_ui::quad(
                 at.dilate(width / 2.0),
                 Corners::all(radius + width / 2.0),
                 transparent_black(),
-                gpui::Edges {
+                designer_ui::Edges {
                     top: side(item.stroke_sides.top),
                     right: side(item.stroke_sides.right),
                     bottom: side(item.stroke_sides.bottom),
                     left: side(item.stroke_sides.left),
                 },
                 color,
-                gpui::BorderStyle::Solid,
+                designer_ui::BorderStyle::Solid,
             )),
-            None => window.paint_quad(gpui::fill(at, paint).corner_radii(Corners::all(radius))),
+            None => {
+                window.paint_quad(designer_ui::fill(at, paint).corner_radii(Corners::all(radius)))
+            }
         };
         match &item.shape {
             Shape::BoxShadow {
@@ -292,7 +294,7 @@ impl Thumbnail {
             } => window.paint_shadows(
                 at,
                 Corners::all(px((*corner_radius * scale) as f32)),
-                &[gpui::BoxShadow {
+                &[designer_ui::BoxShadow {
                     color,
                     offset: point(px(0.0), px(0.0)),
                     blur_radius: px((*deviation * scale) as f32),
@@ -384,7 +386,10 @@ impl Thumbnail {
                         px((text_size * 0.5).max(0.5)),
                     );
                     let start = point(at.left(), at.top() + px(text_size * 0.4));
-                    window.paint_quad(gpui::fill(Bounds::new(start, line), color.opacity(0.6)));
+                    window.paint_quad(designer_ui::fill(
+                        Bounds::new(start, line),
+                        color.opacity(0.6),
+                    ));
                     return;
                 }
                 let line_height = px(match style.line_height {
@@ -394,15 +399,15 @@ impl Thumbnail {
                 });
                 let run = TextRun {
                     len: content.len(),
-                    font: gpui::Font {
+                    font: designer_ui::Font {
                         family: style.family.clone().into(),
                         features: Default::default(),
                         fallbacks: None,
-                        weight: gpui::FontWeight(f32::from(style.weight)),
+                        weight: designer_ui::FontWeight(f32::from(style.weight)),
                         style: if style.italic {
-                            gpui::FontStyle::Italic
+                            designer_ui::FontStyle::Italic
                         } else {
-                            gpui::FontStyle::Normal
+                            designer_ui::FontStyle::Normal
                         },
                     },
                     color,
@@ -411,9 +416,9 @@ impl Thumbnail {
                     strikethrough: None,
                 };
                 let align = match style.align {
-                    TextAlign::Center => gpui::TextAlign::Center,
-                    TextAlign::Right => gpui::TextAlign::Right,
-                    _ => gpui::TextAlign::Left,
+                    TextAlign::Center => designer_ui::TextAlign::Center,
+                    TextAlign::Right => designer_ui::TextAlign::Right,
+                    _ => designer_ui::TextAlign::Left,
                 };
                 let wrap = (style.sizing != designer_core::TextSizing::AutoWidth)
                     .then_some(at.size.width + px(1.0));
@@ -440,8 +445,8 @@ fn builder(stroke: Option<Pixels>) -> PathBuilder {
     stroke.map_or_else(PathBuilder::fill, PathBuilder::stroke)
 }
 
-pub(super) fn hsla(color: Color) -> gpui::Hsla {
-    gpui::rgba(u32::from_be_bytes([color.r, color.g, color.b, color.a])).into()
+pub(super) fn hsla(color: Color) -> designer_ui::Hsla {
+    designer_ui::rgba(u32::from_be_bytes([color.r, color.g, color.b, color.a])).into()
 }
 
 /// The miniature, filling its parent.

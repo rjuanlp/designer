@@ -40,7 +40,7 @@ pub(super) fn section(
                         .min_w_0()
                         .truncate()
                         .text_size(px(metrics::TEXT_S))
-                        .font_weight(gpui::FontWeight::SEMIBOLD),
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD),
                 )
                 .children(action),
         )
@@ -941,7 +941,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                             .map(|this| match name {
                                 Some(view) => this.child(view),
                                 None if many => this
@@ -968,7 +968,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                             .child(strings::canvas()),
                     )
             }
@@ -1086,7 +1086,7 @@ impl Shell {
                         .hover(|style| style.border_color(rgb(palette.accent)))
                         .tooltip(tooltip(strings::open_palette(), palette))
                         .on_click(cx.listener(
-                            move |this, event: &gpui::ClickEvent, window, cx| {
+                            move |this, event: &designer_ui::ClickEvent, window, cx| {
                                 let target = color_view::PickTarget::Canvas(id);
                                 this.open_picker(target, event.position(), window, cx);
                             },
@@ -1124,7 +1124,7 @@ impl Shell {
         ))
     }
 
-    fn field_view(&self, field: Field) -> Option<gpui::Entity<FieldView>> {
+    fn field_view(&self, field: Field) -> Option<designer_ui::Entity<FieldView>> {
         self.fields
             .iter()
             .find(|(f, _)| *f == field)
@@ -1159,7 +1159,7 @@ impl Shell {
                             .hover(|style| style.border_color(rgb(palette.accent)))
                             .tooltip(tooltip(strings::open_palette(), palette))
                             .on_click(cx.listener(
-                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                move |this, event: &designer_ui::ClickEvent, window, cx| {
                                     // The sample keeps the press from the
                                     // column, which does this elsewhere.
                                     this.settle_text(window, cx);
@@ -1186,7 +1186,7 @@ impl Shell {
             .child(mark)
             .when(field.is_numeric() && enabled, |this| {
                 this.occlude()
-                    .cursor(gpui::CursorStyle::ResizeLeftRight)
+                    .cursor(designer_ui::CursorStyle::ResizeLeftRight)
                     .hover(|style| style.text_color(rgb(palette.text)))
                     .on_mouse_down(
                         MouseButton::Left,

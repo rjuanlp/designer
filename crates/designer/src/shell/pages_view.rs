@@ -220,8 +220,8 @@ impl Shell {
                             cx.notify();
                         }),
                     )
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    .on_click(cx.listener(
+                        move |this, event: &designer_ui::ClickEvent, window, cx| {
                             if this.page_drag.as_ref().is_some_and(|drag| drag.moved) {
                                 this.end_page_drag(cx);
                             } else if event.click_count() >= 2 {
@@ -234,8 +234,8 @@ impl Shell {
                                 this.selection = None;
                                 this.redraw(cx);
                             }
-                        }),
-                    );
+                        },
+                    ));
                 // Measured with the room around it, to know where one goes.
                 div()
                     .flex()

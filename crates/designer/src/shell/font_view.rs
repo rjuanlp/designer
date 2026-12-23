@@ -41,7 +41,7 @@ pub(super) enum Catalog {
 
 /// The open font picker.
 pub(super) struct FontPicker {
-    search: gpui::Entity<FieldView>,
+    search: designer_ui::Entity<FieldView>,
 }
 
 /// A small font to show a name with.
@@ -145,9 +145,6 @@ impl Shell {
         let Some(picker) = &self.font_picker else {
             return;
         };
-        if !crate::engine::FONTS_AT_RUN_TIME {
-            return;
-        }
         let query = picker.search.read(cx).text().trim().to_lowercase();
         let known = &self.font_previews.catalog;
         let loading = |preview: &&Preview| matches!(preview, Preview::Loading);
@@ -173,7 +170,7 @@ impl Shell {
                 this.update(cx, |this, cx| {
                     let state = match font {
                         Ok(data) => {
-                            crate::engine::register_font(&name, data.into());
+                            designer_ui::register_font(&name, data.into());
                             Preview::Ready(Instant::now())
                         }
                         Err(_) => Preview::Failed,

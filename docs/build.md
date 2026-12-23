@@ -110,7 +110,7 @@ zoom math, and the shell exposes interactive zoom and pan controls.
 `text_field::EditState` provides window-independent single-line editing with
 UTF-16 platform ranges and composition replacement. Tests cover Spanish dead-key
 composition, supplementary Unicode characters, selection, deletion and reversible
-commits. A reusable GPUI field now registers an `EntityInputHandler`, paints
+commits. A reusable field now registers an `EntityInputHandler`, paints
 selection and caret, and supports keyboard navigation and clipboard operations.
 AccessKit text controls expose SetValue using the same commit path as Enter.
 Manual IME, screen-reader, theme and responsive-layout validation remains for
@@ -119,14 +119,9 @@ the graphical reviewer; automated verification does not launch a window.
 ## Interface engine
 
 `crates/designer-ui` draws the interface: windows and input with winit, layout
-with Taffy, text with Parley and everything on the GPU with Vello and wgpu. It
-offers the part of GPUI's interface that the application uses, under the name
-`gpui`, so the panels are the same files with either. What differs is in
-`crates/designer/src/engine/`. GPUI can still be chosen:
-
-```powershell
-cargo build --release -p designer --no-default-features --features gpui-engine
-```
+with Taffy, text with Parley and everything on the GPU with Vello and wgpu
+([how it works](interface-engine.md)). `crates/designer/src/engine.rs` puts the canvas
+in its window.
 
 It uses Direct3D 12 if `dxcompiler.dll` is beside the executable, then Vulkan,
 then Direct3D 12 with the older compiler, which starts much slower. Without a
@@ -147,18 +142,12 @@ composition correctness, accessibility, or frame pacing.
 
 ```powershell
 cargo run --locked -p designer-render --example gpu_probe
-cargo run --locked -p designer-render --example gpui_probe
-cargo run --locked -p designer-gpu-bridge --example composited_probe
+cargo run --locked -p designer-ui --example probe
 ```
 
 The first probe submits 120 offscreen Vello frames on a hardware DX12 adapter.
-The second opens a plain GPUI window. The third composites animated Vello
-content inside a GPUI window through shared GPU textures; pass
-`-- --frames 600` to close automatically and print pacing figures for the probe
-scene, or `-- --translucent` for the alpha-blending check. None of them is the project benchmark ([benchmark](benchmark.md)). See
-[GPU interop](gpu-interop.md) for what the integrated probe does and does not
-validate.
+The second opens a window with a long list, a text field and a canvas. Neither is the
+project benchmark ([benchmark](benchmark.md)).
 
 Run the complete checks with `./scripts/verify.ps1`. Add `-Gpu` only on a machine
-with the required hardware; it also runs the bridge contract tests and opens
-the composited probe window briefly. The ordinary CI job does not run a GPU smoke test.
+with the required hardware; it also draws on the graphics card. The ordinary CI job does not run a GPU smoke test.

@@ -129,20 +129,20 @@ impl Shell {
                 .into_any_element()
         };
         let align = |to, icon, label, cx: &mut Context<Self>| {
-            let act = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            let act = cx.listener(move |this: &mut Self, _: &designer_ui::ClickEvent, _, cx| {
                 this.arrange(|page, chosen| arrange::align(page, chosen, to), cx);
             });
             command((label, 1_u64), icon, label, can, palette, act)
         };
         let spread = |axis, icon, label, cx: &mut Context<Self>| {
-            let act = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            let act = cx.listener(move |this: &mut Self, _: &designer_ui::ClickEvent, _, cx| {
                 this.arrange(|page, chosen| arrange::spread(page, chosen, axis), cx);
             });
             let can = can && chosen.len() > 2;
             command((label, 1_u64), icon, label, can, palette, act)
         };
         let line = |axis, icon, label, cx: &mut Context<Self>| {
-            let act = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            let act = cx.listener(move |this: &mut Self, _: &designer_ui::ClickEvent, _, cx| {
                 let gap = this.arrange_gap;
                 this.arrange(|page, chosen| arrange::line_up(page, chosen, axis, gap), cx);
             });

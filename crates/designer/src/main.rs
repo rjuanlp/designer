@@ -1,15 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// GPUI has types with more parts, so what it needs can be too much for ours.
-#![cfg_attr(
-    feature = "own-engine",
-    allow(clippy::needless_update, clippy::useless_conversion)
-)]
 //! Designer application shell.
 //!
 //! Navigation, panels, themes and a Vello canvas on which frames, rectangles
 //! and ellipses can be drawn, moved and deleted, with undo/redo and `.dsg`
 //! files. The timeline supports basic keyframe editing and playback. Property
-//! editing uses single-line GPUI input fields. Windows MCP clients can attach to the
+//! editing uses single-line input fields. Windows MCP clients can attach to the
 //! live session over a local named pipe or run a separate locked headless session.
 //! AccessKit exposes navigation and screen controls; manual screen-reader
 //! validation remains pending. Per-control bounds are not supplied.
@@ -24,10 +19,6 @@
 //! Hardware benchmark: `--benchmark LAYERS [--frames N] [--zoom PERCENT] [--report FILE.json]`
 //! opens a generated scene, pans it for N measured frames, writes the report
 //! and quits. See `benchmark.rs`.
-
-// The engine takes the place of GPUI for the whole application.
-#[cfg(all(windows, feature = "own-engine"))]
-extern crate designer_ui as gpui;
 
 #[cfg(any(windows, test))]
 mod arrange;
@@ -293,7 +284,7 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
 
 #[cfg(windows)]
 mod app {
-    use gpui::{
+    use designer_ui::{
         App, AppContext as _, Application, Bounds, KeyBinding, TitlebarOptions, WindowBounds,
         WindowOptions, px, size,
     };
@@ -311,7 +302,7 @@ mod app {
         theme::metrics,
     };
 
-    /// Prints warnings and errors, including those GPUI reports through the
+    /// Prints warnings and errors, including those the interface reports through the
     /// `log` facade, which would otherwise be silent.
     struct StderrLogger;
 
@@ -398,7 +389,7 @@ mod app {
                         "ctrl-x",
                         "ctrl-v",
                     ]
-                    .map(|key| KeyBinding::new(key, gpui::NoAction, Some("TextField"))),
+                    .map(|key| KeyBinding::new(key, designer_ui::NoAction, Some("TextField"))),
                 );
                 let windows = Windows::new(designer_engine::identity::data_dir());
                 windows.serve(cx);
@@ -441,9 +432,7 @@ mod app {
             )),
             titlebar: Some(TitlebarOptions {
                 title: Some(strings::APP_NAME.into()),
-                ..Default::default()
             }),
-            ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
             let shell = cx.new(|cx| Shell::new(start, &windows, window, cx));

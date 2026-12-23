@@ -25,7 +25,7 @@ use designer_render::{
     export::Subject,
     pdf::{Sheet, Sheets, as_read},
 };
-use gpui::RenderImage;
+use designer_ui::RenderImage;
 
 /// Height of the strip with the sheets.
 const STRIP: f32 = 128.0;
@@ -122,8 +122,8 @@ pub(super) struct Papers {
     slides: HashMap<usize, ((f32, f32), Instant)>,
     /// Since when the frames leave the page.
     flight: Option<Instant>,
-    strip: gpui::ScrollHandle,
-    grid: gpui::ScrollHandle,
+    strip: designer_ui::ScrollHandle,
+    grid: designer_ui::ScrollHandle,
     /// Where the stage and what holds the sheets were painted.
     stage: Rc<Cell<Option<Bounds<Pixels>>>>,
     ground: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -587,8 +587,10 @@ impl Shell {
         papers.loose_layers = read.loose_layers;
         papers.whole = read.whole;
         papers.chosen = papers.list.first().map_or(WHOLE, |paper| paper.id);
-        papers.strip.set_offset(gpui::point(px(0.0), px(0.0)));
-        papers.grid.set_offset(gpui::point(px(0.0), px(0.0)));
+        papers
+            .strip
+            .set_offset(designer_ui::point(px(0.0), px(0.0)));
+        papers.grid.set_offset(designer_ui::point(px(0.0), px(0.0)));
         self.draw_papers(cx);
     }
 
@@ -1129,12 +1131,12 @@ impl Shell {
             .children(self.small_papers(palette, cx));
         let gone = -f32::from(papers.strip.offset().x);
         let long = row + 2.0 * GAP;
-        let clear = |alpha: u32| gpui::rgba((palette.row << 8) | alpha);
+        let clear = |alpha: u32| designer_ui::rgba((palette.row << 8) | alpha);
         let edge = |angle: f32| {
-            (div().absolute().top_0().bottom_0().w(px(40.0))).bg(gpui::linear_gradient(
+            (div().absolute().top_0().bottom_0().w(px(40.0))).bg(designer_ui::linear_gradient(
                 angle,
-                gpui::linear_color_stop(clear(0), 0.0),
-                gpui::linear_color_stop(clear(255), 1.0),
+                designer_ui::linear_color_stop(clear(0), 0.0),
+                designer_ui::linear_color_stop(clear(255), 1.0),
             ))
         };
         div()
@@ -1199,7 +1201,7 @@ impl Shell {
                     .items_center()
                     .h(px(HEAD))
                     .px(px(22.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(strings::pdf_sheets(papers.count())),
             )
             .child(
@@ -1286,7 +1288,7 @@ impl Shell {
                 .w(px(28.0))
                 .text_center()
                 .text_size(px(12.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.accent))
                 .child(number.to_string()),
         )
@@ -1421,7 +1423,7 @@ impl Shell {
             .px(px(6.0))
             .rounded_full()
             .text_size(px(12.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .font_weight(designer_ui::FontWeight::SEMIBOLD)
             .when(look.chosen && look.number.is_some(), |this| {
                 this.bg(rgb(palette.selected))
                     .text_color(rgb(palette.selected_text))
@@ -1546,12 +1548,14 @@ impl Shell {
             move |_, (), window: &mut Window, _: &mut App| {
                 let moved = shell.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase == gpui::DispatchPhase::Capture {
+                    if phase == designer_ui::DispatchPhase::Capture {
                         let _ = moved.update(cx, |this, cx| this.drag_paper(event.position, cx));
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
+                    if phase == designer_ui::DispatchPhase::Capture
+                        && event.button == MouseButton::Left
+                    {
                         let _ = shell.update(cx, |this, cx| this.drop_paper(cx));
                     }
                 });
@@ -1573,7 +1577,7 @@ impl Shell {
         let title = |label: &'static str| {
             div()
                 .text_size(px(14.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .child(label)
         };
         let whole = papers.whole.as_ref().map_or(String::new(), |whole| {
@@ -1612,7 +1616,7 @@ impl Shell {
                 .child(
                     div()
                         .mt(px(4.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(label),
                 )
                 .child(muted(detail, palette).text_size(px(11.0)))
@@ -1678,7 +1682,7 @@ impl Shell {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                                         .child(strings::pdf_loose()),
                                 )
                                 .child(
@@ -1742,7 +1746,7 @@ impl Shell {
                         .top_0()
                         .left_0()
                         .h_full()
-                        .w(gpui::relative(part))
+                        .w(designer_ui::relative(part))
                         .rounded_full()
                         .bg(rgb(palette.accent)),
                 );
@@ -1756,7 +1760,7 @@ impl Shell {
                         .gap(px(metrics::SPACE_S))
                         .child(
                             div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                                 .child(strings::pdf_making(at + 1, count)),
                         )
                         .child(bar),
@@ -1801,7 +1805,7 @@ impl Shell {
                 .flex_1()
                 .min_w_0()
                 .text_size(px(metrics::TEXT_S))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .when(saved.is_some(), |this| this.text_color(rgb(palette.accent)))
                 .child(told.unwrap_or_else(|| summary.clone())),
         )

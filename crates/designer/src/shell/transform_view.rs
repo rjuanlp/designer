@@ -14,7 +14,7 @@ pub(super) struct Dragged {
     /// The layers when the drag started.
     area: Option<Rect>,
     magnets: Magnets,
-    pub(super) modifiers: gpui::Modifiers,
+    pub(super) modifiers: designer_ui::Modifiers,
     guides: Vec<Guide>,
 }
 
@@ -173,17 +173,17 @@ impl Shell {
     }
 
     /// The cursor over the canvas, when a handle decides it.
-    pub(super) fn canvas_cursor(&self) -> Option<gpui::CursorStyle> {
+    pub(super) fn canvas_cursor(&self) -> Option<designer_ui::CursorStyle> {
         let handle = match self.drag {
             Some(Drag::Resize { handle, .. }) => handle,
             Some(_) => return None,
             None => self.hovered_handle.filter(|_| self.handles().is_some())?,
         };
         Some(match (handle.x, handle.y) {
-            (_, 0) => gpui::CursorStyle::ResizeLeftRight,
-            (0, _) => gpui::CursorStyle::ResizeUpDown,
-            (x, y) if x == y => gpui::CursorStyle::ResizeUpLeftDownRight,
-            _ => gpui::CursorStyle::ResizeUpRightDownLeft,
+            (_, 0) => designer_ui::CursorStyle::ResizeLeftRight,
+            (0, _) => designer_ui::CursorStyle::ResizeUpDown,
+            (x, y) if x == y => designer_ui::CursorStyle::ResizeUpLeftDownRight,
+            _ => designer_ui::CursorStyle::ResizeUpRightDownLeft,
         })
     }
 

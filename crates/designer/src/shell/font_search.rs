@@ -77,7 +77,7 @@ pub(super) struct FontMenu {
     search: u64,
     row: usize,
     /// Looks among all the installed families.
-    all: Option<gpui::Entity<FieldView>>,
+    all: Option<designer_ui::Entity<FieldView>>,
 }
 
 /// What came of a family, ready to be used.
@@ -313,10 +313,8 @@ impl Shell {
         };
         row.state = arrived.state;
         row.since = Instant::now();
-        if let Some((letters, data)) = arrived.letters
-            && crate::engine::FONTS_AT_RUN_TIME
-        {
-            crate::engine::register_font(&letters, data);
+        if let Some((letters, data)) = arrived.letters {
+            designer_ui::register_font(&letters, data);
             row.letters = Some(letters);
         }
         row.files = arrived.files;
@@ -812,7 +810,7 @@ impl Shell {
                     .child(
                         div()
                             .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .when(!detail.is_empty(), |this| {
@@ -864,7 +862,7 @@ impl Shell {
                         .left_0()
                         .bottom_0()
                         .h(px(3.0))
-                        .w(gpui::relative(part))
+                        .w(designer_ui::relative(part))
                         .bg(rgb(palette.accent)),
                 )
             });

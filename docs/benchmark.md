@@ -35,10 +35,10 @@ Report fields, all distributions in milliseconds (mean, p50, p95, p99, max):
 | `accessibility_tree` | Interface-thread time building and comparing the accessibility tree. |
 | `late_frames` | Intervals above 1.5 × the median interval. |
 | `intervals_over_16_7ms`, `intervals_over_33_3ms` | Intervals longer than one 60 Hz or 30 Hz period. |
-| `compositor_waits` | Frames that found no free shared texture. |
+| `compositor_waits` | Frames drawn while a picture was still being read. |
 | `transaction_plain_layer`, `transaction_main_layer` | One document transaction editing an ordinary layer, or a layer of the main component that every instance follows; both include instance synchronization, layout and validation. |
 
-Not measured separately: GPU execution time, and GPUI layout and painting of
+Not measured separately: GPU execution time, and layout and painting of
 the interface (they are inside `frame_interval`). The display refresh rate is
 not queried. Results depend on power settings: a laptop on battery or in a
 power-saving mode gives different figures. Report the adapter, driver,
@@ -91,7 +91,7 @@ Reading:
   intervals were late.
 - At 1,000 and 5,000 layers the interface, not the canvas, sets the pace.
   The measured pieces add up to about 20 ms (1,000) and 270 ms (5,000) per
-  frame; the rest of the interval is GPUI laying out and painting the
+  frame; the rest of the interval is GPUI, used then, laying out and painting the
   interface, where the layers panel builds a row for every layer, visible or
   not. The accessibility tree is rebuilt for every layer on every render and
   dominates at 5,000 layers.

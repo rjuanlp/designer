@@ -211,7 +211,7 @@ impl Shell {
 
     fn bar_length(&self, window: &Window) -> f32 {
         let size = window.viewport_size();
-        self.along(gpui::point(size.width, size.height))
+        self.along(designer_ui::point(size.width, size.height))
     }
 
     /// Where the tab of the project shown is, or will be when it stops: left,
@@ -232,8 +232,8 @@ impl Shell {
 
     fn scroll_tabs(&self, to: f32) {
         let at = match self.projects.bar {
-            ProjectBar::Side => gpui::point(px(0.0), px(-to)),
-            ProjectBar::Top => gpui::point(px(-to), px(0.0)),
+            ProjectBar::Side => designer_ui::point(px(0.0), px(-to)),
+            ProjectBar::Top => designer_ui::point(px(-to), px(0.0)),
         };
         self.projects.scroll.set_offset(at);
     }
@@ -327,7 +327,7 @@ impl Shell {
         if layout.is_full() {
             let ends = Bounds::new(
                 Point::default(),
-                gpui::size(px(1.0), px(layout.shown.max(1.0))),
+                designer_ui::size(px(1.0), px(layout.shown.max(1.0))),
             );
             let by = edge_scroll(px(pointer), ends, drag.last.elapsed());
             let most = layout.total - layout.shown;
@@ -634,11 +634,11 @@ impl Shell {
         }
         let side = self.projects.bar == ProjectBar::Side;
         let blend = |angle: f32| {
-            let color = |alpha: u32| gpui::rgba((palette.app << 8) | alpha);
-            gpui::linear_gradient(
+            let color = |alpha: u32| designer_ui::rgba((palette.app << 8) | alpha);
+            designer_ui::linear_gradient(
                 angle,
-                gpui::linear_color_stop(color(0), 0.0),
-                gpui::linear_color_stop(color(255), 1.0),
+                designer_ui::linear_color_stop(color(0), 0.0),
+                designer_ui::linear_color_stop(color(255), 1.0),
             )
         };
         let edge = |at: f32, angle: f32| {
@@ -692,8 +692,8 @@ impl Shell {
             widths.clear();
         }
         let mut font = window.text_style().font();
-        font.weight = gpui::FontWeight::SEMIBOLD;
-        let run = gpui::TextRun {
+        font.weight = designer_ui::FontWeight::SEMIBOLD;
+        let run = designer_ui::TextRun {
             len: name.len(),
             font,
             color: rgb(0).into(),
@@ -792,7 +792,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .text_size(px(size))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 // It grows with the tab.
                 .opacity((length / SQUARE).clamp(0.0, 1.0))
                 .child(line(first))
@@ -809,7 +809,9 @@ impl Shell {
                 .pl(px(10.0))
                 .text_size(px(TEXT.1))
                 .overflow_hidden()
-                .when(active, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(active, |this| {
+                    this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                })
                 .child(div().min_w_0().truncate().child(shown))
         };
         let close = div()

@@ -121,7 +121,7 @@ impl Shell {
                     .px(px(metrics::SPACE_XS))
                     .pt(px(metrics::SPACE_S))
                     .text_size(px(if hint { 14.0 } else { metrics::TEXT_S }))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .when(!hint, |this| this.flex().justify_center())
                     .child(name),
             )
@@ -145,7 +145,7 @@ impl Shell {
             .child(
                 div()
                     .text_size(px(14.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(strings::interface_title()),
             )
             .child(

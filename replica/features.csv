@@ -1,7 +1,7 @@
 id,surface,feature,clone,note
 F001,S00,Rust workspace,partial,Locked build and verify script pass locally on Windows/MSVC and in hosted CI
-F002,S00,Vello probe scene,partial,Offscreen and in-GPUI rendering verified on one machine; scene is a two-shape probe only
-F003,S00,GPUI texture composition,partial,Works on one NVIDIA machine via shared textures and a GPUI patch incl. translucency; DPI/device loss/hybrid GPU unvalidated
+F002,S00,Vello probe scene,partial,Offscreen rendering verified on one machine; scene is a two-shape probe only
+F003,S00,Canvas and interface in one scene,partial,The window and the canvas share a device (`designer-ui`); replaces the bridge to GPUI removed on 2026-12-23. DPI changes and hybrid GPUs unvalidated
 F004,S01,DSG persistence and recovery,partial,Validated ZIP/JSON persistence and OS session sidecar locks; periodic dirty-session recovery snapshots and startup recover/discard/keep verified in the GUI after a forced kill on one machine; invalid-snapshot prompt not exercised in the GUI
 F016,S02,Application shell and navigation,partial,Three modes (design/animate/prototype) with floating Documents Import and Settings windows; projects in tabs and several windows kept as workspaces; eighteen color themes each light and dark; three arrangements (at hand clear and focus) with floating panels by mode that dock in the properties a quick wheel with its editor and a bar beside the selection; movable tool bar; wide and narrow (below 840 px) layouts; verified by screenshots at 1440 and 420 px on one machine; 100% scale only
 F017,S02,Layers canvas and properties,partial,Editable shapes text and images, zoom/pan, clipping, inspector fields for geometry/style/stroke/text/image/layout/component/state, drag-to-adjust numeric labels and on-canvas path and text editing (verified with simulated input); toggles inside inspector field rows show no tooltip (cause not found)

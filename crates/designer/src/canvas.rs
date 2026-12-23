@@ -597,9 +597,9 @@ impl CanvasHost {
             self.rendered = None;
         }
         if self.canvas.is_none() {
-            self.canvas = Some(Target::new(&gpu.device, width, height)?);
+            self.canvas = Some(Target::new(&gpu.device, width, height));
         }
-        let canvas = self.canvas.as_mut().context("Shared canvas missing")?;
+        let canvas = self.canvas.as_mut().context("Canvas missing")?;
 
         // Pictures that were missing have been read.
         if self.render_context.has_news() {
@@ -636,12 +636,6 @@ impl CanvasHost {
                 view
             }
         };
-        if !canvas.can_render() {
-            return Ok(CanvasFrame {
-                frame: canvas.latest(),
-                retry: true,
-            });
-        }
         let context = &mut self.render_context;
         context.start_frame();
         let items = visible_items(page, view, (width, height));
@@ -691,7 +685,7 @@ impl CanvasHost {
         };
         let (device, queue, renderer) = (&gpu.device, &gpu.queue, &gpu.renderer);
         let layers = &self.layers;
-        let frame = canvas.render(queue, |view| match (&scene, layers) {
+        let frame = canvas.render(|view| match (&scene, layers) {
             (Some(scene), _) => renderer
                 .borrow_mut()
                 .render_to_texture(device, queue, scene, view, &params)
@@ -704,18 +698,10 @@ impl CanvasHost {
         })?;
         // Lets wgpu recycle finished resources. Never blocks.
         gpu.device.poll(wgpu::PollType::Poll)?;
-        Ok(match frame {
-            Some(frame) => {
-                self.rendered = Some(key);
-                CanvasFrame {
-                    frame: Some(frame),
-                    retry: self.render_context.is_waiting(),
-                }
-            }
-            None => CanvasFrame {
-                frame: canvas.latest(),
-                retry: true,
-            },
+        self.rendered = Some(key);
+        Ok(CanvasFrame {
+            frame: Some(frame),
+            retry: self.render_context.is_waiting(),
         })
     }
 }

@@ -55,10 +55,9 @@ you cannot interpret instead of corrupting documents.
 
 Add the original repository as an upstream remote and fetch it. Integrate on a
 branch, inspect changes, run all checks, then merge into your release branch.
-Keep local changes small and record architectural divergence. For a GPUI patch,
-record its exact upstream revision, license, patch series and interop tests
-(see `vendor/README.md`). Revalidate resource synchronization after every
-graphics dependency update with `scripts\verify.ps1 -Gpu`.
+Keep local changes small and record architectural divergence. For a patched
+dependency, record its exact upstream version, license and changes (see
+`vendor/README.md`). After every graphics dependency update run `scripts\verify.ps1 -Gpu`.
 
 ## Releases
 

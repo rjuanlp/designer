@@ -11,7 +11,7 @@ use tokio::{
     sync::{mpsc as async_mpsc, oneshot},
 };
 
-/// One parsed MCP request awaiting execution on GPUI's main thread.
+/// One parsed MCP request awaiting execution on the main thread.
 pub struct PendingRequest {
     /// Session operation to execute.
     pub command: SessionRequest,

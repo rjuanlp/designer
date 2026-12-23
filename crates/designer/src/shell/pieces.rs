@@ -695,9 +695,9 @@ impl Shell {
             .pl(px(10.0))
             .pr(px(2.0))
             .cursor(if lifted {
-                gpui::CursorStyle::ClosedHand
+                designer_ui::CursorStyle::ClosedHand
             } else {
-                gpui::CursorStyle::OpenHand
+                designer_ui::CursorStyle::OpenHand
             })
             .child(dots(palette.text_muted))
             .child(
@@ -706,7 +706,7 @@ impl Shell {
                     .min_w_0()
                     .truncate()
                     .text_size(px(metrics::TEXT_S))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(strings::panel_name(kind)),
             )
             .on_mouse_down(
@@ -906,15 +906,16 @@ impl Shell {
                     .min_w_0()
                     .truncate()
                     .text_size(px(metrics::TEXT_S))
-                    .font_weight(gpui::FontWeight::SEMIBOLD),
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD),
             )
             .when(floats, |this| {
-                this.cursor(gpui::CursorStyle::OpenHand).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        this.piece_press(kind, event, window, cx);
-                    }),
-                )
+                this.cursor(designer_ui::CursorStyle::OpenHand)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.piece_press(kind, event, window, cx);
+                        }),
+                    )
             })
     }
 

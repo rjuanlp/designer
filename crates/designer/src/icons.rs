@@ -1,7 +1,7 @@
 //! Interface icons.
 //!
 //! Every icon is an original 16x16 outline drawn for Designer and embedded in
-//! the binary. GPUI rasterizes them as alpha masks and tints them with the
+//! the binary. The interface rasterizes them as alpha masks and tints them with the
 //! element's text color, so the stroke color written here is irrelevant.
 
 #[cfg(windows)]
@@ -380,7 +380,7 @@ impl Icon {
         Self::ZoomFit,
     ];
 
-    /// Asset path GPUI loads the icon from.
+    /// Asset path the icon is loaded from.
     pub fn path(self) -> &'static str {
         self.entry().0
     }
@@ -870,20 +870,20 @@ impl Icon {
     }
 }
 
-/// Serves the embedded icons and the themed drawings to GPUI.
+/// Serves the embedded icons and the themed drawings to the interface.
 #[cfg(windows)]
 pub struct Assets;
 
 #[cfg(windows)]
-impl gpui::AssetSource for Assets {
-    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+impl designer_ui::AssetSource for Assets {
+    fn load(&self, path: &str) -> designer_ui::Result<Option<Cow<'static, [u8]>>> {
         if let Some(drawing) = crate::brand::from_path(path) {
             return Ok(Some(Cow::Owned(drawing.into_bytes())));
         }
         Ok(Icon::from_path(path).map(|icon| Cow::Owned(icon.svg().into_bytes())))
     }
 
-    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+    fn list(&self, path: &str) -> designer_ui::Result<Vec<designer_ui::SharedString>> {
         Ok(Icon::ALL
             .into_iter()
             .map(Icon::path)

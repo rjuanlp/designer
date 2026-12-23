@@ -1464,3 +1464,18 @@ sheets move in the view of all of them too.
 Not tried: Acrobat, printing, the GPUI engine by hand and a screen reader.
 
 `verify.ps1 -Gpu` with both engines: exit 0, 711 passed, 0 failed, 17 ignored.
+
+## 2026-12-23: GPUI is out of the project
+
+Decided by Juan, made by Claude. Removed: `vendor/gpui` and its patch, the bridge of
+textures between Direct3D 12 and 11 with its probe and tests, the choice of engine when
+building, and the probe with GPUI. The code names `designer_ui` directly. `Cargo.lock`
+goes from 825 packages to 489. Two windows, one of a version before this and one after,
+no longer pass layers through the clipboard to each other: the names of its formats changed.
+
+Tried by hand in a release build: drawing, moving, copying and pasting a layer, the three
+modes, the bar of a text and the export window. No error was reported. Juan tried the
+build before this one, with the PDF.
+
+`verify.ps1 -Gpu`, now with one engine: exit 0, 506 passed, 0 failed, 14 ignored. There are
+fewer because those of the application ran twice, and those of the bridge are gone.

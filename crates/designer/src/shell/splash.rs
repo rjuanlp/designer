@@ -207,7 +207,7 @@ impl Shell {
                     .top(px(metrics::SPACE_M * (1.0 - name)))
                     .opacity(name)
                     .text_size(px(metrics::SPLASH_NAME))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .text_color(rgb(if light { colors.inner } else { 0xffffff }))
                     .child(strings::APP_NAME),
             )
@@ -215,15 +215,15 @@ impl Shell {
 }
 
 /// The application logo, in the colors of a theme.
-pub(super) fn logo(accent: Accent, size: f32) -> gpui::Img {
+pub(super) fn logo(accent: Accent, size: f32) -> designer_ui::Img {
     drawing(Drawing::Logo, accent).flex_none().size(px(size))
 }
 
 /// A drawing in the colors of a theme.
-pub(super) fn drawing(drawing: Drawing, accent: Accent) -> gpui::Img {
+pub(super) fn drawing(drawing: Drawing, accent: Accent) -> designer_ui::Img {
     // A bare name would be taken for a web address.
-    let source = gpui::Resource::Embedded(drawing.path(accent).into());
-    gpui::img(gpui::ImageSource::Resource(source))
+    let source = designer_ui::Resource::Embedded(drawing.path(accent).into());
+    designer_ui::img(designer_ui::ImageSource::Resource(source))
 }
 
 #[cfg(test)]

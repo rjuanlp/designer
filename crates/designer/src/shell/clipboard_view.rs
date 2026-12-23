@@ -6,7 +6,7 @@
 
 use super::*;
 use designer_core::ComponentRole;
-use gpui::ClipboardItem;
+use designer_ui::ClipboardItem;
 use serde_json::{Value, json};
 
 /// Distance of a pasted layer from the one it would cover.

@@ -148,7 +148,9 @@ impl Shell {
                     .track_focus(&self.item_handle(FocusItem::State(id), cx))
                     .mx(px(metrics::SPACE_S))
                     .gap(px(metrics::SPACE_S))
-                    .when(active, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .when(active, |this| {
+                        this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -301,7 +303,7 @@ impl Shell {
                         .gap(px(metrics::SPACE_S))
                         .h(px(36.0))
                         .rounded(px(7.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(icon_image(Icon::Play, palette.selected_text))
                         .child(strings::try_interaction())
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -436,7 +438,7 @@ impl Shell {
                             .min_w_0()
                             .child(
                                 div()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                                     .child(strings::trigger_label(transition.trigger)),
                             )
                             .child(

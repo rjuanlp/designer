@@ -86,7 +86,7 @@ impl Shell {
             div()
                 .pt(px(metrics::SPACE_S))
                 .text_size(px(metrics::TEXT_S))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .child(label)
                 .into_any_element()
         };

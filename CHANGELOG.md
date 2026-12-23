@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- GPUI is no longer part of the project, nor can it be chosen when building: the
+  interface is drawn only by Designer's own engine.
 - Export a page to PDF, each frame in a sheet of its own size, in the same window as
   PNG and SVG. Drag the sheets to change their order, press the number of one to leave
   it out, see them all at once, or put the whole page in a single sheet. What is in no
@@ -55,7 +57,7 @@
   Closing asks project by project, and each is recovered on its own.
 - MCP: `list_projects`, `activate_project` and `open_project`.
 - The interface is drawn by an engine of our own, `designer-ui`, instead of
-  GPUI. It looks the same. GPUI can still be chosen when building.
+  GPUI. It looks the same.
 - If the graphics driver stops or is updated, the window goes on with the
   document as it was.
 - Without a graphics card the program opens and draws with the processor,

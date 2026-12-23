@@ -28,14 +28,9 @@ pub fn watch() {
     let data_dir = designer_engine::identity::data_dir();
     let id = clock().replace([' ', ':'], "-") + &format!("-{}", std::process::id());
     let version = env!("CARGO_PKG_VERSION");
-    let engine = if cfg!(feature = "own-engine") {
-        "own"
-    } else {
-        "gpui"
-    };
     // Without names of functions, this tells where the others are.
     let about = format!(
-        "Designer {version} ({engine}), {}, main at {:p}",
+        "Designer {version}, {}, main at {:p}",
         clock(),
         crate::main as *const ()
     );

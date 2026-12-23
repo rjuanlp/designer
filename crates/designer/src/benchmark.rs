@@ -3,8 +3,8 @@
 //! `designer --benchmark 5000` opens the normal window on a generated scene
 //! (see [`designer_core::benchmark`]) and pans the canvas a little on every
 //! frame, so each frame runs the real path: the shell renders, the canvas
-//! host builds the Vello scene, renders it into a shared texture and GPUI
-//! composites it with the rest of the interface. After the requested frames
+//! host builds the Vello scene, renders it into a texture and the window
+//! draws it with the rest of the interface. After the requested frames
 //! it writes a JSON report and quits.
 //!
 //! The report gives distributions (mean, p50, p95, p99, max), never a single
@@ -256,7 +256,7 @@ pub fn report(recorder: &Recorder, context: &Context<'_>) -> serde_json::Value {
         "transaction_main_layer": json(context.sync.main),
         "notes": [
             "frame_interval is the time between canvas paints; canvas_work is interface-thread time spent building and submitting the canvas frame",
-            "accessibility_tree and shell_build are interface-thread time per shell render; GPUI layout and painting of the interface are not broken out",
+            "accessibility_tree and shell_build are interface-thread time per shell render; layout and painting of the interface are not broken out",
             "GPU execution time is not measured separately",
             "transaction_* time one document transaction, including instance synchronization, layout and validation",
         ],

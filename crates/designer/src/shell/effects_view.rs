@@ -76,11 +76,11 @@ impl Part {
 #[derive(Default)]
 pub(super) struct EffectFields {
     node: Option<NodeId>,
-    fields: HashMap<(usize, Part), gpui::Entity<FieldView>>,
+    fields: HashMap<(usize, Part), designer_ui::Entity<FieldView>>,
 }
 
 impl EffectFields {
-    pub(super) fn views(&self) -> impl Iterator<Item = &gpui::Entity<FieldView>> {
+    pub(super) fn views(&self) -> impl Iterator<Item = &designer_ui::Entity<FieldView>> {
         self.fields.values()
     }
 }
@@ -179,7 +179,11 @@ impl Shell {
             .collect()
     }
 
-    pub(super) fn effect_view(&self, index: usize, part: Part) -> Option<gpui::Entity<FieldView>> {
+    pub(super) fn effect_view(
+        &self,
+        index: usize,
+        part: Part,
+    ) -> Option<designer_ui::Entity<FieldView>> {
         self.effect_fields.fields.get(&(index, part)).cloned()
     }
 
@@ -341,13 +345,13 @@ impl Shell {
                     this.cursor_pointer()
                         .hover(|style| style.border_color(rgb(palette.accent)))
                         .tooltip(tooltip(strings::open_palette(), palette))
-                        .on_click(
-                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        .on_click(cx.listener(
+                            move |this, event: &designer_ui::ClickEvent, window, cx| {
                                 let target =
                                     color_view::PickTarget::Effect(this.target_with(id), index);
                                 this.open_picker(target, event.position(), window, cx);
-                            }),
-                        )
+                            },
+                        ))
                 })
         });
         let kinds = KINDS
@@ -459,7 +463,7 @@ impl Shell {
                     .text_size(px(metrics::TEXT_S))
                     .when(enabled, |this| {
                         this.occlude()
-                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                            .cursor(designer_ui::CursorStyle::ResizeLeftRight)
                             .hover(|style| style.text_color(rgb(palette.text)))
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -499,13 +503,13 @@ impl Shell {
 
 /// An icon that is one of several choices.
 fn command_choice(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<designer_ui::ElementId>,
     icon: Icon,
     label: &'static str,
     active: bool,
     enabled: bool,
     palette: &Palette,
-    choose: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    choose: impl Fn(&designer_ui::ClickEvent, &mut Window, &mut designer_ui::App) + 'static,
 ) -> AnyElement {
     segment(id, palette, active)
         .w(px(metrics::ROW_HEIGHT))

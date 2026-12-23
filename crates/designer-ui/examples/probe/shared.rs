@@ -1,5 +1,3 @@
-// What both probes include. `gpui` is whichever library the probe is for.
-
 #[allow(dead_code)]
 #[path = "../../../designer/src/theme.rs"]
 mod theme;

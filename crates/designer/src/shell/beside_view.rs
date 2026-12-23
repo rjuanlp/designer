@@ -368,7 +368,7 @@ impl Shell {
                 width,
                 div()
                     .id((name, 2_usize))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .tooltip(tooltip(label, palette))
                     .child(value)
                     .into_any_element(),
@@ -463,7 +463,7 @@ impl Shell {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .child(style.family.clone())
                 .into_any_element();
             groups.push(vec![self.beside_opener(
@@ -518,7 +518,7 @@ impl Shell {
             palette,
             false,
         )
-        .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+        .on_click(cx.listener(|this, event: &designer_ui::ClickEvent, _, cx| {
             this.close_beside();
             this.layer_menu = Some(event.position());
             cx.notify();
@@ -563,7 +563,7 @@ impl Shell {
                 strings::fill().into(),
             )
             .on_click(cx.listener(
-                move |this, event: &gpui::ClickEvent, window, cx| {
+                move |this, event: &designer_ui::ClickEvent, window, cx| {
                     this.close_beside();
                     let target = this.paint_target(id, Field::Fill);
                     this.open_picker(target, event.position(), window, cx);
@@ -608,9 +608,9 @@ impl Shell {
                 .w(px(16.0))
                 .text_center()
                 .font_weight(if heavy {
-                    gpui::FontWeight(900.0)
+                    designer_ui::FontWeight(900.0)
                 } else {
-                    gpui::FontWeight(300.0)
+                    designer_ui::FontWeight(300.0)
                 })
                 .when(!heavy, |this| this.text_color(rgb(palette.text_muted)))
                 .child("a")
@@ -781,7 +781,9 @@ impl Shell {
                     .child(icon_image(icon, color).size(px(metrics::ICON_SMALL)))
                     .child(
                         div()
-                            .when(moves, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                            .when(moves, |this| {
+                                this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                            })
                             .when(!moves, |this| this.text_color(rgb(palette.text_muted)))
                             .child(label),
                     )

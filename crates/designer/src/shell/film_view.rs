@@ -24,7 +24,7 @@ use designer_render::{
         Apng, Colors, Film, Gif, Memory, Pictures, Progress, Shape, Sink, estimate, record, samples,
     },
 };
-use gpui::RenderImage;
+use designer_ui::RenderImage;
 
 /// Longest side of the picture shown, in pixels.
 const PREVIEW_SIDE: u32 = 960;
@@ -942,12 +942,14 @@ impl Shell {
             move |_, (), window: &mut Window, _: &mut App| {
                 let moved = shell.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase == gpui::DispatchPhase::Capture {
+                    if phase == designer_ui::DispatchPhase::Capture {
                         let _ = moved.update(cx, |this, cx| this.drag_film(event.position.x, cx));
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
+                    if phase == designer_ui::DispatchPhase::Capture
+                        && event.button == MouseButton::Left
+                    {
                         let _ = shell.update(cx, |this, cx| {
                             this.exporting.film.grip = None;
                             cx.notify();
@@ -1016,7 +1018,7 @@ impl Shell {
     fn film_time(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let filming = &self.exporting.film;
         let playing = filming.playing.is_some();
-        let part = |time: u32| gpui::relative(time as f32 / filming.duration.max(1) as f32);
+        let part = |time: u32| designer_ui::relative(time as f32 / filming.duration.max(1) as f32);
         let (start, end) = filming.range;
         let ready = filming.is_ready();
         let (icon, label) = if playing {
@@ -1152,7 +1154,7 @@ impl Shell {
                 .child(
                     div()
                         .text_size(px(metrics::TEXT_S))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(label),
                 )
                 .child(content)
@@ -1224,7 +1226,7 @@ impl Shell {
                     .text_size(px(metrics::TEXT_S))
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
                             .child(strings::film_quality()),
                     )
                     .child(muted(strings::film_lossless(), palette))
@@ -1296,7 +1298,7 @@ impl Shell {
             .when(chosen, |this| this.border_color(rgb(palette.accent)))
             .child(
                 div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(format.name()),
             )
             .child(muted(strings::film_format_hint(format.name()), palette).text_size(px(10.5)))
@@ -1310,7 +1312,7 @@ impl Shell {
                 .absolute()
                 .left_0()
                 .top(px(8.0))
-                .w(gpui::relative(width))
+                .w(designer_ui::relative(width))
                 .h(px(4.0))
                 .rounded_full()
                 .bg(rgb(color))
@@ -1323,7 +1325,7 @@ impl Shell {
             .child(
                 div()
                     .absolute()
-                    .left(gpui::relative(quality))
+                    .left(designer_ui::relative(quality))
                     .top(px(3.0))
                     .ml(px(-7.0))
                     .size(px(14.0))

@@ -17,7 +17,7 @@ use designer_render::{
     RenderContext,
     export::{Assets, Subject},
 };
-use gpui::{Corners, RenderImage, point, size};
+use designer_ui::{Corners, RenderImage, point, size};
 
 /// Colors of the sheets that open when a file is over them.
 const SHEETS: [u32; 2] = [0xff6b4a, 0xffc145];
@@ -137,7 +137,7 @@ pub(super) struct Importing {
     /// Pixels in a unit of the interface.
     scale: f32,
     measures: Arc<Mutex<RenderContext>>,
-    fonts_scroll: gpui::ScrollHandle,
+    fonts_scroll: designer_ui::ScrollHandle,
     flight: Option<Flight>,
 }
 
@@ -604,8 +604,7 @@ impl Shell {
             self.draw_import(cx);
         }
         let state = &mut self.importing;
-        let over =
-            crate::engine::files_over(window, cx) || matches!(state.stage, Stage::Reading(..));
+        let over = window.files_over() || matches!(state.stage, Stage::Reading(..));
         state.over.aim(if over { 1.0 } else { 0.0 });
         state.flight = state
             .flight
@@ -640,7 +639,7 @@ impl Shell {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(gpui::rgba(palette.scrim))
+                        .bg(designer_ui::rgba(palette.scrim))
                         .opacity(1.0 - part(0.1, 0.8)),
                 )
                 .child(
@@ -734,7 +733,7 @@ impl Shell {
                     div()
                         .min_w_0()
                         .truncate()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(designer_ui::FontWeight::SEMIBOLD)
                         .child(review.name.clone()),
                 )
                 .child(
@@ -774,7 +773,7 @@ impl Shell {
                 div()
                     .flex_none()
                     .text_size(px(metrics::TEXT_L))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(designer_ui::FontWeight::BOLD)
                     .child(strings::import_title()),
             )
             .child(div().flex().flex_1().min_w_0().children(chip))
@@ -908,7 +907,7 @@ impl Shell {
                     .relative()
                     .pt(px(metrics::SPACE_M))
                     .text_size(px(20.0))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(designer_ui::FontWeight::BOLD)
                     .text_center()
                     .child(title),
             )
@@ -948,7 +947,7 @@ impl Shell {
                         .rounded_full()
                         .bg(rgb(palette.well))
                         .text_color(rgb(palette.accent))
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_weight(designer_ui::FontWeight::BOLD)
                         .child((index + 1).to_string()),
                 )
                 .child(div().flex_1().min_w_0().child(step))
@@ -1222,7 +1221,9 @@ impl Shell {
                     .bottom(px(6.0))
                     .truncate()
                     .text_size(px(metrics::TEXT_S))
-                    .when(chosen, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .when(chosen, |this| {
+                        this.font_weight(designer_ui::FontWeight::SEMIBOLD)
+                    })
                     .when(!chosen, |this| this.text_color(rgb(palette.text_muted)))
                     .child(page.name.clone()),
             )
@@ -1254,7 +1255,7 @@ impl Shell {
                 .child(
                     div()
                         .text_size(px(24.0))
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_weight(designer_ui::FontWeight::BOLD)
                         .child(count.to_string()),
                 )
                 .child(muted(name, palette).text_size(px(metrics::TEXT_S)))
@@ -1262,7 +1263,7 @@ impl Shell {
         let title = |label: &'static str| {
             div()
                 .flex_1()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                 .child(label)
         };
         let search = self
@@ -1362,7 +1363,7 @@ impl Shell {
                             .h(px(24.0))
                             .child(
                                 div()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                                     .child(strings::import_fonts()),
                             )
                             .when(search.listed, |this| {
@@ -1383,7 +1384,7 @@ impl Shell {
                                     .h_full()
                                     .rounded_full()
                                     .bg(rgb(palette.accent))
-                                    .w(gpui::relative(part)),
+                                    .w(designer_ui::relative(part)),
                             ),
                     ),
             )
@@ -1422,14 +1423,14 @@ impl Shell {
                     .flex_none()
                     .min_w(px(20.0))
                     .text_size(px(16.0))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(designer_ui::FontWeight::BOLD)
                     .text_color(rgb(count))
                     .child(group.count.to_string()),
             )
             .child(
                 div()
                     .flex_none()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(designer_ui::FontWeight::SEMIBOLD)
                     .child(name),
             )
             .child(muted(outcome, palette).flex_1().min_w_0().truncate())
@@ -1453,7 +1454,7 @@ impl Shell {
 }
 
 /// The color behind a page.
-fn paper(review: &Review, page: usize) -> gpui::Rgba {
+fn paper(review: &Review, page: usize) -> designer_ui::Rgba {
     let Color { r, g, b, .. } = review.document.pages[page].background;
     rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))
 }
@@ -1467,13 +1468,13 @@ fn paint_mark(layer: &Rect, area: Rect, shown: Bounds<Pixels>, window: &mut Wind
         shown.top() + px((layer.y - area.y) as f32 * scale - AROUND),
     );
     let side = |length: f64| px(length as f32 * scale + 2.0 * AROUND);
-    window.paint_quad(gpui::quad(
+    window.paint_quad(designer_ui::quad(
         Bounds::new(corner, size(side(layer.width), side(layer.height))),
         Corners::all(px(metrics::RADIUS)),
         transparent_black(),
         px(2.5),
         rgb(MARK),
-        gpui::BorderStyle::Solid,
+        designer_ui::BorderStyle::Solid,
     ));
 }
 

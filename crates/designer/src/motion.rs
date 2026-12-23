@@ -10,7 +10,7 @@ use std::{
 };
 
 use designer_core::Easing;
-use gpui::{
+use designer_ui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseMoveEvent, Pixels, Position,
     Style, Window, point, px, relative, rgb, size,
@@ -135,7 +135,7 @@ impl Element for Sweep {
     ) -> (LayoutId, ()) {
         let mut style = Style {
             position: Position::Absolute,
-            size: size(relative(1.0).into(), relative(1.0).into()),
+            size: size(relative(1.0), relative(1.0)),
             ..Style::default()
         };
         style.inset.left = px(0.0).into();
@@ -182,7 +182,7 @@ impl Element for Sweep {
                 if to > from {
                     let left = bounds.origin.x + bounds.size.width * from;
                     window.paint_quad(
-                        gpui::fill(
+                        designer_ui::fill(
                             Bounds::new(
                                 point(left, bounds.origin.y),
                                 size(bounds.size.width * (to - from), bounds.size.height),

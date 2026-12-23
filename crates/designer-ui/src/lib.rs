@@ -1,9 +1,8 @@
 //! Designer's own interface layer.
 //!
-//! It offers the part of GPUI that Designer uses with the same names and the
-//! same signatures, so the interface can be built with either of them. What
-//! is behind is different: the window, its text and the canvas are one Vello
-//! scene, drawn at once on one device.
+//! The window, its text and the canvas are one Vello scene, drawn at once on
+//! one device. Many names and signatures are those of GPUI, which Designer
+//! used before; none of its code is here.
 //!
 //! It does not have what Designer does not use. Its parts, and how to add to
 //! them or change one, are in `docs/interface-engine.md`.

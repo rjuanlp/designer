@@ -90,7 +90,7 @@ impl Shell {
                         .child(
                             div()
                                 .truncate()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(designer_ui::FontWeight::SEMIBOLD)
                                 .child(strings::closed_badly(crash.left.known)),
                         )
                         .child(

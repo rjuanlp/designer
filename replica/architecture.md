@@ -2,29 +2,20 @@
 
 ## Graphics gate (ADR-001)
 
-GPUI is the only UI framework. Vello is the canvas renderer. The Windows bridge
-shares Direct3D 12 textures with GPUI's Direct3D 11 renderer through NT handles,
-with retained resource lifetimes and fence-based synchronization. D3D11On12 was
-the original plan; shared handles replaced it because GPUI and wgpu link
-different `windows` crate versions and cannot exchange COM types (see
-[GPU interop](../docs/gpu-interop.md)). A CPU-readback image upload is not an accepted
-interactive rendering implementation.
+The interface and the canvas are drawn by Vello in the same scene and on the same
+device, by `designer-ui` ([interface engine](../docs/interface-engine.md)). A CPU-readback
+image upload is not an accepted interactive rendering implementation.
 
-The upstream external compositor is experimental:
-https://github.com/zed-industries/zed/discussions/60572
+Until 2026-12-23 the interface was GPUI, or could be: Vello shared Direct3D 12
+textures with its Direct3D 11 renderer through NT handles and fences. That bridge, the
+patch of GPUI and their measurements are in the history of Git, up to the commit
+before the one that removed them.
 
-Before S01-S07, validate clipping, alpha, popup occlusion, resize, DPI changes,
-minimize/restore, device loss and no per-frame readback. Record an exact GPUI
-revision, every local patch, upstream license, and GPU evidence. The bridge
-(`designer-gpu-bridge` plus the patch in `vendor/gpui`) passes clipping,
-in-window and deferred-element occlusion, translucent content, resize,
-minimize/restore and no-readback checks on one machine. DPI changes, device
-loss, hybrid-GPU adapter matching and the 60 FPS benchmark are still
-unvalidated, so the gate stays open.
+DPI changes and hybrid-GPU machines are still unvalidated, so the gate stays open.
 
 ## Target process model (ADR-002)
 
-`designer` is the GPUI client; `designer-engine` owns document state/history;
+`designer` is the window; `designer-engine` owns document state/history;
 `designer-mcp` adapts rmcp stdio to the engine. Windows named pipes are restricted
 to the current user. All clients address the same document instance.
 
@@ -37,13 +28,15 @@ library; playback does not create history entries. Queues are bounded.
 ## Current crates
 
 - `designer-core`: typed document tree (pages, nodes, colors, validation) and
-  the built-in sample document. No GPUI or GPU dependency.
+  the built-in sample document. No interface or GPU dependency.
 - `designer-engine`: in-process document sessions, bounded transaction history and
   validated ZIP/JSON `.dsg` persistence. No UI or GPU dependency.
 - `designer-render`: turns a page into a display list and a Vello scene. The
   display list is plain data and is tested without a GPU.
-- `designer-gpu-bridge`: shared-texture bridge, the only crate with `unsafe`.
-- `designer`: the GPUI shell. Interface tokens live in `theme.rs`, every
+- `designer-ui`: the interface engine: windows, layout, text, input and drawing.
+- `designer-gpu-bridge`: what is asked of Windows directly (video, clock, memory, typed
+  characters), the only crate with `unsafe`.
+- `designer`: the shell. Interface tokens live in `theme.rs`, every
   user-visible string in `strings.rs` (Spanish, one place to translate), the
   on-demand canvas renderer in `canvas.rs` and the views in `shell.rs`.
 
@@ -54,8 +47,8 @@ checks, IPC, recovery and `designer-mcp` remain targets.
 ## Target module boundaries
 
 Document, geometry/layout, commands/history, animation, persistence/import,
-rendering, GPUI interface, IPC and MCP remain independent modules. The core does
-not depend on GPUI or GPU availability. Unsafe code is forbidden outside
+rendering, interface, IPC and MCP remain independent modules. The core does
+not depend on the interface or GPU availability. Unsafe code is forbidden outside
 `designer-gpu-bridge`, where every unsafe block must document its invariant.
 
 ## Delivery order

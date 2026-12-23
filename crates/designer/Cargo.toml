@@ -6,13 +6,6 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# What draws the interface; see `src/engine.rs`. With both, it is our own. For
-# GPUI: --no-default-features --features gpui-engine
-[features]
-default = ["own-engine"]
-gpui-engine = ["dep:gpui"]
-own-engine = ["dep:designer-ui"]
-
 [lints]
 workspace = true
 
@@ -24,8 +17,7 @@ designer-engine = { path = "../designer-engine" }
 accesskit.workspace = true
 designer-render = { path = "../designer-render" }
 designer-gpu-bridge = { path = "../designer-gpu-bridge" }
-designer-ui = { path = "../designer-ui", optional = true }
-gpui = { workspace = true, optional = true }
+designer-ui = { path = "../designer-ui" }
 image.workspace = true
 vello.workspace = true
 anyhow.workspace = true
@@ -35,7 +27,7 @@ tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 image.workspace = true
-# Draws the icon file; the same version GPUI uses.
+# Draws the icon file; the same version `designer-ui` uses.
 resvg = { version = "=0.45.1", default-features = false }
 
 [build-dependencies]
