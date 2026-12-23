@@ -1390,9 +1390,11 @@ Tried in the app, own engine, with copies: 24 pages, light and dark; choosing, s
 and naming a page, and moving one by dragging it; a color on three layers seen before
 dropping it and undone with one Ctrl+Z, and a preset on the same three.
 
-Not tried by hand: turning the strip with the wheel, more than 30 pages (six columns),
-the panel in a narrow window, a gradient dropped on several layers, and a drop inside a
-selected frame. The columns, the search and which layers change have tests. The pages of
+The strip turns with the wheel. A narrow window keeps its list of pages, and naming one
+there does not open the panel (changed after seeing it could; not tried again by hand).
+
+Not tried by hand: more than 30 pages (six columns), a gradient dropped on several
+layers, and a drop inside a selected frame. The columns, the search and which layers change have tests. The pages of
 the panel are not in the accessibility tree.
 
 `verify.ps1 -Gpu` with both engines: exit 0, 689 passed, 0 failed, 16 ignored.

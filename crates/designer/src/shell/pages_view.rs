@@ -113,7 +113,8 @@ impl Shell {
         self.page_name_focus = Some(focus);
         self.renaming_page = Some((id, view));
         // Where the pages are not listed, the panel with all has the name.
-        if self.shows_miniatures() {
+        let mode = layout_mode(self.free_area(window).2);
+        if self.is_clear(mode) || self.is_focus(mode) {
             self.show_all_pages(id, window, cx);
         }
         cx.notify();
