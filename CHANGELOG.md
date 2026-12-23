@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix a text being written that was lost, without a question, when closing the
+  window or opening another document.
+
 ## 0.1.0-preview.4 — 2026-12-22
 
 - Add shadows and blurs: drop and inner shadows, blurring a layer and blurring

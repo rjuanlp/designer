@@ -1542,6 +1542,7 @@ impl Shell {
 
     /// Run `pending`, asking first if it would lose unsaved changes.
     fn guarded(&mut self, pending: Pending, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_text_edit(Some(window), cx);
         if !self.session.is_dirty() {
             return self.perform(pending, window, cx);
         }
@@ -1576,6 +1577,8 @@ impl Shell {
             self.close_approved = false;
             return true;
         }
+        // What is being written is a change too.
+        self.finish_text_edit(Some(window), cx);
         if !self.session.is_dirty() {
             if self.autosave_in_flight {
                 self.request_recovery_clear();

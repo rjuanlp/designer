@@ -47,11 +47,26 @@ impl Application {
 
     /// Run until it quits or its last window closes.
     pub fn run(self, start: impl FnOnce(&mut App) + 'static) {
-        let event_loop = match EventLoop::<Wake>::with_user_event().build() {
+        let mut builder = EventLoop::<Wake>::with_user_event();
+        #[cfg(windows)]
+        let proxy = {
+            let proxy = Rc::new(std::cell::OnceCell::<EventLoopProxy<Wake>>::new());
+            let wake = proxy.clone();
+            designer_gpu_bridge::hear_characters(&mut builder, move |whole| {
+                if let Some(wake) = wake.get() {
+                    // Without a program to wake there is nothing to do.
+                    let _ = wake.send_event(Wake::Write(whole));
+                }
+            });
+            proxy
+        };
+        let event_loop = match builder.build() {
             Ok(event_loop) => event_loop,
             Err(error) => return log::error!("The system refused the program: {error}"),
         };
         let wake = event_loop.create_proxy();
+        #[cfg(windows)]
+        let _ = proxy.set(wake.clone());
         let (tasks, queue) = {
             let wake = wake.clone();
             // Without a program to wake there is nothing to do.
@@ -82,6 +97,8 @@ enum Wake {
     Tasks,
     /// It may change what the windows show.
     Refresh,
+    /// A character that no key writes.
+    Write(char),
 }
 
 type Start = Box<dyn FnOnce(&mut App)>;
@@ -311,10 +328,8 @@ impl accesskit::ActivationHandler for Reader {
 struct Actor(Arc<Mutex<Access>>, EventLoopProxy<Wake>);
 impl accesskit::ActionHandler for Actor {
     fn do_action(&mut self, request: accesskit::ActionRequest) {
-        if let Ok(access) = self.0.lock()
-            && let Some(act) = &access.act
-        {
-            act(request);
+        if let Ok(mut access) = self.0.lock() {
+            access.act(request);
         }
         // Without a program to wake there is nothing to do.
         let _ = self.1.send_event(Wake::Refresh);
@@ -765,7 +780,30 @@ impl ApplicationHandler<Wake> for Runner {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
         if let Wake::Refresh = wake {
+            for host in &self.hosts {
+                host.window.borrow_mut().follow_answer();
+            }
             self.refresh();
+        }
+        if let Wake::Write(text) = wake {
+            let app = &mut *self.app.borrow_mut();
+            for host in &self.hosts {
+                let window = &mut *host.window.borrow_mut();
+                if window.active {
+                    window.dismiss_tip();
+                    let text = text.to_string();
+                    let keystroke = Keystroke {
+                        modifiers: Modifiers::default(),
+                        key: text.clone(),
+                        key_char: Some(text),
+                    };
+                    let event = KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                    };
+                    window.dispatch_key(&event, app);
+                }
+            }
         }
         self.settle(event_loop);
     }

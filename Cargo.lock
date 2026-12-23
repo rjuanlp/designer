@@ -1428,6 +1428,7 @@ dependencies = [
  "pollster 0.4.0",
  "vello",
  "windows 0.62.2",
+ "winit",
 ]
 
 [[package]]

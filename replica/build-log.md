@@ -908,3 +908,44 @@ dead keys is still there.
 `scripts\verify.ps1`, which now checks the application with both engines: exit 0
 (521 tests, 10 ignored because they need a GPU; those of the application count
 twice). `-Gpu` was not run.
+
+## 2026-12-22 — What was left to try of `designer-ui`
+
+Branch `claude/ui-engine`, by Claude. All in the real application, built with
+`own-engine`; GPUI is still the default.
+
+Work as they are: copying and pasting a layer, a tooltip under the real
+pointer, choosing a file to open and to save, playing an animation, closing
+with unsaved changes.
+
+Found and fixed:
+
+- An emoji written by another program was lost, because winit drops characters
+  that come in two halves. They are now read from the messages of Windows, in
+  `designer-gpu-bridge`. GPUI did not have this fault.
+- With both engines, closing while a text was being written lost it without a
+  question. Closing and opening finish the text first. Tried with both.
+- Questions are in the accessibility tree, with their answers, places and
+  focus. Read, cancelled and accepted through UI Automation.
+- Texts in the list of pages were one pixel low: positions are now rounded from
+  the container, as GPUI does. In the design screen 0.13 % of the pixels below
+  the header differ by more than 60 of 255 (0.19 % before).
+
+Tried only in part:
+
+- Dropping a file: a picture landed under the pointer, but the notice of Windows
+  was put in by a temporary build. Simulating the drag itself failed with GPUI
+  too, and hung once.
+- Scales of 125, 150 and 200 %: forced by a temporary build on a screen of
+  100 %, not by moving the window between screens.
+
+One run each of `--benchmark` with 300 frames, median and p99. 1,000 layers:
+own 7.04 and 7.77 ms, GPUI 7.01 and 8.62 ms. 10,000 layers: own 19.98 and
+22.17 ms, GPUI 21.63 and 25.28 ms.
+
+Not tried: the emoji panel itself, input methods with candidates, a screen
+reader, other computers, device loss. The panic of winit with posted dead keys
+is still there.
+
+`scripts\verify.ps1 -Gpu`: exit 0, 532 tests. The ten that the first pass
+ignores include the nine that need a GPU, which ran and passed after it.

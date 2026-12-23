@@ -34,3 +34,88 @@ pub fn cursor_position() -> Option<(i32, i32)> {
     let read = unsafe { GetCursorPos(&raw mut at) };
     read.is_ok().then_some((at.x, at.y))
 }
+
+/// Characters that programs write without a key, such as those of the panel of
+/// emojis. The long ones come in two halves, each as a key of its own.
+#[cfg(feature = "winit")]
+#[derive(Default)]
+struct Halves(Option<u16>);
+
+#[cfg(feature = "winit")]
+impl Halves {
+    /// The character, once it is whole.
+    fn hear(&mut self, unit: u16) -> Option<char> {
+        let first = self.0.take();
+        if matches!(unit, 0xd800..0xdc00) {
+            self.0 = Some(unit);
+            return None;
+        }
+        let second = matches!(unit, 0xdc00..0xe000);
+        char::decode_utf16(first.filter(|_| second).into_iter().chain([unit]))
+            .next()
+            .and_then(Result::ok)
+            .filter(|whole| !whole.is_control())
+    }
+}
+
+/// Tell of the characters that no key writes. winit would drop those that come
+/// in two halves.
+#[cfg(feature = "winit")]
+pub fn hear_characters<T>(
+    builder: &mut winit::event_loop::EventLoopBuilder<T>,
+    mut tell: impl FnMut(char) + 'static,
+) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_PACKET;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
+    };
+    use winit::platform::windows::EventLoopBuilderExtWindows as _;
+    let mut halves = Halves::default();
+    builder.with_msg_hook(move |message| {
+        // SAFETY: winit calls this with a pointer to the MSG it has just
+        // received, which stays alive and unchanged during the call.
+        let message = unsafe { &*message.cast::<MSG>() };
+        if message.wParam.0 & 0xffff != usize::from(VK_PACKET.0) {
+            return false;
+        }
+        if message.message == WM_KEYDOWN {
+            let mut written = MSG::default();
+            // SAFETY: both pointers are to a live MSG for the whole call. The
+            // window belongs to this thread, which is the one that runs the
+            // hook. The first call queues the character that the second takes.
+            let found = unsafe {
+                let _ = TranslateMessage(message);
+                PeekMessageW(
+                    &raw mut written,
+                    Some(message.hwnd),
+                    WM_CHAR,
+                    WM_CHAR,
+                    PM_REMOVE,
+                )
+            };
+            if found.as_bool() {
+                let whole = halves.hear(written.wParam.0 as u16);
+                whole.into_iter().for_each(&mut tell);
+            }
+        }
+        matches!(message.message, WM_KEYDOWN | WM_KEYUP)
+    });
+}
+
+#[cfg(all(test, feature = "winit"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_halves_make_a_character() {
+        let mut halves = Halves::default();
+        assert_eq!(halves.hear(0xd83d), None);
+        assert_eq!(halves.hear(0xde00), Some('\u{1f600}'));
+        assert_eq!(halves.hear(0xf1), Some('ñ'));
+        // A half alone is nothing, and does not spoil what follows.
+        assert_eq!(halves.hear(0xde00), None);
+        assert_eq!(halves.hear(0xd83d), None);
+        assert_eq!(halves.hear(0x41), Some('A'));
+        assert_eq!(halves.hear(0xd), None);
+    }
+}

@@ -235,6 +235,9 @@ pub(crate) struct Access {
         accesskit::NodeId,
     )>,
     pub(crate) act: Option<ActionHandler>,
+    question: Option<Question>,
+    /// An answer to the question, and what to do with it.
+    pub(crate) answered: Option<(usize, accesskit::Action)>,
 }
 
 impl Access {
@@ -246,17 +249,80 @@ impl Access {
     /// The whole tree, for who begins to read it.
     pub(crate) fn whole(&self) -> Option<accesskit::TreeUpdate> {
         let (tree, tree_id, focus) = self.last.clone()?;
-        Some(accesskit::TreeUpdate {
-            nodes: self
-                .nodes
-                .iter()
-                .map(|(id, node)| (*id, node.clone()))
-                .collect(),
+        // Those that are no longer under the root would be an error.
+        let mut pending = vec![tree.as_ref()?.root];
+        let mut nodes = Vec::new();
+        while let Some(id) = pending.pop() {
+            if let Some(node) = self.nodes.get(&id) {
+                pending.extend(node.children());
+                nodes.push((id, node.clone()));
+            }
+        }
+        Some(self.with_question(accesskit::TreeUpdate {
+            nodes,
             tree,
             tree_id,
             focus,
-        })
+        }))
     }
+    /// The open question is part of the tree, though the view does not know.
+    fn with_question(&self, mut update: accesskit::TreeUpdate) -> accesskit::TreeUpdate {
+        let root = (self.last.as_ref()).and_then(|(tree, ..)| Some(tree.as_ref()?.root));
+        let (Some(root), Some((question, focus))) = (root, &self.question) else {
+            return update;
+        };
+        if update.nodes.iter().all(|(id, _)| *id != root) {
+            let node = self.nodes.get(&root).cloned();
+            update.nodes.extend(node.map(|node| (root, node)));
+        }
+        if let Some((_, node)) = update.nodes.iter_mut().find(|(id, _)| *id == root) {
+            node.push_child(QUESTION);
+            update.nodes.extend(question.iter().cloned());
+            update.focus = *focus;
+        }
+        update
+    }
+    /// Change the question. Returns what to tell, if it is not the same.
+    fn ask(&mut self, question: Option<Question>) -> Option<accesskit::TreeUpdate> {
+        if self.question == question {
+            return None;
+        }
+        self.question = question;
+        let (tree, tree_id, focus) = self.last.clone()?;
+        let root = tree.as_ref()?.root;
+        let node = self.nodes.get(&root)?.clone();
+        Some(self.with_question(accesskit::TreeUpdate {
+            nodes: vec![(root, node)],
+            tree,
+            tree_id,
+            focus,
+        }))
+    }
+    /// Someone acts through assistive technology.
+    pub(crate) fn act(&mut self, request: accesskit::ActionRequest) {
+        let answer = (request.target_node.0).checked_sub(QUESTION.0);
+        if let Some(answer) = answer {
+            // The first is the question itself.
+            if let Some(answer) = answer.checked_sub(1) {
+                self.answered = Some((answer as usize, request.action));
+            }
+        } else if let Some(act) = &self.act {
+            act(request);
+        }
+    }
+}
+
+/// The node of a question. Those of its answers follow.
+pub(crate) const QUESTION: accesskit::NodeId = accesskit::NodeId(u64::MAX - 0xffff);
+/// The nodes of a question, and which has the focus.
+pub(crate) type Question = (Vec<(accesskit::NodeId, accesskit::Node)>, accesskit::NodeId);
+
+/// Where a node is, from the root of its layout.
+#[derive(Clone, Copy)]
+struct Place {
+    exact: Point<Pixels>,
+    /// On whole pixels of the screen.
+    whole: Point<Pixels>,
 }
 
 /// An open window.
@@ -264,7 +330,7 @@ pub struct Window {
     pub(crate) root: Option<AnyView>,
     pub(crate) scene: Scene,
     layout: taffy::TaffyTree<Measure>,
-    origins: HashMap<taffy::NodeId, Point<Pixels>>,
+    origins: HashMap<taffy::NodeId, Place>,
     pub(crate) offset: Point<Pixels>,
     mask: Bounds<Pixels>,
     /// The clips that are open in the scene.
@@ -395,6 +461,9 @@ impl Window {
         self.shown = std::mem::take(&mut self.next);
         self.old_states = std::mem::take(&mut self.states);
         self.text.finish_frame();
+        let question = self.question();
+        let told = (self.access.lock().ok()).and_then(|mut access| access.ask(question));
+        self.access_updates.extend(told);
         self.report_focus(cx);
         cx.release();
     }
@@ -584,22 +653,40 @@ impl Window {
         let layout = self.layout.unrounded_layout(id.0);
         size(px(layout.size.width), px(layout.size.height))
     }
+    /// Where an element is, on whole pixels of the screen.
     pub(crate) fn layout_bounds(&mut self, id: LayoutId) -> Bounds<Pixels> {
-        let size_of = self.layout.unrounded_layout(id.0).size;
-        let origin = self.origin(id.0) + self.offset;
-        Bounds::new(origin, size(px(size_of.width), px(size_of.height)))
+        let room = self.layout.unrounded_layout(id.0).size;
+        let place = self.place(id.0);
+        // Its far sides go where those of what comes next begin.
+        let side = |from: Pixels, room: f32| self.whole(from + px(room)) - self.whole(from);
+        let (width, height) = (
+            side(place.exact.x, room.width),
+            side(place.exact.y, room.height),
+        );
+        Bounds::new(place.whole + self.offset, size(width, height))
     }
-    fn origin(&mut self, node: taffy::NodeId) -> Point<Pixels> {
+    /// The closest whole pixel of the screen.
+    fn whole(&self, at: Pixels) -> Pixels {
+        px((at.0 * self.scale).round() / self.scale)
+    }
+    fn place(&mut self, node: taffy::NodeId) -> Place {
         if let Some(known) = self.origins.get(&node) {
             return *known;
         }
-        let place = self.layout.unrounded_layout(node).location;
-        let mut origin = point(px(place.x), px(place.y));
+        let local = self.layout.unrounded_layout(node).location;
+        let local = point(px(local.x), px(local.y));
+        let mut place = Place {
+            exact: local,
+            // From its container, so that equal containers look equal.
+            whole: point(self.whole(local.x), self.whole(local.y)),
+        };
         if let Some(parent) = self.layout.parent(node) {
-            origin = origin + self.origin(parent);
+            let outer = self.place(parent);
+            place.exact = place.exact + outer.exact;
+            place.whole = place.whole + outer.whole;
         }
-        self.origins.insert(node, origin);
-        origin
+        self.origins.insert(node, place);
+        place
     }
 
     /// The part of the window that can be seen here.
@@ -1070,9 +1157,13 @@ impl Window {
     }
     /// Change the tree that assistive technology reads.
     pub fn update_accessibility_tree(&mut self, update: accesskit::TreeUpdate) {
-        if let Ok(mut access) = self.access.lock() {
-            access.add(&update);
-        }
+        let update = match self.access.lock() {
+            Ok(mut access) => {
+                access.add(&update);
+                access.with_question(update)
+            }
+            Err(_) => update,
+        };
         self.access_updates.push(update);
     }
 }
@@ -1090,6 +1181,8 @@ impl AnyElement {
     }
     /// Place it at a point, once it was laid out apart.
     pub(crate) fn prepaint_at(&mut self, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        // On whole pixels, as the elements inside are apart from the rest.
+        let origin = point(window.whole(origin.x), window.whole(origin.y));
         let outer = std::mem::replace(&mut window.offset, origin);
         self.prepaint(window, cx);
         window.offset = outer;

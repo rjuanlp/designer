@@ -11,7 +11,10 @@ use futures_channel::oneshot;
 use crate::{
     AnyElement, AnyView, App, Bounds, Corner, Element, ElementId, FontWeight, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, SharedString, Size,
-    Window, div, point, prelude::*, px, rgb, rgba, size,
+    Window, canvas, div, point,
+    prelude::*,
+    px, rgb, rgba, size,
+    window::{QUESTION, Question},
 };
 
 /// The pointer rests this long before the explanation shows.
@@ -221,6 +224,8 @@ pub(crate) struct Prompt {
     /// The answer that the Enter key gives.
     chosen: usize,
     sender: oneshot::Sender<usize>,
+    /// Where the question and its answers are.
+    places: Vec<Bounds<Pixels>>,
 }
 
 impl Window {
@@ -241,6 +246,7 @@ impl Window {
             answers: answers.iter().map(|a| (*a).to_owned().into()).collect(),
             chosen: 0,
             sender,
+            places: Vec::new(),
         });
         self.dismiss_tip();
         self.refresh();
@@ -274,8 +280,81 @@ impl Window {
         self.refresh();
     }
 
-    pub(crate) fn prompt_element(&self) -> Option<AnyElement> {
+    /// Answer as assistive technology asked to.
+    pub(crate) fn follow_answer(&mut self) {
+        let asked = (self.access.lock().ok()).and_then(|mut access| access.answered.take());
+        let (Some((index, action)), Some(prompt)) = (asked, &mut self.prompt) else {
+            return;
+        };
+        if index >= prompt.answers.len() {
+            return;
+        }
+        match action {
+            accesskit::Action::Click => self.answer(Some(index)),
+            accesskit::Action::Focus => {
+                prompt.chosen = index;
+                self.refresh();
+            }
+            _ => {}
+        }
+    }
+
+    /// What assistive technology knows of the question.
+    pub(crate) fn question(&self) -> Option<Question> {
         let prompt = self.prompt.as_ref()?;
+        let scale = f64::from(self.scale_factor());
+        let place = |index: usize| {
+            let at = prompt.places.get(index)?;
+            let (x, y) = (f64::from(at.origin.x.0), f64::from(at.origin.y.0));
+            let (w, h) = (f64::from(at.size.width.0), f64::from(at.size.height.0));
+            Some(accesskit::Rect::new(
+                x * scale,
+                y * scale,
+                (x + w) * scale,
+                (y + h) * scale,
+            ))
+        };
+        let id = |answer: usize| accesskit::NodeId(QUESTION.0 + 1 + answer as u64);
+        let mut dialog = accesskit::Node::new(accesskit::Role::AlertDialog);
+        dialog.set_label(&*prompt.title);
+        if let Some(detail) = &prompt.detail {
+            dialog.set_description(&**detail);
+        }
+        dialog.set_modal();
+        dialog.set_children((0..prompt.answers.len()).map(id).collect::<Vec<_>>());
+        if let Some(place) = place(0) {
+            dialog.set_bounds(place);
+        }
+        let mut nodes = vec![(QUESTION, dialog)];
+        for (index, answer) in prompt.answers.iter().enumerate() {
+            let mut button = accesskit::Node::new(accesskit::Role::Button);
+            button.set_label(&**answer);
+            button.add_action(accesskit::Action::Click);
+            button.add_action(accesskit::Action::Focus);
+            if let Some(place) = place(index + 1) {
+                button.set_bounds(place);
+            }
+            nodes.push((id(index), button));
+        }
+        Some((nodes, id(prompt.chosen)))
+    }
+
+    pub(crate) fn prompt_element(&mut self) -> Option<AnyElement> {
+        let prompt = self.prompt.as_mut()?;
+        prompt.places.clear();
+        // Writes down where its container is.
+        let place = || {
+            let note = |bounds, window: &mut Window, _: &mut App| {
+                if let Some(prompt) = &mut window.prompt {
+                    prompt.places.push(bounds);
+                }
+            };
+            canvas(note, |_, (), _, _| ())
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+        };
         // Text, softer text, panel, button, border and focus.
         let [text, soft, panel, button, border, focus] = if self.dark {
             [0xf2f2f4, 0xb9bac2, 0x26272c, 0x34363d, 0x474a53, 0x8fb4ff]
@@ -299,6 +378,7 @@ impl Window {
                 .cursor_pointer()
                 .hover(|style| style.border_color(focus))
                 .on_click(move |_, window, _| window.answer(Some(index)))
+                .child(place())
                 .child(answer.clone())
         });
         let card = div()
@@ -313,6 +393,7 @@ impl Window {
             .bg(panel)
             .text_color(text)
             .text_size(px(13.0))
+            .child(place())
             .child(
                 div()
                     .text_size(px(16.0))
@@ -355,6 +436,57 @@ mod tests {
         assert_eq!(place(20.0, 20.0), point(px(20.0), px(20.0)));
         assert_eq!(place(190.0, 90.0), point(px(146.0), px(56.0)));
         assert_eq!(place(-30.0, -30.0), point(px(4.0), px(4.0)));
+    }
+
+    #[test]
+    fn assistive_technology_reads_and_answers_a_question() {
+        use accesskit::{Action, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
+        let mut app = App::new_app(crate::task::Tasks::new(|| ()).0);
+        let mut window = Window::new(size(px(600.0), px(400.0)), 2.0);
+        let mut root = Node::new(Role::Window);
+        root.set_children([NodeId(1)]);
+        let tree = |nodes| TreeUpdate {
+            nodes,
+            tree: Some(TreeInfo::new(NodeId(0))),
+            tree_id: TreeId::ROOT,
+            focus: NodeId(0),
+        };
+        let lone = Node::new(Role::Label);
+        // The last one is not in the tree, as one that was there before.
+        window.update_accessibility_tree(tree(vec![
+            (NodeId(0), root),
+            (NodeId(1), lone.clone()),
+            (NodeId(2), lone),
+        ]));
+        let shown = |window: &Window| window.access.lock().unwrap().whole().unwrap();
+        assert_eq!(shown(&window).nodes.len(), 2);
+        struct Empty;
+        impl crate::Render for Empty {
+            fn render(&mut self, _: &mut Window, _: &mut crate::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        window.root = Some(AnyView::from(app.new(|_| Empty)));
+        let mut answer = window.prompt(PromptLevel::Info, "Save?", None, &["a", "b"], &mut app);
+        window.access_updates.clear();
+        window.draw(&mut app);
+        let told = window.access_updates.pop().unwrap();
+        assert!(told.nodes.len() == 4 && told.focus.0 == QUESTION.0 + 1);
+        assert_eq!(shown(&window).nodes.len(), 5);
+        // In pixels of the screen, inside the border, and one after the other.
+        let place = |index: usize| told.nodes[index].1.bounds().unwrap();
+        assert!(place(1).width() == 836.0 && place(2).x1 < place(3).x0);
+        window.access.lock().unwrap().act(accesskit::ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: NodeId(QUESTION.0 + 2),
+            data: None,
+        });
+        window.follow_answer();
+        assert_eq!(answer.try_recv(), Ok(Some(1)));
+        window.draw(&mut app);
+        let told = window.access_updates.pop().unwrap();
+        assert!(told.nodes.len() == 1 && told.focus == NodeId(0));
     }
 
     #[test]

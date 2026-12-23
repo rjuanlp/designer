@@ -17,9 +17,14 @@ missing_docs = "warn"
 all = "warn"
 undocumented_unsafe_blocks = "deny"
 
+[features]
+# Text that arrives without a key, for windows made with winit.
+winit = ["dep:winit"]
+
 [target.'cfg(windows)'.dependencies]
 vello.workspace = true
 windows.workspace = true
+winit = { version = "=0.30.13", optional = true }
 
 [dev-dependencies]
 designer-render = { path = "../designer-render" }

@@ -20,5 +20,7 @@ mod system;
 
 #[cfg(windows)]
 pub use shared_canvas::{BridgeError, FencePoint, SharedCanvas, SharedFrame, TARGET_FORMAT};
+#[cfg(all(windows, feature = "winit"))]
+pub use system::hear_characters;
 #[cfg(windows)]
 pub use system::{animations_enabled, cursor_position};

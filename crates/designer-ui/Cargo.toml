@@ -40,5 +40,5 @@ gpui.workspace = true
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.5"
 seahash = "4.1"
-designer-gpu-bridge = { path = "../designer-gpu-bridge" }
+designer-gpu-bridge = { path = "../designer-gpu-bridge", features = ["winit"] }
 windows-registry = "0.5.3"
