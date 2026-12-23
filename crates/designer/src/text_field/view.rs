@@ -22,6 +22,8 @@ pub(crate) struct FieldView {
     leave: Option<Leave>,
     /// Whether it looks like plain text until it has the focus.
     plain: bool,
+    /// Whether what holds it draws its box.
+    bare: bool,
 }
 
 type Leave = Box<dyn Fn(&mut Window, &mut App)>;
@@ -63,6 +65,7 @@ impl FieldView {
             inset: metrics::SPACE_S,
             leave: None,
             plain: false,
+            bare: false,
         }
     }
     /// Let Up and Down adjust the value by one step (ten with Shift).
@@ -88,6 +91,23 @@ impl FieldView {
         self.plain = true;
         self.inset = metrics::SPACE_XS;
         self
+    }
+    /// Leave the box around it to what holds it.
+    pub(crate) fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+    /// Replace all the text, as if it was typed.
+    pub(crate) fn put(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.state.text != text {
+            self.state.select_all();
+            self.state.replace(None, text, false);
+            cx.notify();
+        }
+    }
+    /// Take the colors of the interface.
+    pub(crate) fn recolor(&mut self, palette: Palette) {
+        self.palette = palette;
     }
     pub(crate) fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.text != self.state.original {
@@ -142,12 +162,14 @@ impl Render for FieldView {
             .key_context("TextField")
             .border_1()
             .rounded(px(metrics::RADIUS_FIELD))
-            .border_color(if focused {
+            .border_color(if focused && !self.bare {
                 rgb(palette.focus_ring)
             } else {
                 transparent_black().into()
             })
-            .when(!self.plain || focused, |this| this.bg(rgb(palette.well)))
+            .when(!self.bare && (!self.plain || focused), |this| {
+                this.bg(rgb(palette.well))
+            })
             .pl(px(self.inset))
             .pr(px(metrics::SPACE_XS))
             .h(px(metrics::ROW_HEIGHT))

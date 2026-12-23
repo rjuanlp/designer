@@ -667,6 +667,7 @@ dependencies = [
  "designer-render",
  "designer-ui",
  "embed-resource",
+ "icu_normalizer",
  "image",
  "log",
  "resvg",

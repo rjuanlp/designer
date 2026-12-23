@@ -357,12 +357,15 @@ impl Shell {
         let Some(page) = self.session.document().page(self.page) else {
             return;
         };
-        for ancestor in layers::ancestors(&page.nodes, id) {
-            self.folded.remove(&ancestor);
+        // What is found has no folds; those of the tree wait for it.
+        if !self.layer_search.filter.is_on() {
+            for ancestor in layers::ancestors(&page.nodes, id) {
+                self.folded.remove(&ancestor);
+            }
         }
-        let rows = layers::rows(&page.nodes, &self.folded);
+        let rows = layers::listed(&page.nodes, &self.folded, &self.layer_search.filter);
         if let Some(index) = rows.iter().position(|row| row.node.id == id) {
-            self.layers_scroll
+            self.rows_scroll()
                 .scroll_to_item(index, designer_ui::ScrollStrategy::Center);
         }
     }
@@ -374,6 +377,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.layer_search.filter.is_on() {
+            return;
+        }
         let Some((id, open, parent)) = self.selection.and_then(|id| {
             let page = self.current_page()?;
             let open = !page.node(id)?.children.is_empty() && !self.folded.contains(&id);
@@ -398,7 +404,7 @@ impl Shell {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(id) = self.selection {
+        if let Some(id) = self.selection.filter(|_| !self.layer_search.filter.is_on()) {
             self.fold(id, false);
             cx.notify();
         }
@@ -411,10 +417,7 @@ impl Shell {
     }
 
     fn select_range(&mut self, base: Vec<NodeId>, from: NodeId, to: NodeId) {
-        let Some(page) = self.current_page() else {
-            return;
-        };
-        let rows = layers::rows(&page.nodes, &self.folded);
+        let rows = self.layer_rows();
         let mut nodes = base;
         nodes.extend(layers::range(&rows, from, to));
         self.set_selected(nodes);
@@ -448,7 +451,10 @@ impl Shell {
         let selected = self.selected_nodes();
         self.row_drag = Some(RowDrag {
             from: id,
-            moves: !add && self.screen.edits() && (name || selected.contains(&id)),
+            moves: !add
+                && self.screen.edits()
+                && !self.layer_search.filter.is_on()
+                && (name || selected.contains(&id)),
             base: if event.modifiers.control {
                 selected
             } else {
@@ -485,7 +491,7 @@ impl Shell {
 
     /// The row at a height of the window, and how far into it.
     fn row_at(&self, y: Pixels, count: usize) -> Option<(usize, f32)> {
-        let state = self.layers_scroll.0.borrow();
+        let state = self.rows_scroll().0.borrow();
         let height = f32::from(state.last_item_size?.contents.height) / count.max(1) as f32;
         if count == 0 || height <= 0.0 {
             return None;
@@ -509,7 +515,7 @@ impl Shell {
     }
 
     fn follow_rows(&mut self, drag: &mut RowDrag, window: &mut Window) {
-        let list = self.layers_scroll.0.borrow().base_handle.clone();
+        let list = self.rows_scroll().0.borrow().base_handle.clone();
         let bounds = list.bounds();
         let inside = (bounds.left()..bounds.right()).contains(&drag.pointer.x);
         let by = edge_scroll(drag.pointer.y, bounds, drag.last.elapsed());
@@ -521,7 +527,7 @@ impl Shell {
         let Some(page) = self.session.document().page(self.page) else {
             return;
         };
-        let rows = layers::rows(&page.nodes, &self.folded);
+        let rows = layers::listed(&page.nodes, &self.folded, &self.layer_search.filter);
         // Past the edges, the last row in view is the one that counts.
         let y = drag
             .pointer
@@ -698,7 +704,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let place = div().flex_none().size(px(FOLD));
-        if node.children.is_empty() {
+        if node.children.is_empty() || self.layer_search.filter.is_on() {
             return place.into_any_element();
         }
         let id = node.id;
@@ -1027,10 +1033,11 @@ impl Shell {
             }
         }
         let mut tree = Vec::new();
-        if one && !node.children.is_empty() {
+        let whole_tree = !self.layer_search.filter.is_on();
+        if one && whole_tree && !node.children.is_empty() {
             tree.push(Command::Fold(!self.folded.contains(&node.id)));
         }
-        if layers::nested(&page.nodes) {
+        if whole_tree && layers::nested(&page.nodes) {
             tree.extend([Command::FoldAll, Command::UnfoldAll]);
         }
         let export = vec![Command::Export];

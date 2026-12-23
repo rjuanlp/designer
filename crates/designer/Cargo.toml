@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The accents of a letter, for the search. Parley already brings it.
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 designer-core = { path = "../designer-core" }
 designer-engine = { path = "../designer-engine" }
 

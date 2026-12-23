@@ -75,6 +75,13 @@ pub(crate) const A11Y_PIECE_BASE: u64 = 3600;
 /// Folds or unfolds the whole layer tree.
 pub(crate) const A11Y_FOLD_ALL: u64 = 3023;
 
+/// Finds layers by their name.
+pub(crate) const A11Y_LAYER_SEARCH: u64 = 3024;
+/// Shows only a kind of layer, in [`crate::layers::Kind::ALL`] order.
+pub(crate) const A11Y_LAYER_KIND_BASE: u64 = 3025;
+/// Last of them.
+pub(crate) const A11Y_LAYER_KIND_LAST: u64 = 3028;
+
 /// Stable play identity.
 pub(crate) const A11Y_PLAY: u64 = 3021;
 
@@ -204,6 +211,9 @@ pub(crate) struct A11ySnapshot<'a> {
     pub(crate) others: Vec<NodeId>,
     /// Layers whose content is hidden in the tree.
     pub(crate) folded: std::collections::HashSet<NodeId>,
+    /// What the tree is asked to show, and how it was typed.
+    pub(crate) filter: crate::layers::Filter,
+    pub(crate) search: String,
     pub(crate) page: Option<&'a Page>,
     pub(crate) can_undo: bool,
     pub(crate) can_redo: bool,
@@ -262,6 +272,8 @@ impl A11ySnapshot<'_> {
             selection,
             others,
             folded,
+            filter,
+            search,
             can_undo,
             can_redo,
             status,
@@ -297,6 +309,8 @@ impl A11ySnapshot<'_> {
             selection,
             others,
             folded,
+            filter,
+            search,
             can_undo,
             can_redo,
             status,
@@ -335,6 +349,8 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         selection,
         others,
         folded,
+        filter,
+        search,
         page,
         can_undo,
         can_redo,
@@ -457,10 +473,28 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         content_children.push(toolbar_id);
         nodes.push((toolbar_id, toolbar));
 
+        let mut field = A11yNode::new(A11yRole::SearchInput);
+        field.set_label(strings::search_layers());
+        field.set_value(search);
+        field.add_action(A11yAction::Focus);
+        field.add_action(A11yAction::SetValue);
+        content_children.push(A11yNodeId(A11Y_LAYER_SEARCH));
+        nodes.push((A11yNodeId(A11Y_LAYER_SEARCH), field));
+        for (index, kind) in crate::layers::Kind::ALL.into_iter().enumerate() {
+            let id = A11Y_LAYER_KIND_BASE + index as u64;
+            let label = strings::only_kind(kind);
+            content_children.push(A11yNodeId(id));
+            nodes.push(accessible_button(
+                id,
+                label,
+                true,
+                Some(filter.kind == Some(kind)),
+            ));
+        }
         let mut layer_children = Vec::new();
         if let Some(page) = page {
             for crate::layers::Row { depth, node: layer } in
-                crate::layers::rows(&page.nodes, &folded)
+                crate::layers::listed(&page.nodes, &folded, &filter)
             {
                 let Some(id) = A11Y_LAYER_BASE
                     .checked_add(layer.id.0)
@@ -472,7 +506,7 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 node.set_label(layer.name.clone());
                 node.set_level(depth + 1);
                 node.set_selected(selection == Some(layer.id) || others.contains(&layer.id));
-                if !layer.children.is_empty() {
+                if !filter.is_on() && !layer.children.is_empty() {
                     let open = !folded.contains(&layer.id);
                     node.set_expanded(open);
                     node.add_action(if open {
@@ -533,7 +567,9 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
         }
         (None, Screen::Design | Screen::Animate) => {
             let timeline = screen == Screen::Animate;
-            if let Some(page) = page.filter(|page| crate::layers::nested(&page.nodes)) {
+            if let Some(page) =
+                page.filter(|page| !filter.is_on() && crate::layers::nested(&page.nodes))
+            {
                 let label = if crate::layers::any_open(&page.nodes, &folded) {
                     strings::fold_all()
                 } else {
@@ -1274,6 +1310,22 @@ mod tests {
             let button = tree.nodes.iter().find(|(id, _)| id.0 == A11Y_FOLD_ALL);
             assert_eq!(button.expect("a button").1.label(), Some(label));
         }
+        let mut looking = state.clone();
+        looking.search = "nothing is called this".into();
+        looking.filter.search(&looking.search);
+        let tree = build_accessibility_tree(looking);
+        let told = |id| tree.nodes.iter().find(|(own, _)| own.0 == id);
+        let field = &told(A11Y_LAYER_SEARCH).expect("a field").1;
+        assert_eq!(field.value(), Some("nothing is called this"));
+        assert!(field.supports_action(A11yAction::SetValue));
+        assert!(
+            told(A11Y_LAYER_LIST)
+                .expect("a list")
+                .1
+                .children()
+                .is_empty()
+        );
+        assert!(told(A11Y_FOLD_ALL).is_none(), "nothing to fold");
         state.selection = Some(doc.pages[0].nodes[0].id);
         let tree = build_accessibility_tree(state);
         let width = &tree
@@ -1382,6 +1434,9 @@ mod tests {
             A11Y_LANGUAGE_BASE + 1,
             A11Y_PIECE_BASE,
             A11Y_FOLD_ALL,
+            A11Y_LAYER_SEARCH,
+            A11Y_LAYER_KIND_BASE,
+            A11Y_LAYER_KIND_LAST,
             A11Y_TIMELINE,
             A11Y_PLAY,
             A11Y_HOVER,
@@ -1435,6 +1490,8 @@ mod tests {
             selection: None,
             others: Vec::new(),
             folded: Default::default(),
+            filter: Default::default(),
+            search: String::new(),
             page: None,
             can_undo: false,
             can_redo: false,

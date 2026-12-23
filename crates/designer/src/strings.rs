@@ -2808,6 +2808,24 @@ pub fn closed_without_reason() -> &'static str {
 pub fn search_page() -> &'static str {
     pick("Buscar página", "Find a page")
 }
+pub fn search_layers() -> &'static str {
+    pick("Buscar capas", "Find layers")
+}
+pub fn clear_search() -> &'static str {
+    pick("Vaciar la búsqueda", "Clear the search")
+}
+pub fn no_layer_found() -> &'static str {
+    pick("Ninguna capa coincide.", "No layer matches.")
+}
+pub fn only_kind(kind: crate::layers::Kind) -> &'static str {
+    use crate::layers::Kind;
+    match kind {
+        Kind::Frame => pick("Solo los marcos", "Only frames"),
+        Kind::Text => pick("Solo los textos", "Only texts"),
+        Kind::Picture => pick("Solo las imágenes", "Only images"),
+        Kind::Component => pick("Solo los componentes", "Only components"),
+    }
+}
 pub fn no_page_found() -> &'static str {
     pick("Ninguna página se llama así.", "No page has that name.")
 }

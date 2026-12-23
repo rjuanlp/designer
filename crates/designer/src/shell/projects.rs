@@ -365,6 +365,7 @@ impl Shell {
     /// End whatever is going on in the project shown.
     fn leave_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_text_edit(Some(window), cx);
+        self.end_layer_search(cx);
         self.discard_paths();
         self.animation.pause();
         self.scrub = None;

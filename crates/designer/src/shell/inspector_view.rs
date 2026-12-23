@@ -1862,14 +1862,12 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Raise and lower commands for the selected layer, shown in the layers
-    /// header.
-    pub(super) fn layer_order_controls(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let mut controls = div().flex().flex_none().pr(px(metrics::SPACE_XS));
-        use crate::layers::Order;
+    /// The button that folds the whole tree, or unfolds it. What is found has
+    /// no folds.
+    pub(super) fn fold_all_button(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (nested, open) = self.current_page().map_or((false, false), |page| {
             (
-                crate::layers::nested(&page.nodes),
+                crate::layers::nested(&page.nodes) && !self.layer_search.filter.is_on(),
                 crate::layers::any_open(&page.nodes, &self.folded),
             )
         });
@@ -1878,19 +1876,29 @@ impl Shell {
         } else {
             (Icon::UnfoldAll, strings::unfold_all())
         };
-        controls = controls.child(command(
-            // Its own name for each use, so that the tooltip follows.
-            label,
-            icon,
-            label,
-            nested,
-            palette,
-            cx.listener(|this, _, window, cx| {
+        if !nested {
+            return command(label, icon, label, false, palette, |_, _, _| {});
+        }
+        // Its own name for each use, so that the tooltip follows.
+        control(label, palette, false)
+            .justify_center()
+            .w(px(metrics::ROW_HEIGHT))
+            .px(px(0.0))
+            .child(icon_image(icon, palette.text_muted))
+            .tooltip(tooltip(label, palette))
+            .on_click(cx.listener(|this, _, window, cx| {
                 // This button gives way to the opposite one.
                 window.focus(&this.focus);
                 this.toggle_fold_all(cx);
-            }),
-        ));
+            }))
+            .into_any_element()
+    }
+
+    /// Raise and lower commands for the selected layer, shown in the layers
+    /// header.
+    pub(super) fn layer_order_controls(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let mut controls = div().flex().flex_none().pr(px(metrics::SPACE_XS));
+        use crate::layers::Order;
         if self.selection.is_none() {
             return controls;
         }

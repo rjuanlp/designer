@@ -38,6 +38,168 @@ pub(crate) fn rows<'a>(nodes: &'a [SharedNode], folded: &HashSet<NodeId>) -> Vec
     rows
 }
 
+/// A kind of layer that can be looked for, as its icon tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Frame,
+    Text,
+    Picture,
+    Component,
+}
+
+impl Kind {
+    pub(crate) const ALL: [Self; 4] = [Self::Frame, Self::Text, Self::Picture, Self::Component];
+
+    fn has(self, node: &Node) -> bool {
+        // An override is a layer of an instance like any other.
+        let component = matches!(
+            node.component,
+            Some(ComponentRole::Main { .. } | ComponentRole::Set | ComponentRole::Instance { .. })
+        );
+        match self {
+            Self::Component => component,
+            Self::Frame => !component && matches!(node.kind, NodeKind::Frame { .. }),
+            Self::Text => !component && matches!(node.kind, NodeKind::Text { .. }),
+            Self::Picture => !component && matches!(node.kind, NodeKind::Image { .. }),
+        }
+    }
+}
+
+/// What the tree is asked to show: part of a name, a kind of layer or both.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Filter {
+    /// The letters looked for, without case nor accents.
+    letters: Vec<char>,
+    pub(crate) kind: Option<Kind>,
+}
+
+/// Do something with the letters of a character, without case nor accents.
+fn bare(character: char, each: &mut impl FnMut(char)) {
+    use icu_normalizer::properties::{CanonicalDecompositionBorrowed, Decomposed};
+    fn apart(character: char, each: &mut impl FnMut(char)) {
+        match CanonicalDecompositionBorrowed::new().decompose(character) {
+            // Accents that go over or under a letter.
+            Decomposed::Default if ('\u{300}'..='\u{36f}').contains(&character) => {}
+            Decomposed::Default => each(character),
+            Decomposed::Singleton(one) => apart(one, each),
+            Decomposed::Expansion(first, second) => {
+                apart(first, each);
+                apart(second, each);
+            }
+        }
+    }
+    if character.is_ascii() {
+        return each(character.to_ascii_lowercase());
+    }
+    for lower in character.to_lowercase() {
+        apart(lower, each);
+    }
+}
+
+impl Filter {
+    /// Look for this in the names.
+    pub(crate) fn search(&mut self, text: &str) {
+        self.letters.clear();
+        for character in text.trim().chars() {
+            bare(character, &mut |letter| self.letters.push(letter));
+        }
+    }
+
+    /// Whether it leaves something out of the tree.
+    pub(crate) fn is_on(&self) -> bool {
+        self.kind.is_some() || !self.letters.is_empty()
+    }
+
+    /// The first part of a name that is what was looked for, in bytes.
+    pub(crate) fn found_in(&self, name: &str) -> Option<std::ops::Range<usize>> {
+        if self.letters.is_empty() {
+            return None;
+        }
+        name.char_indices().find_map(|(start, _)| {
+            let (mut known, mut end, mut same) = (0, None, true);
+            for (at, character) in name[start..].char_indices() {
+                let mut accent = true;
+                bare(character, &mut |letter| {
+                    accent = false;
+                    // Past the end the rest of a character does not matter.
+                    if let Some(wanted) = self.letters.get(known) {
+                        same &= *wanted == letter;
+                        known += 1;
+                    }
+                });
+                // An accent on its own belongs to the letter before it.
+                let more = if accent { at > 0 } else { end.is_none() };
+                if !same || !more {
+                    break;
+                }
+                if known == self.letters.len() {
+                    end = Some(start + at + character.len_utf8());
+                }
+            }
+            end.map(|end| start..end)
+        })
+    }
+
+    fn shows(&self, node: &Node) -> bool {
+        self.kind.is_none_or(|kind| kind.has(node))
+            && (self.letters.is_empty() || self.found_in(&node.name).is_some())
+    }
+}
+
+/// Which layers the filter finds, folded away or not, as their places in the
+/// whole tree from the top.
+pub(crate) fn places(nodes: &[SharedNode], filter: &Filter) -> Vec<usize> {
+    fn walk(nodes: &[SharedNode], filter: &Filter, at: &mut usize, found: &mut Vec<usize>) {
+        for node in nodes.iter().rev() {
+            if filter.shows(node) {
+                found.push(*at);
+            }
+            *at += 1;
+            walk(&node.children, filter, at, found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(nodes, filter, &mut 0, &mut found);
+    found
+}
+
+/// The layers in these places, one under the other.
+pub(crate) fn rows_at<'a>(nodes: &'a [SharedNode], places: &[usize]) -> Vec<Row<'a>> {
+    fn walk<'a>(
+        nodes: &'a [SharedNode],
+        at: &mut usize,
+        places: &[usize],
+        rows: &mut Vec<Row<'a>>,
+    ) {
+        for node in nodes.iter().rev() {
+            if rows.len() == places.len() {
+                return;
+            }
+            if places[rows.len()] == *at {
+                rows.push(Row { depth: 0, node });
+            }
+            *at += 1;
+            walk(&node.children, at, places, rows);
+        }
+    }
+    let mut rows = Vec::with_capacity(places.len());
+    walk(nodes, &mut 0, places, &mut rows);
+    rows
+}
+
+/// The rows to show: the tree, or all that the filter finds in it.
+pub(crate) fn listed<'a>(
+    nodes: &'a [SharedNode],
+    folded: &HashSet<NodeId>,
+    filter: &Filter,
+) -> Vec<Row<'a>> {
+    if filter.is_on() {
+        rows_at(nodes, &places(nodes, filter))
+    } else {
+        rows(nodes, folded)
+    }
+}
+
 /// The rows between two layers, both included, starting at `from`.
 pub(crate) fn range(rows: &[Row], from: NodeId, to: NodeId) -> Vec<NodeId> {
     let at = |id| rows.iter().position(|row| row.node.id == id);
@@ -625,6 +787,77 @@ mod tests {
 
     fn numbers(ids: Vec<NodeId>) -> Vec<u64> {
         ids.into_iter().map(|id| id.0).collect()
+    }
+
+    fn looking(text: &str) -> Filter {
+        let mut filter = Filter::default();
+        filter.search(text);
+        filter
+    }
+
+    #[test]
+    fn a_name_is_found_in_any_case_and_with_or_without_accents() {
+        let part = |text, name: &'static str| Some(&name[looking(text).found_in(name)?]);
+        for (text, name, found) in [
+            ("escuch", "Escuchado hace poco", Some("Escuch")),
+            ("ESCUCH", "Botón escuchar", Some("escuch")),
+            ("boton", "Botón escuchar", Some("Botón")),
+            ("BOTÓN", "boton", Some("boton")),
+            ("ano", "Año", Some("Año")),
+            // The accent as a character of its own goes with its letter.
+            ("boto", "Boto\u{301}n", Some("Boto\u{301}")),
+            ("vie", "Tiếng Việt", Some("Việ")),
+            ("aab", "aaab", Some("aab")),
+            ("  poco ", "hace poco", Some("poco")),
+            ("한", "한글", Some("한")),
+            ("poca", "hace poco", None),
+            ("hace poco", "hace", None),
+        ] {
+            assert_eq!(part(text, name), found, "{text} in {name}");
+        }
+        assert_eq!(looking("").found_in("a"), None);
+        assert!(!looking("  ").is_on());
+    }
+
+    #[test]
+    fn what_is_found_is_a_flat_list_in_the_order_of_the_tree() {
+        let small = Rect::new(0.0, 0.0, 20.0, 20.0);
+        let named = |parent, frame, called: &str| {
+            let mut operation = add(parent, frame, small);
+            if let Operation::AddNode { name, .. } = &mut operation {
+                *name = called.into();
+            }
+            operation
+        };
+        let document = Document::empty("d")
+            .transact(&[
+                named(None, true, "Panel"),
+                named(Some(1), false, "Botón"),
+                named(Some(1), false, "Otro"),
+                named(Some(1), false, "El botón"),
+                named(None, false, "botones"),
+            ])
+            .expect("valid")
+            .0;
+        let nodes = &document.pages[0].nodes;
+        let folded = set(&[1]);
+        let told = |filter: &Filter| {
+            listed(nodes, &folded, filter)
+                .iter()
+                .map(|row| (row.node.id.0, row.depth))
+                .collect::<Vec<_>>()
+        };
+        // The folds hide nothing of what is found, and stay for later.
+        assert_eq!(told(&looking("boton")), [(5, 0), (4, 0), (2, 0)]);
+        assert_eq!(told(&Filter::default()), [(5, 0), (1, 0)]);
+        assert!(told(&looking("nada")).is_empty());
+        let frames = |text| Filter {
+            kind: Some(Kind::Frame),
+            ..looking(text)
+        };
+        assert_eq!(told(&frames("")), [(1, 0)]);
+        assert_eq!(told(&frames("pan")), [(1, 0)]);
+        assert!(told(&frames("boton")).is_empty());
     }
 
     fn children(document: &Document) -> Vec<u64> {

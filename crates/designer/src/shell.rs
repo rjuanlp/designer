@@ -20,6 +20,7 @@ mod font_view;
 mod header;
 mod import_view;
 mod inspector_view;
+mod layer_search;
 mod library_view;
 mod pages_view;
 mod panels;
@@ -451,6 +452,7 @@ pub struct Shell {
     /// Focus of the layer list itself, which keeps its keyboard context when
     /// the focused row scrolls out of the virtualized list.
     layers_focus: FocusHandle,
+    layer_search: layer_search::LayerSearch,
     recovery: RecoveryStore,
     recovery_queue: VecDeque<Orphan>,
     autosave_clock: AutosaveClock,
@@ -642,6 +644,12 @@ impl Shell {
         Self::prepare_canvas(window, cx);
         cx.observe_keystrokes(|this, _, _, cx| this.leave_splash(cx))
             .detach();
+        let hue = theme::Palette::new(
+            preferences.preferences.accent,
+            Screen::Design,
+            preferences.preferences.theme == designer_engine::preferences::Theme::Dark,
+        );
+        let layer_search = layer_search::LayerSearch::new(hue, window, cx);
         let mut shell = Self {
             splash: if benchmark.is_some() || !first {
                 splash::Splash::Gone
@@ -727,6 +735,7 @@ impl Shell {
             item_focus: RefCell::new(HashMap::new()),
             layers_scroll: designer_ui::UniformListScrollHandle::new(),
             layers_focus: cx.focus_handle(),
+            layer_search,
             recovery,
             recovery_queue,
             autosave_clock: AutosaveClock::default(),
@@ -970,6 +979,7 @@ impl Shell {
                             .map_or(PageId(0), |page| page.id);
                         self.selection = None;
                         self.folded.clear();
+                        self.end_layer_search(cx);
                         self.animation = crate::timeline::Timeline::default();
                         self.set_mode(Screen::Design);
                     }
@@ -1011,6 +1021,9 @@ impl Shell {
         }
         if self.inspector_accessibility(&request, window, cx) {
             return;
+        }
+        if request.target_node.0 == A11Y_LAYER_SEARCH {
+            return self.layer_search_accessibility(&request, window, cx);
         }
         if request.action == A11yAction::Focus {
             cx.notify();
@@ -1059,6 +1072,11 @@ impl Shell {
             }
             A11Y_SAMPLE => {
                 self.begin(Pending::Sample, window, cx);
+                return;
+            }
+            A11Y_LAYER_KIND_BASE..=A11Y_LAYER_KIND_LAST => {
+                let kind = crate::layers::Kind::ALL[(target - A11Y_LAYER_KIND_BASE) as usize];
+                self.toggle_layer_kind(kind, cx);
                 return;
             }
             A11Y_FOLD_ALL => {
@@ -1262,6 +1280,8 @@ impl Shell {
             selection: self.selection,
             others: self.selected_nodes().into_iter().skip(1).collect(),
             folded: self.folded.clone(),
+            filter: self.layer_search.filter.clone(),
+            search: self.layer_search.text.clone(),
             page: self.current_page(),
             can_undo: self.session.can_undo(),
             can_redo: self.session.can_redo(),
@@ -2603,7 +2623,7 @@ impl Shell {
         match item {
             FocusItem::Layer(id) => {
                 self.select_layer(id, cx);
-                self.layers_scroll
+                self.rows_scroll()
                     .scroll_to_item(index, designer_ui::ScrollStrategy::Center);
             }
             FocusItem::Recent(_) => {}
@@ -2915,7 +2935,7 @@ fn layer_icon(node: &Node) -> Icon {
         NodeKind::Ellipse => Icon::Ellipse,
         NodeKind::Path { .. } => Icon::Pen,
         NodeKind::Text { .. } => Icon::Text,
-        NodeKind::Image { .. } => Icon::InsertImage,
+        NodeKind::Image { .. } => Icon::ImageFill,
     }
 }
 
@@ -3058,9 +3078,9 @@ impl Shell {
             .child(self.status.clone().unwrap_or_default())
     }
     /// The rows of the layers, filling what is left of their panel.
-    fn layer_list(&self, cx: &mut Context<Self>) -> Div {
-        let nodes = self.current_page().map_or(&[][..], |page| &page.nodes);
-        let rows = crate::layers::rows(nodes, &self.folded);
+    fn layer_list(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let rows = self.layer_rows();
+        let missing = rows.is_empty() && self.layer_search.filter.is_on();
         let layer_items = rows
             .iter()
             .map(|row| FocusItem::Layer(row.node.id))
@@ -3072,15 +3092,14 @@ impl Shell {
             rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 let palette = this.palette();
-                let nodes = this.current_page().map_or(&[][..], |page| &page.nodes);
-                let rows = crate::layers::rows(nodes, &this.folded);
+                let rows = this.layer_rows();
                 let end = range.end.min(rows.len());
                 (range.start.min(end)..end)
                     .map(|index| this.layer_item(index, rows[index], &palette, cx))
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.layers_scroll.clone())
+        .track_scroll(self.rows_scroll().clone())
         .size_full();
 
         self.vertical_list(layer_items, cx)
@@ -3099,6 +3118,7 @@ impl Shell {
             }))
             .flex_1()
             .min_h_0()
+            .when(missing, |this| this.child(self.nothing_found(palette)))
             .child(layers)
     }
 
@@ -3124,7 +3144,7 @@ impl Shell {
                     .child(section_title(strings::layers(), palette))
                     .child(self.layer_order_controls(palette, cx)),
             )
-            .child(self.layer_list(cx))
+            .child(self.layer_tree(window, palette, cx))
     }
 
     fn layer_row(
@@ -3155,21 +3175,10 @@ impl Shell {
                     .h_full()
                     .min_w_0()
                     .gap(px(metrics::SPACE_XS))
-                    .child(
-                        icon_image(
-                            layer_icon(node),
-                            if selected {
-                                palette.accent
-                            } else {
-                                palette.text_muted
-                            },
-                        )
-                        .flex_none()
-                        .size(px(metrics::ICON_SMALL)),
-                    )
+                    .child(icon_image(layer_icon(node), palette.text_muted).flex_none())
                     // `min_w_0` lets a long name shrink and end in an
                     // ellipsis instead of pushing the toggles out.
-                    .child(div().min_w_0().truncate().child(node.name.clone()))
+                    .child(self.layer_name(node, palette))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, _| {

@@ -174,7 +174,7 @@ impl Shell {
             .child(commands)
             .child(modes)
             .child(
-                self.floating_layers(layers, room, palette, cx)
+                self.floating_layers(window, layers, room, palette, cx)
                     .left(px(EDGE - away))
                     .top(px(UNDER))
                     .opacity(seen),
@@ -229,15 +229,17 @@ impl Shell {
 
     fn floating_layers(
         &self,
+        window: &Window,
         width: f32,
         room: f32,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let nodes = self.current_page().map_or(&[][..], |page| &page.nodes);
+        // As tall as the tree, also while there is less to show in it.
         let rows = crate::layers::rows(nodes, &self.folded).len();
-        // The strip and its line.
-        let above = TILE.1 + 2.0 * metrics::SPACE_S + 1.0;
+        // The strip and its line, and the search.
+        let above = TILE.1 + 2.0 * metrics::SPACE_S + 1.0 + layer_search::HEAD;
         let list = list_height(rows, room - above - metrics::SPACE_M - 2.0);
         card(palette)
             .w(px(width))
@@ -248,9 +250,9 @@ impl Shell {
                 div()
                     .flex()
                     .flex_col()
-                    .h(px(list + metrics::SPACE_M))
-                    .py(px(metrics::SPACE_M / 2.0))
-                    .child(self.layer_list(cx)),
+                    .h(px(layer_search::HEAD + list + metrics::SPACE_M / 2.0))
+                    .pb(px(metrics::SPACE_M / 2.0))
+                    .child(self.layer_tree(window, palette, cx)),
             )
             .child(self.grip(panels::Panel::Layers, width, palette, cx))
     }

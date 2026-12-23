@@ -1502,3 +1502,40 @@ passes), a prototype whose states turn a layer by hand, and the angle in a Figma
 without `relativeTransform`, whose direction comes from what is known of the API.
 
 `verify.ps1 -Gpu`: exit 0, 530 passed, 0 failed, 16 ignored.
+
+## 2026-12-23: panels and tree, step 1: search and filters
+
+By Claude, from page 2 of `propuestas/paneles-y-arbol.dsg`, which has no animation to play.
+Sizes read from the drawing by MCP; its panels are drawn at 1.45.
+
+- Tests: names in any case, with and without accents, with the accent as a character of its
+  own, Vietnamese and Korean; the flat list, filter and search together, folded layers; the
+  field, the filters and the list for a screen reader.
+- By hand, simulated input in windows off the screen, dark and light, Spanish and English,
+  at hand and clear: typing, Enter, Down to the results, Esc once to empty and again to
+  leave, the cross, a filter on and off, no results, dragging a row while filtered (it
+  chooses several and moves nothing), and folds and scroll as they were afterwards.
+- Choosing a result selects it on the canvas and leaves the search. Deleting it and undoing
+  update the list.
+- 10,000 layers, release, 300 frames, RTX 4050 Laptop: mean interval 20.3 ms before, 20.3 ms
+  now and 20.6 ms with a letter searched. What was found is kept until the page or the
+  search change; without that it was 22.2 ms. The frame of a new letter takes about 47 ms,
+  26 of them to build the tree of the screen reader again.
+
+Differences with the drawing:
+
+- The button of the color marks is not there: it is step 2. The tabs are step 4; until then
+  the heading keeps its name and the buttons to group, raise and lower.
+- The panel is 248 px wide (`LAYERS_WIDTH`), drawn 270. The indent is 14 px, drawn 16. The
+  text is 13 px, drawn 12.8. The border of the field while typing is 2 px, drawn 1.5.
+- The button that folds everything is dimmed while something is searched: a flat list has
+  no folds. The drawing leaves it as always.
+- The rows keep the eye and the lock, which are not drawn.
+
+Component sets count as components, as their icon says. A layer that is a component is not
+under frames.
+
+Not tried: a real screen reader, the filters in a narrow window, and motion turned off (there
+is no new motion).
+
+`verify.ps1 -Gpu`: exit 0, 533 passed, 0 failed, 16 ignored.

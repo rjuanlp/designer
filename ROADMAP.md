@@ -53,13 +53,13 @@ Wanted by the project owner; not scheduled.
 
 ### Panels and tree before the alpha, and ideas for after it
 
-Agreed with the owner on 2026-12-23, without dates. None is started. Panels and the
+Agreed with the owner on 2026-12-23, without dates. Panels and the
 tree are built first, in this order, and then what is left of the alpha. The rest
 follows after it, in the order of the list.
 [How to build them](replica/design/panels.md): look at the drawing, play it and try the
 app before each step.
 
-1. Search and filters in the tree, which need nothing else.
+1. Search and filters in the tree, which need nothing else. **Done.**
 2. Color marks of layers, which change the `.dsg` format.
 3. One base for every panel: its tab, its size and its place.
 4. At hand: move, join in tabs and resize.
