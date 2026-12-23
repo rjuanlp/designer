@@ -35,6 +35,16 @@ public static class Win {
     }
 }
 '@
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+# Our own engine asks inside the window: the button that discards the changes.
+function Get-DiscardButton([IntPtr]$Window) {
+    $automation = [Windows.Automation.AutomationElement]
+    foreach ($name in 'Descartar cambios', 'Discard changes') {
+        $named = New-Object Windows.Automation.PropertyCondition($automation::NameProperty, $name)
+        $found = $automation::FromHandle($Window).FindFirst('Descendants', $named)
+        if ($found) { return $found }
+    }
+}
 $root = Join-Path ([IO.Path]::GetTempPath()) ("designer-close-" + [guid]::NewGuid())
 $before = $env:DESIGNER_DATA_DIR
 $running = @()
@@ -60,16 +70,24 @@ try {
     }
     foreach ($app in $running) {
         $dialog = [IntPtr]::Zero
+        $button = $null
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        while ($dialog -eq 0 -and -not $app.HasExited -and $clock.ElapsedMilliseconds -lt 8000) {
+        while ($dialog -eq 0 -and -not $button -and -not $app.HasExited -and $clock.ElapsedMilliseconds -lt 8000) {
             Start-Sleep -Milliseconds 100
             $dialog = [Win]::Dialog($app.Id)
+            if ($dialog -eq 0) {
+                try { $button = Get-DiscardButton $app.MainWindowHandle } catch { $button = $null }
+            }
         }
         # Without the question, nothing was edited and the run proves nothing.
-        if ($dialog -eq 0) { $failed++; 'FAIL: closed without asking about the changes'; continue }
+        if ($dialog -eq 0 -and -not $button) { $failed++; 'FAIL: closed without asking about the changes'; continue }
         Start-Sleep -Milliseconds 300
         # Presses the button that discards the changes.
-        [void][Win]::PostMessage($dialog, 0x466, [IntPtr](-1), [IntPtr]::Zero)
+        if ($button) {
+            $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        } else {
+            [void][Win]::PostMessage($dialog, 0x466, [IntPtr](-1), [IntPtr]::Zero)
+        }
         if (-not $app.WaitForExit(12000)) { $failed++; 'FAIL: still open'; continue }
         if ($app.ExitCode -ne 0) { $failed++; 'FAIL: ended with {0:X8}' -f $app.ExitCode } else { 'ok' }
     }

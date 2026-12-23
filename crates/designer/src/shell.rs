@@ -561,16 +561,7 @@ impl Shell {
             }
         })
         .detach();
-        let gpu = crate::engine::prepare_gpu(window, cx);
-        cx.spawn(async move |this, cx| {
-            let gpu = gpu.await;
-            let _ = this.update(cx, |this, cx| {
-                // The start screen leaves by itself once it sees this.
-                this.canvas.borrow_mut().set_gpu(gpu);
-                cx.notify();
-            });
-        })
-        .detach();
+        Self::prepare_canvas(window, cx);
         cx.observe_keystrokes(|this, _, _, cx| this.leave_splash(cx))
             .detach();
         let shell = Self {
@@ -1566,6 +1557,20 @@ impl Shell {
                 })
                 .ok();
             }
+        })
+        .detach();
+    }
+
+    /// Give the canvas a GPU, once there is one.
+    fn prepare_canvas(window: &Window, cx: &mut Context<Self>) {
+        let gpu = crate::engine::prepare_gpu(window, cx);
+        cx.spawn(async move |this, cx| {
+            let gpu = gpu.await;
+            let _ = this.update(cx, |this, cx| {
+                // The start screen leaves by itself once it sees this.
+                this.canvas.borrow_mut().set_gpu(gpu);
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -3388,6 +3393,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.canvas.borrow_mut().forget_lost_gpu() {
+            Self::prepare_canvas(window, cx);
+        }
         let accessibility_sender = self.accessibility_sender.clone();
         window.init_accessibility(move |request| {
             if accessibility_sender.send(request).is_err() {

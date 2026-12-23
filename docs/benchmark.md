@@ -10,8 +10,8 @@ target\release\designer.exe --size 1440x900 --benchmark 1000 --frames 600 --repo
 
 The application opens its normal window on a generated scene and pans the
 canvas a little on every frame, so every frame takes the real path: the shell
-renders, the canvas host builds the Vello scene, renders it into a shared
-texture and GPUI composites it with the interface. The first 60 frames are
+renders, the canvas host builds the Vello scene, renders it into a texture
+and the interface engine composites it with the interface. The first 60 frames are
 discarded (shader compilation, first layouts). It then writes a JSON report
 and quits. The release build has no console: read the report file. Use a new
 `DESIGNER_DATA_DIR` so preferences and recovery files of normal use are not

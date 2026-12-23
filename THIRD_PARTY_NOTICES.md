@@ -4,7 +4,13 @@ Original Designer code and documentation use MIT. Dependencies remain under thei
 own terms; Designer's license does not relicense them.
 
 Direct graphics dependencies:
-- GPUI 0.2.2 — Apache-2.0; https://github.com/zed-industries/zed
+- winit 0.30 — Apache-2.0; https://github.com/rust-windowing/winit
+- wgpu 30 — Apache-2.0 OR MIT; https://github.com/gfx-rs/wgpu
+- Parley 0.13 — Apache-2.0 OR MIT; https://github.com/linebender/parley
+- Taffy 0.9 — MIT; https://github.com/DioxusLabs/taffy
+- AccessKit — Apache-2.0 OR MIT; https://github.com/AccessKit/accesskit
+- GPUI 0.2.2, only when built with the `gpui-engine` feature — Apache-2.0;
+  https://github.com/zed-industries/zed
 - Vello 0.12.0 — Apache-2.0 OR MIT; https://github.com/linebender/vello
 
 Before distributing a binary, generate the complete dependency inventory from

@@ -59,7 +59,7 @@ impl Halves {
 }
 
 /// Tell of the characters that no key writes. winit would drop those that come
-/// in two halves.
+/// in two halves, and could end with a dead key.
 #[cfg(feature = "winit")]
 pub fn hear_characters<T>(
     builder: &mut winit::event_loop::EventLoopBuilder<T>,
@@ -67,14 +67,25 @@ pub fn hear_characters<T>(
 ) {
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_PACKET;
     use windows::Win32::UI::WindowsAndMessaging::{
-        MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
+        MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_CHAR, WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP,
+        WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
     use winit::platform::windows::EventLoopBuilderExtWindows as _;
     let mut halves = Halves::default();
+    let mut pressed = false;
     builder.with_msg_hook(move |message| {
         // SAFETY: winit calls this with a pointer to the MSG it has just
         // received, which stays alive and unchanged during the call.
         let message = unsafe { &*message.cast::<MSG>() };
+        // winit ends the program when the mark of a dead key arrives after its
+        // release, as it does if a program posts both at once. Windows keeps
+        // the accent for the next letter anyway.
+        match message.message {
+            WM_KEYDOWN | WM_SYSKEYDOWN => pressed = true,
+            WM_KEYUP | WM_SYSKEYUP => pressed = false,
+            WM_DEADCHAR | WM_SYSDEADCHAR => return !std::mem::take(&mut pressed),
+            _ => {}
+        }
         if message.wParam.0 & 0xffff != usize::from(VK_PACKET.0) {
             return false;
         }

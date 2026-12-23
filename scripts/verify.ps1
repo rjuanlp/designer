@@ -6,9 +6,9 @@ try {
         @('fmt', '--all', '--', '--check'),
         @('clippy', '--workspace', '--all-targets', '--all-features', '--locked', '--', '-D', 'warnings'),
         @('test', '--workspace', '--all-targets', '--all-features', '--locked'),
-        # All the features put the application on designer-ui; this is GPUI.
-        @('clippy', '-p', 'designer', '--all-targets', '--locked', '--', '-D', 'warnings'),
-        @('test', '-p', 'designer', '--all-targets', '--locked'),
+        # The application is on designer-ui; this keeps GPUI working too.
+        @('clippy', '-p', 'designer', '--no-default-features', '--features', 'gpui-engine', '--all-targets', '--locked', '--', '-D', 'warnings'),
+        @('test', '-p', 'designer', '--no-default-features', '--features', 'gpui-engine', '--all-targets', '--locked'),
         @('test', '--workspace', '--doc', '--locked'),
         @('doc', '--workspace', '--no-deps', '--locked')
     )

@@ -116,6 +116,23 @@ AccessKit text controls expose SetValue using the same commit path as Enter.
 Manual IME, screen-reader, theme and responsive-layout validation remains for
 the graphical reviewer; automated verification does not launch a window.
 
+## Interface engine
+
+`crates/designer-ui` draws the interface: windows and input with winit, layout
+with Taffy, text with Parley and everything on the GPU with Vello and wgpu. It
+offers the part of GPUI's interface that the application uses, under the name
+`gpui`, so the panels are the same files with either. What differs is in
+`crates/designer/src/engine/`. GPUI can still be chosen:
+
+```powershell
+cargo build --release -p designer --no-default-features --features gpui-engine
+```
+
+It uses Direct3D 12 if `dxcompiler.dll` is beside the executable, then Vulkan,
+then Direct3D 12 with the older compiler, which starts much slower. Without a
+graphics card Windows draws with the processor; it works, but it is slow. If the
+graphics device is lost the window makes another and goes on.
+
 ## Troubleshooting
 
 - `link.exe` missing: install the C++ workload, not only the Visual Studio installer.

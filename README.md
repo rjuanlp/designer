@@ -1,8 +1,8 @@
 # Designer
 
 An independent, MIT-licensed native design and animation editor written in
-Rust for Windows. GPUI draws the interface and Vello renders the vector canvas
-on the GPU. Documents are local **`.dsg`** files. The interface is in
+Rust for Windows. Vello renders the vector canvas and the interface on the GPU,
+through an interface engine of its own (`crates/designer-ui`). Documents are local **`.dsg`** files. The interface is in
 Spanish or English.
 
 ![Designer with the sample document](replica/clone-screens/S02-preview3-dark.png)

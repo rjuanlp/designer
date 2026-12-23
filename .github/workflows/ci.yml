@@ -18,5 +18,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-targets --all-features --locked
+      # The application is on designer-ui; this keeps GPUI working too.
+      - run: cargo clippy -p designer --no-default-features --features gpui-engine --all-targets --locked -- -D warnings
+      - run: cargo test -p designer --no-default-features --features gpui-engine --all-targets --locked
       - run: cargo test --workspace --doc --locked
       - run: cargo doc --workspace --no-deps --locked

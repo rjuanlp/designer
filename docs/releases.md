@@ -20,9 +20,10 @@ contains:
   `Cargo.lock`, with its license and where its text is; `licenses/<crate>-<version>/`
   holds the license files from the crate's own source. Crates that publish no
   license file get a generated notice naming their authors and the standard
-  MIT/Apache-2.0 texts in `licenses/common`. The script stops if any other
+  MIT, Apache-2.0 or BSL-1.0 texts in `licenses/common`. The script stops if any other
   crate has no text.
-- `licenses/gpui-patch-README.md`: the vendored GPUI patch and its upstream.
+- `licenses/gpui-patch-README.md`: the vendored GPUI patch and its upstream,
+  only if the application was built with GPUI.
 - `VERSION.txt`: version, commit, whether the tree had uncommitted changes,
   compiler and build time.
 - `SHA256SUMS.txt` for every file in the package.

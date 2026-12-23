@@ -4,7 +4,11 @@ use std::{
     cell::RefCell,
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -112,10 +116,17 @@ struct Runner {
     wake: EventLoopProxy<Wake>,
 }
 
+/// How many times a lost graphics card is looked for, about one each second,
+/// before drawing without it.
+const PATIENCE: u32 = 10;
+
 /// A window with what draws it.
 struct Host {
     native: Arc<winit::window::Window>,
-    gpu: Gpu,
+    /// Nothing while it cannot be made again after it was lost.
+    gpu: Option<Gpu>,
+    /// How many times in a row it could not be made again.
+    failures: u32,
     id: u64,
     window: Rc<RefCell<Window>>,
     access: accesskit_winit::Adapter,
@@ -144,22 +155,28 @@ struct Gpu {
 }
 
 impl Gpu {
-    fn new(window: Arc<winit::window::Window>) -> Result<Self> {
+    fn new(window: Arc<winit::window::Window>, software: bool) -> Result<Self> {
         // Direct3D is the first choice on Windows, but only with its modern
         // compiler: the one in the system takes seconds on every start.
         // Vulkan drivers take the shaders as they are.
         let mut ways = Vec::new();
         if let Some(dxc) = modern_compiler() {
-            ways.push((wgpu::Backends::DX12, dxc));
+            ways.push((wgpu::Backends::DX12, dxc, false));
         }
-        ways.push((wgpu::Backends::VULKAN, wgpu::Dx12Compiler::Auto));
-        ways.push((wgpu::Backends::DX12, wgpu::Dx12Compiler::Auto));
+        ways.push((wgpu::Backends::VULKAN, wgpu::Dx12Compiler::Auto, false));
+        ways.push((wgpu::Backends::DX12, wgpu::Dx12Compiler::Auto, false));
+        // Without a graphics card, Windows draws with the processor. It is
+        // slow, but the documents can be opened.
+        if software {
+            let compiler = modern_compiler().unwrap_or(wgpu::Dx12Compiler::Auto);
+            ways.push((wgpu::Backends::DX12, compiler, true));
+        }
         if let Some(wanted) = wgpu::Backends::from_env() {
-            ways.retain(|(backends, _)| wanted.contains(*backends));
+            ways.retain(|(backends, ..)| wanted.contains(*backends));
         }
         let mut last = None;
-        for (backends, compiler) in ways {
-            match Self::with(window.clone(), backends, compiler) {
+        for (backends, compiler, software) in ways {
+            match Self::with(window.clone(), backends, compiler, software) {
                 Ok(gpu) => return Ok(gpu),
                 Err(error) => {
                     log::warn!("The window cannot use {backends:?}: {error:#}");
@@ -174,6 +191,7 @@ impl Gpu {
         window: Arc<winit::window::Window>,
         backends: wgpu::Backends,
         compiler: wgpu::Dx12Compiler,
+        software: bool,
     ) -> Result<Self> {
         let PhysicalSize { width, height } = window.inner_size();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -190,18 +208,33 @@ impl Gpu {
         let surface = instance.create_surface(window)?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
+            force_fallback_adapter: software,
             compatible_surface: Some(&surface),
             apply_limit_buckets: false,
         }))
         .context("No compatible adapter was found")?;
         let info = adapter.get_info();
         ensure!(
-            info.device_type != wgpu::DeviceType::Cpu,
+            software || info.device_type != wgpu::DeviceType::Cpu,
             "Only a software adapter is available"
         );
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let lost = Arc::new(AtomicBool::new(false));
+        device.set_device_lost_callback({
+            let lost = lost.clone();
+            move |reason, message| {
+                // Letting go of it is no loss.
+                if !message.contains("Device dropped") {
+                    log::warn!("The graphics device was lost ({reason:?}): {message}");
+                }
+                lost.store(true, Ordering::Release);
+            }
+        });
+        // By default the program would end.
+        device.on_uncaptured_error(Arc::new(|error: wgpu::Error| {
+            log::error!("The graphics device refused something: {error}");
+        }));
         let mut config = surface
             .get_default_config(&adapter, width.max(1), height.max(1))
             .context("The window cannot be drawn with this adapter")?;
@@ -225,6 +258,7 @@ impl Gpu {
             graphics: Graphics {
                 device,
                 queue,
+                lost,
                 renderer: Rc::new(RefCell::new(renderer)),
                 driver: format!("{} {}", info.driver, info.driver_info)
                     .trim()
@@ -253,7 +287,11 @@ impl Gpu {
         let (frame, stale) = match self.surface.get_current_texture() {
             Current::Success(frame) => (frame, false),
             Current::Suboptimal(frame) => (frame, true),
-            Current::Outdated | Current::Lost => {
+            Current::Lost => {
+                self.graphics.lost.store(true, Ordering::Release);
+                return Ok(true);
+            }
+            Current::Outdated => {
                 self.surface.configure(device, &self.config);
                 return Ok(true);
             }
@@ -391,7 +429,7 @@ impl Host {
             Actor(window.access.clone(), wake),
             Leaver,
         );
-        let gpu = Gpu::new(native.clone())?;
+        let gpu = Gpu::new(native.clone(), true)?;
         window.graphics = Some(gpu.graphics.clone());
         window.dark = native.theme() == Some(winit::window::Theme::Dark);
         app.native = Some(Arc::downgrade(&native));
@@ -405,7 +443,8 @@ impl Host {
         }
         let mut host = Self {
             native,
-            gpu,
+            gpu: Some(gpu),
+            failures: 0,
             id,
             window: window.clone(),
             access,
@@ -427,11 +466,24 @@ impl Host {
     }
 
     fn draw(&mut self, window: &mut Window, app: &mut App) {
+        self.recover(window);
+        let Some(gpu) = &mut self.gpu else {
+            // What was on screen stays there until the next try.
+            window.dirty = false;
+            app.frame_at = Some(Instant::now() + Duration::from_secs(1));
+            return;
+        };
         window.draw(app);
-        match self.gpu.present(&window.scene, &window.layers) {
+        match gpu.present(&window.scene, &window.layers) {
             Ok(again) => window.dirty |= again,
-            Err(error) => log::error!("The window could not be drawn: {error:#}"),
+            Err(error) => {
+                log::error!("The window could not be drawn: {error:#}");
+                // This is when it tells whether it was lost.
+                let _ = gpu.graphics.device.poll(wgpu::PollType::Poll);
+            }
         }
+        // The next frame begins with another device.
+        window.dirty |= gpu.graphics.is_lost();
         for update in window.access_updates.drain(..) {
             self.access.update_if_active(|| update);
         }
@@ -449,6 +501,29 @@ impl Host {
             );
         }
         self.show_cursor(window);
+    }
+
+    /// Begin again with another device if the one there was is lost, as when its
+    /// driver is updated or stops answering.
+    fn recover(&mut self, window: &mut Window) {
+        if (self.gpu.as_ref()).is_some_and(|gpu| !gpu.graphics.is_lost()) {
+            return;
+        }
+        // A window has room for one at a time.
+        self.gpu = None;
+        // The card can take some seconds to come back. Drawing with the
+        // processor before that would leave the window slow for good.
+        match Gpu::new(self.native.clone(), self.failures >= PATIENCE) {
+            Ok(gpu) => {
+                self.failures = 0;
+                window.graphics = Some(gpu.graphics.clone());
+                self.gpu = Some(gpu);
+            }
+            Err(error) => {
+                self.failures += 1;
+                log::error!("There is no graphics device now: {error:#}");
+            }
+        }
     }
 
     fn show_cursor(&self, window: &Window) {
@@ -524,7 +599,9 @@ impl Host {
         match event {
             WindowEvent::RedrawRequested => self.draw(window, app),
             WindowEvent::Resized(PhysicalSize { width, height }) => {
-                self.gpu.resize(width, height);
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.resize(width, height);
+                }
                 if width > 0 && height > 0 {
                     window.viewport = size(px(width as f32 / scale), px(height as f32 / scale));
                     if !self.native.is_maximized() {

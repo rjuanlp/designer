@@ -1,7 +1,13 @@
 //! The canvas on GPUI: it draws with a device of its own, into textures that
 //! both devices share.
 
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use anyhow::{Context as _, Result, ensure};
 pub use designer_gpu_bridge::{SharedCanvas as Target, SharedFrame as Frame};
@@ -66,6 +72,11 @@ async fn create_gpu() -> Result<Gpu> {
         .request_device(&wgpu::DeviceDescriptor::default())
         .await
         .context("The GPU device could not be created")?;
+    let lost = Arc::new(AtomicBool::new(false));
+    device.set_device_lost_callback({
+        let lost = lost.clone();
+        move |_, _| lost.store(true, Ordering::Release)
+    });
     // Every antialiasing mode costs a shader compilation; frames use one.
     let options = RendererOptions {
         antialiasing_support: AaSupport::area_only(),
@@ -78,6 +89,7 @@ async fn create_gpu() -> Result<Gpu> {
         device,
         queue,
         renderer: RefCell::new(renderer),
+        lost,
         driver: format!("{} {}", info.driver, info.driver_info)
             .trim()
             .to_owned(),

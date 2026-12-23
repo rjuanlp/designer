@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The interface is drawn by an engine of our own, `designer-ui`, instead of
+  GPUI. It looks the same. GPUI can still be chosen when building.
+- If the graphics driver stops or is updated, the window goes on with the
+  document as it was.
+- Without a graphics card the program opens and draws with the processor,
+  slowly.
 - Fix a text being written that was lost, without a question, when closing the
   window or opening another document.
 

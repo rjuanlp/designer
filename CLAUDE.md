@@ -53,6 +53,9 @@ esta salida en verde y sin registrar la evidencia en `replica/build-log.md`.
 
 - Código, comentarios y documentación del repositorio en inglés; textos de la
   interfaz en español (`crates/designer/src/strings.rs`).
+- El motor de interfaz normal es `crates/designer-ui`; el código lo sigue
+  llamando `gpui`. GPUI se elige con `--no-default-features --features
+  gpui-engine` y `verify.ps1` prueba los dos.
 - `vendor/gpui` es un parche de terceros: cambios mínimos y anotados en
   `vendor/README.md`.
 - `replica/features.csv` y `ROADMAP.md` describen el estado honestamente: no

@@ -949,3 +949,39 @@ is still there.
 
 `scripts\verify.ps1 -Gpu`: exit 0, 532 tests. The ten that the first pass
 ignores include the nine that need a GPU, which ran and passed after it.
+
+## 2026-12-22 — `designer-ui` by default, and what happens without a GPU
+
+Branch `claude/ui-engine`, by Claude. `designer` is now built with `own-engine`;
+GPUI is `--no-default-features --features gpui-engine`, and `verify.ps1` and CI
+check both.
+
+Fixed:
+
+- A dead key whose press and release were posted at once ended the program
+  inside winit. The late mark is now dropped. `á`, `amó` typed with messages.
+- After losing the graphics device the window makes another one and the canvas
+  begins again on it. For ten seconds it only looks for a graphics card; then
+  Windows draws with the processor.
+- `check-close.ps1` also answers the question inside the window. Six closes with
+  this engine and two with GPUI: all ended with 0.
+- `clipboard-win` is under BSL-1.0 and has no license file; without its text
+  `package.ps1` would have stopped. The package itself was not built.
+
+Tried in the real application, with a temporary build that provokes what cannot
+be provoked from outside: removing the Direct3D 12 device, destroying it, three
+seconds and more than ten without any card, WM_DPICHANGED to 150 %, composing
+and writing Japanese through the input handler, and drawing only with the
+processor (usable but slow: many seconds of processor for the first frames, none
+at rest). With the ordinary build: maximizing, minimizing and 300 changes of
+size (633 MB before and after).
+
+Not tried: losing the device with GPUI, real typing of accents in this round
+(the computer was in use), lists of candidates, the emoji panel, a screen
+reader, two screens with different scales, other computers. Letters posted all
+at once, press and release, are lost by winit; keys from a keyboard are not
+affected as far as its code shows.
+
+`scripts\verify.ps1 -Gpu`: exit 0 (532 passed, 0 failed, 10 ignored; the ignored ones that need a GPU ran and
+passed after it). `scripts\soak.ps1`, new, half a minute each: GPUI 1,417 actions
+and this engine 2,364 in 48 s, neither with errors nor growing.

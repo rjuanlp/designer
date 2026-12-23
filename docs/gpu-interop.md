@@ -1,5 +1,9 @@
 # Windows GPU interop
 
+This bridge is only used when the application is built with the `gpui-engine`
+feature. The normal build draws the canvas and the interface with one device and
+needs none of it.
+
 Status: **the bridge composites Vello output inside a GPUI window on one
 tested machine. The graphics gate is partially validated, not closed.** See
 [What is not validated](#what-is-not-validated).

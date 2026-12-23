@@ -13,7 +13,7 @@ version file then says so).
 Third-party license texts are copied from each dependency's own source in
 the Cargo registry, for every crate linked into either executable on
 x86_64-pc-windows-msvc (normal dependencies, not build or dev ones). Some
-crates publish no license file; when such a crate is under MIT or Apache-2.0,
+crates publish no license file; when such a crate is under MIT, Apache-2.0 or BSL-1.0,
 the package carries a generated notice with its authors and repository plus
 the standard text from licenses\ (licenses/common in the package). Any other
 crate without a text is listed as missing and the script fails unless
@@ -99,7 +99,6 @@ try {
         Copy-Item (Join-Path $root $file) $stage
     }
     Copy-Item (Join-Path $root 'docs\LEEME.txt') $stage
-    Copy-Item (Join-Path $root 'vendor\README.md') (Join-Path $stage 'licenses\gpui-patch-README.md')
     New-Item -ItemType Directory -Force (Join-Path $stage 'licenses\common') | Out-Null
     Copy-Item (Join-Path $root 'licenses\*.txt') (Join-Path $stage 'licenses\common')
 
@@ -128,6 +127,10 @@ try {
         }
     }
 
+    if ($seen.Keys | Where-Object { $packages[$_].name -eq 'gpui' }) {
+        Copy-Item (Join-Path $root 'vendor\README.md') (Join-Path $stage 'licenses\gpui-patch-README.md')
+    }
+
     $rows = @()
     $missing = @()
     $generated = @()
@@ -149,9 +152,9 @@ try {
             New-Item -ItemType Directory -Force $destination | Out-Null
             foreach ($text in $texts) { Copy-Item $text.FullName $destination }
             $where = "licenses/$folder"
-        } elseif ($package.license -match 'MIT|Apache-2\.0') {
+        } elseif ($package.license -match 'MIT|Apache-2\.0|BSL-1\.0') {
             # No text in the crate: name its holders and point at the
-            # standard text, which is what MIT and Apache-2.0 require.
+            # standard text, which is what these licenses require.
             $destination = Join-Path $stage "licenses\$folder"
             New-Item -ItemType Directory -Force $destination | Out-Null
             Set-Content -Encoding utf8 (Join-Path $destination 'NOTICE-GENERATED.txt') @(
@@ -161,8 +164,8 @@ try {
                 "Source: $($package.repository)",
                 '',
                 'The crate publishes no license file. Its license terms are the',
-                'standard texts in ../common (MIT.txt, Apache-2.0.txt), with the',
-                'copyright holders above.'
+                'standard texts in ../common (MIT.txt, Apache-2.0.txt,',
+                'BSL-1.0.txt), with the copyright holders above.'
             )
             $where = "licenses/$folder (standard text)"
             $generated += $folder

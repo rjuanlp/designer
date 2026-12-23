@@ -6,7 +6,10 @@ use std::{
     collections::HashMap,
     ops::Range,
     rc::{Rc, Weak},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use vello::{
@@ -53,10 +56,18 @@ pub struct Graphics {
     pub queue: wgpu::Queue,
     /// The renderer, which nobody uses while the window builds a frame.
     pub renderer: Rc<RefCell<Renderer>>,
+    /// Whether the device stopped working. The window makes another one.
+    pub lost: Arc<AtomicBool>,
     /// Name of the adapter.
     pub adapter: String,
     /// Its driver.
     pub driver: String,
+}
+
+impl Graphics {
+    pub(crate) fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
 }
 
 /// A texture under what is drawn over it.

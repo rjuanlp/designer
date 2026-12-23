@@ -2,7 +2,7 @@
 
 | # | Milestone | State |
 | --- | --- | --- |
-| 1 | Reproducible Windows build and GPUI–Vello graphics | Works on one machine. DPI change, device loss and hybrid GPUs are open. |
+| 1 | Reproducible Windows build and Vello graphics | Works on one machine. DPI change and device loss were provoked by test builds; other computers and hybrid GPUs are open. |
 | 2 | Shell and the create, draw, animate, save, reopen, MCP and undo slice | Done. |
 | 3 | Vector tools, typography, layout, components and local styles | Implemented; being tested by users. |
 | 4 | Advanced animation, nested sequences and morphing | Implemented; being tested by users. |
@@ -31,29 +31,19 @@ take it out of the program and not lose it. None of this is done yet.
    exits and no lost work.
 
 They are done in that order, and then comes `0.1.0-alpha.1`. Blur, masks,
-several fills, combining shapes, replacing GPUI and signing the executable can
+several fills, combining shapes and signing the executable can
 wait for the beta, which has everything planned and only gets fixes.
 
 ## Long-term goals
 
-Wanted by the project owner; not scheduled and nothing of it is built.
+Wanted by the project owner; not scheduled.
 
-- **Our own interface layer in place of GPUI.** GPUI is the only piece to
-  replace: it is the one that has held the project back. It cannot composite a
-  GPU texture on Windows, had no accessibility and cut text wrongly, so we
-  carry a patched copy ([changes](vendor/README.md)). The document model, the
-  engine, MCP and the Vello canvas stay.
-  - What has to be covered: window and input (including IME), layout, text,
-    painting and accessibility. Drawing the interface with Vello, as the canvas
-    already is, would leave one graphics device and remove the texture bridge.
-  - How: the panels should first depend on narrow contracts of ours instead of
-    GPUI types, so that the change can be made in steps. The owner described it
-    as a microservice-like architecture; the proposal is modules (crates) of
-    one process, since sending every frame between processes adds latency.
-  - Today only the `designer` crate (the interface) and `designer-gpu-bridge`
-    would change; `designer` uses GPUI types throughout.
-  - Condition: hardware accelerated and no loss of performance, measured
-    against [the benchmark](docs/benchmark.md) before and after each step.
+- **Our own interface layer in place of GPUI.** Built and used by default:
+  `crates/designer-ui` ([how](docs/build.md#interface-engine)). GPUI can still
+  be chosen when building, until the new one has been tried on more computers;
+  then it, its patch and the texture bridge can go. Not tried: a screen reader,
+  input methods with lists of candidates, two screens with different scales and
+  other computers.
 - **Faster start**, for example by keeping compiled GPU shaders on disk.
 
 ## History

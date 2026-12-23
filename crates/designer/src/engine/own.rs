@@ -95,6 +95,7 @@ pub fn prepare_gpu(window: &Window, _cx: &App) -> Task<Result<Gpu, String>> {
         device: graphics.device,
         queue: graphics.queue,
         renderer: graphics.renderer,
+        lost: graphics.lost,
         adapter: graphics.adapter,
         driver: graphics.driver,
     });

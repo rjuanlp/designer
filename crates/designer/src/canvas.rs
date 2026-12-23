@@ -7,6 +7,11 @@
 //! The view is fitted to the page content once and then kept, so the content
 //! does not jump while it is being edited.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use anyhow::{Context as _, Result};
 use designer_core::{Page, PageId};
 use designer_render::document::CanvasOverlay;
@@ -32,6 +37,8 @@ pub struct Gpu {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) renderer: SharedRenderer,
+    /// Whether the device stopped working and everything has to be made again.
+    pub(crate) lost: Arc<AtomicBool>,
     pub(crate) effects: EffectPainter,
     pub(crate) adapter: String,
     pub(crate) driver: String,
@@ -129,6 +136,26 @@ impl CanvasHost {
     /// Whether the GPU is still being prepared.
     pub fn preparing(&self) -> bool {
         self.gpu.is_none()
+    }
+
+    /// Let go of a device that stopped working, as when its driver is updated.
+    /// Returns whether another one has to be prepared.
+    pub fn forget_lost_gpu(&mut self) -> bool {
+        let lost = self.is_lost();
+        if lost {
+            self.gpu = None;
+            self.canvas = None;
+            self.retired.clear();
+            self.layers = None;
+            self.rendered = None;
+            // It keeps textures too.
+            self.render_context = designer_render::RenderContext::default();
+        }
+        lost
+    }
+
+    fn is_lost(&self) -> bool {
+        (self.ready()).is_some_and(|gpu| gpu.lost.load(Ordering::Acquire))
     }
 
     fn ready(&self) -> Option<&Gpu> {
@@ -347,6 +374,13 @@ impl CanvasHost {
         );
         if let (Some(recorder), Ok(frame)) = (self.benchmark.as_mut(), &result) {
             recorder.record(began, began.elapsed(), frame.retry, (width, height));
+        }
+        if self.is_lost() {
+            // Not a failure to keep: the next frame has another device.
+            return Ok(CanvasFrame {
+                frame: None,
+                retry: true,
+            });
         }
         if let Err(error) = &result {
             self.gpu = Some(Err(format!("{error:#}")));
