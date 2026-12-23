@@ -5,7 +5,14 @@ Rust for Windows. Vello renders the vector canvas and the interface on the GPU,
 through an interface engine of its own (`crates/designer-ui`). Documents are local **`.dsg`** files. The interface is in
 Spanish or English.
 
-![Designer with the sample document](replica/clone-screens/S02-preview3-dark.png)
+![Designing a music application: a desktop screen and three phones on the canvas](docs/images/design.png)
+
+| | |
+| --- | --- |
+| ![The timeline with the keys of a player that comes in](docs/images/animate.png)<br>**Animate** with keyframes and curves | ![A button with its interactions and the states of the screen](docs/images/prototype.png)<br>**Prototype** with states and transitions |
+| ![The canvas with the panels out of the way](docs/images/focus.png)<br>**Focus**: only the design and what you point at | ![Floating panels over a light canvas](docs/images/clear-light.png)<br>**Clear**, in a light theme |
+
+![The sheets of a PDF, one for each frame, ready to put in order](docs/images/export-pdf.png)
 
 ## Project status
 
