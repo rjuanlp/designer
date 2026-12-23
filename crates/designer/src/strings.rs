@@ -2601,6 +2601,24 @@ pub fn back() -> &'static str {
 pub fn all_pages() -> &'static str {
     pick("Todas las páginas", "All pages")
 }
+pub fn less() -> &'static str {
+    pick("Menos", "Less")
+}
+pub fn more() -> &'static str {
+    pick("Más", "More")
+}
+pub fn layer_actions() -> &'static str {
+    pick("Acciones de la capa", "Layer actions")
+}
+pub fn position() -> &'static str {
+    pick("Posición", "Position")
+}
+pub fn trigger() -> &'static str {
+    pick("Cuándo pasa", "When it happens")
+}
+pub fn goes_to() -> &'static str {
+    pick("A qué estado va", "The state it goes to")
+}
 pub fn focus_back() -> &'static str {
     pick("Volver con Esc", "Esc goes back")
 }

@@ -195,7 +195,19 @@ impl Shell {
             return;
         }
         let palette = self.palette();
-        let search = cx.new(|cx| FieldView::new(String::new(), palette, window, cx, |v, _, _| v));
+        let shell = cx.weak_entity();
+        let search = cx.new(|cx| {
+            FieldView::new(String::new(), palette, window, cx, |v, _, _| v).with_leave(
+                move |window, cx| {
+                    let _ = shell.update(cx, |this, cx| {
+                        this.close_beside();
+                        this.font_picker = None;
+                        window.focus(&this.focus);
+                        cx.notify();
+                    });
+                },
+            )
+        });
         // Typing in the search field filters the lists.
         cx.observe(&search, |this, _, cx| {
             this.load_previews(cx);

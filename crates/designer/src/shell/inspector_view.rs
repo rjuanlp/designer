@@ -1578,10 +1578,12 @@ impl Shell {
                                 Icon::FontCatalog,
                                 strings::font_catalog(),
                                 palette,
-                                self.font_picker.is_some(),
+                                self.font_picker.is_some() && !self.fonts_beside(),
                             )
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
+                                    // The list may be open beside the layer.
+                                    this.close_beside();
                                     this.toggle_font_picker(window, cx);
                                 },
                             )),
@@ -1592,7 +1594,7 @@ impl Shell {
             if !self.font_installed(&style.family) {
                 rows.push(muted(strings::font_not_installed(), palette).into_any_element());
             }
-            if enabled {
+            if enabled && !self.fonts_beside() {
                 rows.extend(self.font_picker_panel(id, palette, cx));
             }
             let fields = [Field::FontSize, Field::FontWeight];

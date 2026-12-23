@@ -137,7 +137,7 @@ impl Picker {
 }
 
 /// The colors a page uses, most frequent first.
-fn page_colors(page: &Page) -> Vec<Color> {
+pub(super) fn page_colors(page: &Page) -> Vec<Color> {
     /// How often each color appears, and when it was first seen.
     type Found = HashMap<[u8; 4], (usize, usize)>;
     fn walk(nodes: &[SharedNode], found: &mut Found) {

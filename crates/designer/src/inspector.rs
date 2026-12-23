@@ -655,6 +655,13 @@ pub(crate) fn scrub_step(shift: bool, alt: bool) -> f64 {
     }
 }
 
+/// The number of a field after a step up or down, as it is written.
+pub(crate) fn stepped(node: &Node, field: Field, by: f64) -> Option<String> {
+    let (value, percent) = numeric_value(field, node)?;
+    let next = adjusted_value(field, value, percent, by, false, false);
+    Some(number(next))
+}
+
 /// The value after adjusting `start` by `delta` units: Shift multiplies the
 /// step by 10 and Alt divides it by 10. The result is clamped to what the
 /// field accepts and rounded to its precision.

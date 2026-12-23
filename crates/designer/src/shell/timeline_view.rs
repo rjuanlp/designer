@@ -10,7 +10,7 @@ pub(super) type EasingTarget = (PageId, Option<NodeId>, Channel, Option<Sequence
 
 const DURATION_STEP_MS: u32 = 500;
 
-fn morph_operation(
+pub(super) fn morph_operation(
     page: PageId,
     node: NodeId,
     sequence: Option<SequenceId>,
@@ -36,6 +36,77 @@ fn morph_operation(
         },
     }
 }
+/// What a key belongs to: its page, its sequence and its layer.
+type KeyPlace = (PageId, Option<SequenceId>, NodeId);
+
+/// The operation that takes away a key of a property.
+pub(super) fn removed_key(
+    (page, sequence, node): KeyPlace,
+    property: Property,
+    time_ms: u32,
+) -> Operation {
+    match sequence {
+        Some(sequence) => Operation::RemoveSequenceKeyframe {
+            page,
+            sequence,
+            node,
+            property,
+            time_ms,
+        },
+        None => Operation::RemoveKeyframe {
+            page,
+            node,
+            property,
+            time_ms,
+        },
+    }
+}
+
+/// The operation that takes away a key of a shape.
+pub(super) fn removed_shape((page, sequence, node): KeyPlace, time_ms: u32) -> Operation {
+    match sequence {
+        Some(sequence) => Operation::RemoveSequenceMorphKeyframe {
+            page,
+            sequence,
+            node,
+            time_ms,
+        },
+        None => Operation::RemoveMorphKeyframe {
+            page,
+            node,
+            time_ms,
+        },
+    }
+}
+
+/// The operation that puts a key of a property.
+pub(super) fn placed_key(
+    (page, sequence, node): KeyPlace,
+    property: Property,
+    key: designer_core::Keyframe,
+) -> Operation {
+    let (time_ms, value, easing) = (key.time_ms, key.value, key.easing);
+    match sequence {
+        Some(sequence) => Operation::SetSequenceKeyframe {
+            page,
+            sequence,
+            node,
+            property,
+            time_ms,
+            value,
+            easing,
+        },
+        None => Operation::SetKeyframe {
+            page,
+            node,
+            property,
+            time_ms,
+            value,
+            easing,
+        },
+    }
+}
+
 fn append_sequence_rows(
     sequences: &[Sequence],
     depth: usize,
@@ -288,31 +359,10 @@ impl Shell {
             .and_then(|id| page.animation.sequence_timing(id))
             .map_or((0, page.animation.duration_ms), |(o, d, _)| (o, d));
         let time_ms = self.animation.time_ms.saturating_sub(offset).min(duration);
-        let operation = match (self.animation.channel, sequence) {
-            (Channel::Shape, Some(sequence)) => Operation::RemoveSequenceMorphKeyframe {
-                page: self.page,
-                sequence,
-                node,
-                time_ms,
-            },
-            (Channel::Shape, None) => Operation::RemoveMorphKeyframe {
-                page: self.page,
-                node,
-                time_ms,
-            },
-            (Channel::Property(property), Some(sequence)) => Operation::RemoveSequenceKeyframe {
-                page: self.page,
-                sequence,
-                node,
-                property,
-                time_ms,
-            },
-            (Channel::Property(property), None) => Operation::RemoveKeyframe {
-                page: self.page,
-                node,
-                property,
-                time_ms,
-            },
+        let place = (self.page, sequence, node);
+        let operation = match self.animation.channel {
+            Channel::Shape => removed_shape(place, time_ms),
+            Channel::Property(property) => removed_key(place, property, time_ms),
         };
         self.animation_command(operation, cx);
     }
@@ -589,8 +639,17 @@ impl Shell {
     }
 
     fn animation_command(&mut self, operation: Operation, cx: &mut Context<Self>) -> bool {
+        self.animation_commands(&[operation], cx)
+    }
+
+    /// Change the animation in one step. Returns whether it could.
+    pub(super) fn animation_commands(
+        &mut self,
+        operations: &[Operation],
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.animation.pause();
-        let result = self.session.apply(&[operation]);
+        let result = self.session.apply(operations);
         let succeeded = result.is_ok();
         self.status = result
             .err()
@@ -654,7 +713,7 @@ impl Shell {
     }
 
     /// The active sequence and the playhead's time within it.
-    fn playhead(&self, page: &Page) -> (Option<SequenceId>, u32) {
+    pub(super) fn playhead(&self, page: &Page) -> (Option<SequenceId>, u32) {
         let timing = self
             .animation
             .active_sequence

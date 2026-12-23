@@ -2,6 +2,7 @@
 
 mod arrange_view;
 mod benchmark_run;
+mod beside_view;
 mod clear_view;
 mod clipboard_view;
 mod color_view;
@@ -347,6 +348,8 @@ pub struct Shell {
     /// Whether the properties of the page were asked for, with nothing
     /// selected.
     page_card: bool,
+    /// The bar beside the selection.
+    beside: beside_view::Beside,
     /// What is looked at alone, in the interface for that.
     focused: focus_view::Focused,
     /// Drag adjustment of a numeric inspector field in progress.
@@ -647,6 +650,7 @@ impl Shell {
             interface_since: None,
             all_pages: false,
             page_card: false,
+            beside: beside_view::Beside::default(),
             focused: focus_view::Focused::default(),
             pieces: pieces::Pieces::new(
                 preferences.preferences.open_panels.clone(),
@@ -1344,6 +1348,8 @@ impl Shell {
             || self.cancel_carry()
             || std::mem::take(&mut self.pieces.menu)
             || self.font_menu.take().is_some()
+            || self.cancel_weight()
+            || self.close_beside()
         {
             cx.notify();
             return;
@@ -1967,6 +1973,7 @@ impl Shell {
         window.prevent_default();
         self.pieces.menu = false;
         self.font_menu = None;
+        self.close_beside();
         if self.space_held {
             self.pan = Some((f32::from(event.position.x), f32::from(event.position.y)));
             return;
@@ -3161,6 +3168,7 @@ impl Shell {
             (size.1 - corner.1 - stage.1).max(0.0),
         ]);
         let inside = (origin.0 + corner.0, origin.1 + corner.1);
+        let [bar, list] = self.beside_views(inside, stage, palette, cx);
         self.canvas_view(palette, cx)
             .children(self.measures(origin, palette))
             .child(
@@ -3171,7 +3179,10 @@ impl Shell {
                     .w(px(stage.0))
                     .h(px(stage.1))
                     .children(self.piece_views(inside, stage, palette, cx))
+                    .children(bar)
                     .children(self.floating(inside, stage, palette, cx))
+                    // Its lists open over the tools.
+                    .children(list)
                     .children(self.font_notice(stage.0, palette, cx)),
             )
     }
@@ -3514,6 +3525,7 @@ impl Render for Shell {
             self.wheel_moving(),
             self.interface_moving(),
             self.focus_moving(window),
+            self.beside_moving(window),
         ];
         if moving.contains(&true) {
             window.request_animation_frame();

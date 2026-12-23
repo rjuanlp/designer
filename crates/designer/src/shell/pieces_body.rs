@@ -185,7 +185,7 @@ pub(super) fn panel_icon(kind: PanelKind) -> Icon {
 }
 
 /// The curves that are always there.
-fn known_curves() -> [(&'static str, Easing); 6] {
+pub(super) fn known_curves() -> [(&'static str, Easing); 6] {
     let bezier = |x1, y1, x2, y2| Easing::CubicBezier { x1, y1, x2, y2 };
     [
         (strings::curve_linear(), Easing::Linear),
@@ -1851,6 +1851,13 @@ impl Shell {
             rows.extend(self.saved_details(chosen, Vec::new(), false, palette, cx));
         }
         rows
+    }
+
+    /// The curves kept by the person, with their names.
+    pub(super) fn my_curves(&self) -> Vec<(String, Easing)> {
+        (self.pieces.inside.mine.curves.iter())
+            .map(|saved| (saved.name.clone(), saved.easing))
+            .collect()
     }
 
     fn keep_curve(&mut self, cx: &mut Context<Self>) {

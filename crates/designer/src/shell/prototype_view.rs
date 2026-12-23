@@ -11,7 +11,7 @@ const DURATION_STEP: u32 = 50;
 /// What tells one interaction from another: layer, state and event.
 pub(super) type InteractionKey = (NodeId, PrototypeStateId, PrototypeTrigger);
 
-fn key(transition: &PrototypeTransition) -> InteractionKey {
+pub(super) fn key(transition: &PrototypeTransition) -> InteractionKey {
     (transition.node, transition.from, transition.trigger)
 }
 
@@ -96,7 +96,7 @@ impl Shell {
         self.redraw(cx);
     }
 
-    fn edit_interaction(
+    pub(super) fn edit_interaction(
         &mut self,
         which: InteractionKey,
         change: impl FnOnce(&mut PrototypeTransition),
@@ -112,7 +112,7 @@ impl Shell {
         );
     }
 
-    fn try_interaction(&mut self, which: InteractionKey, cx: &mut Context<Self>) {
+    pub(super) fn try_interaction(&mut self, which: InteractionKey, cx: &mut Context<Self>) {
         let Some(page) = self.session.document().page(self.page) else {
             return;
         };

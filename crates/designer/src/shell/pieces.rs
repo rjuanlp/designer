@@ -361,6 +361,17 @@ impl Shell {
         )
     }
 
+    /// Where the panels over a canvas of this size are.
+    pub(super) fn pieces_over(&self, canvas: (f32, f32)) -> Vec<Area> {
+        (self.pieces.open.iter())
+            .filter(|place| place.docked.is_none() && belongs(place.kind, self.screen))
+            .map(|place| {
+                let size = self.piece_size(place.kind);
+                Area::new(shown(*place, size, canvas), size)
+            })
+            .collect()
+    }
+
     /// What is over the canvas, other than a panel.
     fn canvas_taken(&self, except: Option<PanelKind>, canvas: (f32, f32)) -> Vec<Area> {
         let mut taken = self.fixed_over_canvas(canvas);

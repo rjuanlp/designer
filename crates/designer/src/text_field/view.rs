@@ -18,9 +18,13 @@ pub(crate) struct FieldView {
     nudge: Option<Box<Nudge>>,
     /// Room kept at the left for a label drawn over the field.
     inset: f32,
+    /// What Esc does besides forgetting what was typed.
+    leave: Option<Leave>,
     /// Whether it looks like plain text until it has the focus.
     plain: bool,
 }
+
+type Leave = Box<dyn Fn(&mut Window, &mut App)>;
 
 impl FieldView {
     pub(crate) fn new(
@@ -57,6 +61,7 @@ impl FieldView {
             commit: Box::new(commit),
             nudge: None,
             inset: metrics::SPACE_S,
+            leave: None,
             plain: false,
         }
     }
@@ -66,6 +71,11 @@ impl FieldView {
         nudge: impl Fn(f64, bool, &mut Window, &mut App) -> Option<String> + 'static,
     ) -> Self {
         self.nudge = Some(Box::new(nudge));
+        self
+    }
+    /// Tell when Esc is pressed in it.
+    pub(crate) fn with_leave(mut self, leave: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.leave = Some(Box::new(leave));
         self
     }
     /// Keep room at the left for a label.
@@ -179,7 +189,12 @@ impl Render for FieldView {
                             this.state = EditState::new(text);
                         }
                     }
-                    "escape" => this.state.cancel(),
+                    "escape" => {
+                        this.state.cancel();
+                        if let Some(leave) = &this.leave {
+                            leave(window, cx);
+                        }
+                    }
                     "left" => this.state.move_caret(false, shift),
                     "right" => this.state.move_caret(true, shift),
                     "home" | "end" => {
