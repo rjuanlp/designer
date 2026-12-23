@@ -134,6 +134,17 @@ impl Shell {
         .on_click(cx.listener(|this, _, window, cx| {
             this.show_dialog(Dialog::Settings, window, cx);
         }));
+        let interface = icon_button(
+            "interface",
+            Icon::Interface,
+            strings::interface_title(),
+            &band,
+            self.interface_menu,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.interface_menu = true;
+            cx.notify();
+        }));
         if self.home {
             return header
                 .child(
@@ -216,6 +227,7 @@ impl Shell {
                 &band,
                 cx.listener(|this, _, window, cx| this.redo(&Redo, window, cx)),
             ))
+            .child(interface)
             .child(settings)
             .when(wide, |this| {
                 this.child(div().flex_none().w(px(metrics::SPACE_XS)))

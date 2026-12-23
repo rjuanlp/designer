@@ -939,7 +939,7 @@ impl Shell {
     /// Right button on the canvas.
     pub(super) fn canvas_menu(
         &mut self,
-        event: &MouseDownEvent,
+        at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -952,7 +952,7 @@ impl Shell {
         {
             return;
         }
-        let Some(point) = self.pointer(event.position) else {
+        let Some(point) = self.pointer(at) else {
             return;
         };
         window.focus(&self.focus);
@@ -968,7 +968,7 @@ impl Shell {
             None => self.selection = None,
             _ => {}
         }
-        self.layer_menu = Some(event.position);
+        self.layer_menu = Some(at);
         self.redraw(cx);
     }
 

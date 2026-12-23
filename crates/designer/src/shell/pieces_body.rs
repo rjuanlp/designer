@@ -696,10 +696,20 @@ impl Shell {
     /// Change what is kept for every document, on top of what other windows
     /// have kept meanwhile.
     pub(super) fn change_mine(&mut self, change: impl FnOnce(&mut Mine), cx: &mut Context<Self>) {
+        self.change_preferences(|preferences| change(&mut preferences.mine), cx);
+    }
+
+    /// Change what this and the other windows keep, on top of what they have
+    /// kept meanwhile.
+    pub(super) fn change_preferences(
+        &mut self,
+        change: impl FnOnce(&mut designer_engine::preferences::Preferences),
+        cx: &mut Context<Self>,
+    ) {
         let data_dir = designer_engine::identity::data_dir();
         let mut preferences =
             designer_engine::preferences::Preferences::load(&data_dir).preferences;
-        change(&mut preferences.mine);
+        change(&mut preferences);
         if let Err(error) = preferences.save(&data_dir) {
             self.status = Some(strings::preferences_save_failed(&error).into());
         } else {

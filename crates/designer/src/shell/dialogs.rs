@@ -17,6 +17,8 @@ fn wanted_size(dialog: Dialog, tab: SettingsTab) -> (f32, f32) {
     match (dialog, tab) {
         (Dialog::Documents, _) => (980.0, 800.0),
         (Dialog::Import | Dialog::Export, _) => (980.0, 640.0),
+        (Dialog::Settings, SettingsTab::Wheel) => (980.0, 684.0),
+        (Dialog::Settings, SettingsTab::Space) => (760.0, 540.0),
         (Dialog::Settings, SettingsTab::Appearance) => (760.0, 704.0),
         (Dialog::Settings, _) => (760.0, 652.0),
     }
@@ -625,6 +627,43 @@ impl Shell {
     }
 
     fn settings(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        if self.settings_tab == SettingsTab::Wheel {
+            let back = command(
+                "settings-back",
+                Icon::ChevronLeft,
+                strings::back(),
+                true,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.settings_tab = SettingsTab::Space;
+                    cx.notify();
+                }),
+            );
+            let heading = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(metrics::SPACE_S))
+                .px(px(metrics::SPACE_M))
+                .py(px(metrics::SPACE_M))
+                .border_b_1()
+                .border_color(rgb(palette.border))
+                .child(back)
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(metrics::TEXT_L))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(strings::wheel()),
+                )
+                .children(self.close_button(palette, cx));
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(heading)
+                .child(self.wheel_editor(palette, cx));
+        }
         let tabs = SettingsTab::ALL
             .into_iter()
             .enumerate()
@@ -655,6 +694,7 @@ impl Shell {
             .collect::<Vec<_>>();
         let body = match self.settings_tab {
             SettingsTab::Appearance => self.appearance(palette, cx),
+            SettingsTab::Space | SettingsTab::Wheel => self.space_settings(palette, cx),
             SettingsTab::Shortcuts => shortcuts(palette),
             SettingsTab::System => self.system(palette),
         };

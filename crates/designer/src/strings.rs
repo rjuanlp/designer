@@ -90,6 +90,10 @@ impl Dialog {
 pub enum SettingsTab {
     /// Light or dark, and the theme.
     Appearance,
+    /// How the window is arranged, and the quick wheel.
+    Space,
+    /// The parts of the wheel, reached from the space.
+    Wheel,
     /// Keyboard shortcuts.
     Shortcuts,
     /// Agents and graphics.
@@ -98,12 +102,14 @@ pub enum SettingsTab {
 
 impl SettingsTab {
     /// Every section, in order.
-    pub const ALL: [Self; 3] = [Self::Appearance, Self::Shortcuts, Self::System];
+    pub const ALL: [Self; 4] = [Self::Appearance, Self::Space, Self::Shortcuts, Self::System];
 
     /// Tab label.
     pub fn label(self) -> &'static str {
         match self {
             Self::Appearance => pick("Apariencia", "Appearance"),
+            Self::Space => pick("Espacio", "Space"),
+            Self::Wheel => wheel(),
             Self::Shortcuts => pick("Atajos", "Shortcuts"),
             Self::System => pick("Sistema", "System"),
         }
@@ -2542,6 +2548,84 @@ pub fn step_name(operation: &str) -> &'static str {
         }
         "set_prototype" => pick("Cambiar prototipo", "Change prototype"),
         _ => pick("Cambio", "Change"),
+    }
+}
+
+// The space to design.
+
+pub fn wheel() -> &'static str {
+    pick("Rueda rápida", "Quick wheel")
+}
+pub fn wheel_hint() -> &'static str {
+    pick(
+        "Mantén pulsado el botón derecho y suelta sobre lo que quieras.",
+        "Hold the right button and release it over what you want.",
+    )
+}
+pub fn wheel_edit() -> &'static str {
+    pick("Elegir qué lleva", "Choose what it has")
+}
+pub fn wheel_on() -> &'static str {
+    pick("Activar la rueda", "Turn the wheel on")
+}
+pub fn wheel_off() -> &'static str {
+    pick("Desactivar la rueda", "Turn the wheel off")
+}
+pub fn wheel_reset() -> &'static str {
+    pick("Volver a la rueda inicial", "Back to the first wheel")
+}
+pub fn wheel_dot() -> &'static str {
+    pick("Abre un panel", "Opens a panel")
+}
+pub fn wheel_tools() -> &'static str {
+    pick("Figuras y herramientas", "Shapes and tools")
+}
+pub fn panels_floating() -> &'static str {
+    pick("Paneles flotantes", "Floating panels")
+}
+pub fn wheel_place() -> &'static str {
+    pick(
+        "Arrástralo a la rueda o púlsalo",
+        "Drag it to the wheel or click it",
+    )
+}
+pub fn wheel_take() -> &'static str {
+    pick("Quitar de la rueda", "Take off the wheel")
+}
+pub fn interface_title() -> &'static str {
+    pick("Interfaz", "Interface")
+}
+pub fn back() -> &'static str {
+    pick("Volver", "Back")
+}
+/// Name of what is in a part of the wheel.
+pub fn wheel_item(item: designer_engine::preferences::WheelItem) -> &'static str {
+    use designer_engine::preferences::WheelItem;
+    match item {
+        WheelItem::Frame => pick("Marco", "Frame"),
+        WheelItem::Rectangle => pick("Rectángulo", "Rectangle"),
+        WheelItem::Ellipse => pick("Elipse", "Ellipse"),
+        WheelItem::Text => pick("Texto", "Text"),
+        WheelItem::Pen => pick("Pluma", "Pen"),
+        WheelItem::Image => pick("Imagen", "Image"),
+        WheelItem::Panel(kind) => panel_name(kind),
+    }
+}
+/// Name of an interface and what it is like.
+pub fn interface(
+    interface: designer_engine::preferences::Interface,
+) -> (&'static str, &'static str) {
+    use designer_engine::preferences::Interface;
+    match interface {
+        Interface::ByHand => (pick("A mano", "At hand"), pick("Predeterminado", "Default")),
+        Interface::Clear => (
+            pick("Despejado", "Clear"),
+            pick("El lienzo, entero", "The whole canvas"),
+        ),
+        Interface::Focus => (
+            pick("Foco", "Focus"),
+            pick("Una pieza a la vez", "One piece at a time"),
+        ),
     }
 }
 

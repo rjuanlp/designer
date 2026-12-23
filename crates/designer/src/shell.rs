@@ -25,11 +25,13 @@ mod project_names;
 mod projects;
 mod prototype_view;
 mod selection_view;
+mod space_view;
 mod splash;
 mod text_view;
 mod thumbnails;
 mod timeline_view;
 mod transform_view;
+mod wheel_view;
 pub mod workspaces;
 
 use std::{
@@ -330,6 +332,12 @@ pub struct Shell {
     font_families: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
     /// The panels that float over the canvas or are docked in the properties.
     pieces: pieces::Pieces,
+    /// The wheel of the right button.
+    wheel: wheel_view::WheelState,
+    /// How the window is arranged.
+    interface: designer_engine::preferences::Interface,
+    /// Whether its quick choice is open.
+    interface_menu: bool,
     /// Drag adjustment of a numeric inspector field in progress.
     scrub: Option<inspector_view::Scrub>,
     /// Text being typed on the canvas.
@@ -622,6 +630,9 @@ impl Shell {
                 families
             },
             scrub: None,
+            wheel: wheel_view::WheelState::new(preferences.preferences.wheel.clone()),
+            interface: preferences.preferences.interface,
+            interface_menu: false,
             pieces: pieces::Pieces::new(
                 preferences.preferences.open_panels.clone(),
                 preferences.preferences.mine.clone(),
@@ -1312,6 +1323,8 @@ impl Shell {
             || self.cancel_tab_drag()
             || self.cancel_list_drag()
             || self.bar_drag.take().is_some()
+            || self.cancel_turn()
+            || std::mem::take(&mut self.interface_menu)
             || self.cancel_piece()
             || self.cancel_carry()
             || std::mem::take(&mut self.pieces.menu)
@@ -3130,7 +3143,7 @@ impl Shell {
             .on_mouse_move(cx.listener(Self::canvas_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::canvas_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::canvas_mouse_up))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::canvas_menu))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::turn_press))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::pan_start))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::pan_end))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::pan_end))
@@ -3441,6 +3454,7 @@ impl Render for Shell {
             self.fonts_moving(),
             self.import_moving(window, cx),
             self.pieces_moving(),
+            self.wheel_moving(),
         ];
         if moving.contains(&true) {
             window.request_animation_frame();
@@ -3511,6 +3525,11 @@ impl Render for Shell {
             .or_else(|| self.page_menu_view(window, &palette, cx))
             .or_else(|| self.project_menu_view(window, &palette, cx));
         let dragged = self.dragged_label(&palette);
+        let interfaces =
+            self.interface_chooser(metrics::SPACE_M, metrics::HEADER_HEIGHT + 6.0, &palette, cx);
+        let wheel = self
+            .turn_view(window, &palette)
+            .or_else(|| self.wheel_carried(&palette, cx));
         let carried = self
             .carried_piece(&palette, cx)
             .or_else(|| self.carried_label(&palette));
@@ -3585,6 +3604,7 @@ impl Render for Shell {
                 this.piece_move(event, cx);
                 this.carry_move(event, cx);
                 this.map_move(event, cx);
+                this.turn_move(event, cx);
                 this.playhead_move(event, cx);
                 this.row_drag_move(event, cx);
                 this.page_drag_move(event, cx);
@@ -3604,6 +3624,14 @@ impl Render for Shell {
                     this.end_page_drag(cx);
                     this.end_tab_drag(cx);
                 }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| this.turn_release(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| this.turn_release(window, cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
@@ -3637,12 +3665,14 @@ impl Render for Shell {
             .children(content)
             .children(bar)
             .children(menu)
+            .children(interfaces)
             .children(layer_menu)
             .children(dragged)
             .children(carried)
             .children(picker)
             .children(dialog)
             .children(flight)
+            .children(wheel)
             .children(splash)
     }
 }
