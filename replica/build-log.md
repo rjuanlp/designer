@@ -1081,3 +1081,17 @@ both `Ctrl+Tab` and dragging a tab of the top bar.
 
 Not tried: the English texts on screen, a screen reader, pressing the middle button.
 Several windows and moving a tab to another one are not made.
+
+`--benchmark` before and after the tabs, plugged in and with nothing compiling,
+median and p99, two runs of 300 frames:
+
+| Layers | Before | After |
+| --- | --- | --- |
+| 1,000 | 6.94, 8.10 and 7.97, 18.60 ms | 6.99, 6.90 and 9.71, 12.14 ms |
+| 10,000 | 27.63, 27.69 and 38.22, 38.20 ms | 28.02, 28.63 and 41.10, 41.81 ms |
+
+The frame is about 2 % slower with 10,000 layers. Editing an ordinary layer
+there took 17 ms instead of 14 (means of three runs), and one of a main
+component 14 instead of 15; that code did not change, so the cause is not known.
+The build of before gave 20 ms per frame in the earlier entries and gives 28 now:
+the computer was slower this time, and figures of different days do not compare.
