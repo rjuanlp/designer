@@ -1,0 +1,593 @@
+//! Windows, the GPU and the events of the system, through winit and wgpu.
+
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context as _, Result, ensure};
+use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color, wgpu};
+use winit::{
+    application::ApplicationHandler,
+    dpi::{LogicalPosition, LogicalSize, PhysicalSize},
+    event::{ElementState, Ime, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
+    keyboard::{Key, ModifiersState, NamedKey},
+    window::WindowId,
+};
+
+use crate::{
+    App, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window, WindowBounds,
+    WindowOptions, point, px, size,
+    window::{Access, BuildRoot},
+};
+
+/// The program.
+pub struct Application(());
+
+impl Default for Application {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Application {
+    /// A program that has not begun.
+    pub fn new() -> Self {
+        Self(())
+    }
+
+    /// Run until it quits or its last window closes.
+    pub fn run(self, start: impl FnOnce(&mut App) + 'static) {
+        let event_loop = match EventLoop::<Wake>::with_user_event().build() {
+            Ok(event_loop) => event_loop,
+            Err(error) => return log::error!("The system refused the program: {error}"),
+        };
+        let mut runner = Runner {
+            app: App::new_app(),
+            start: Some(Box::new(start)),
+            hosts: Vec::new(),
+            wake: event_loop.create_proxy(),
+        };
+        if let Err(error) = event_loop.run_app(&mut runner) {
+            log::error!("The program ended with an error: {error}");
+        }
+    }
+}
+
+/// Something happened outside the window that may change it.
+#[derive(Debug)]
+struct Wake;
+
+type Start = Box<dyn FnOnce(&mut App)>;
+
+struct Runner {
+    app: App,
+    start: Option<Start>,
+    hosts: Vec<Host>,
+    wake: EventLoopProxy<Wake>,
+}
+
+/// A window with what draws it.
+struct Host {
+    native: Arc<winit::window::Window>,
+    gpu: Gpu,
+    window: Window,
+    access: accesskit_winit::Adapter,
+    modifiers: ModifiersState,
+    pressed: Option<MouseButton>,
+    /// Where the pointer was last, even if it left since.
+    pointer: Point<Pixels>,
+    takes_input: bool,
+    /// Lines for each step of the wheel.
+    wheel_lines: f32,
+}
+
+struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    renderer: Renderer,
+    target: wgpu::TextureView,
+    blitter: wgpu::util::TextureBlitter,
+}
+
+impl Gpu {
+    fn new(window: Arc<winit::window::Window>) -> Result<Self> {
+        // Direct3D is the first choice on Windows, but only with its modern
+        // compiler: the one in the system takes seconds on every start.
+        // Vulkan drivers take the shaders as they are.
+        let mut ways = Vec::new();
+        if let Some(dxc) = modern_compiler() {
+            ways.push((wgpu::Backends::DX12, dxc));
+        }
+        ways.push((wgpu::Backends::VULKAN, wgpu::Dx12Compiler::Auto));
+        ways.push((wgpu::Backends::DX12, wgpu::Dx12Compiler::Auto));
+        if let Some(wanted) = wgpu::Backends::from_env() {
+            ways.retain(|(backends, _)| wanted.contains(*backends));
+        }
+        let mut last = None;
+        for (backends, compiler) in ways {
+            match Self::with(window.clone(), backends, compiler) {
+                Ok(gpu) => return Ok(gpu),
+                Err(error) => {
+                    log::warn!("The window cannot use {backends:?}: {error:#}");
+                    last = Some(error);
+                }
+            }
+        }
+        Err(last.context("There is nothing to draw the window with")?)
+    }
+
+    fn with(
+        window: Arc<winit::window::Window>,
+        backends: wgpu::Backends,
+        compiler: wgpu::Dx12Compiler,
+    ) -> Result<Self> {
+        let PhysicalSize { width, height } = window.inner_size();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            backend_options: wgpu::BackendOptions {
+                dx12: wgpu::Dx12BackendOptions {
+                    shader_compiler: compiler,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let surface = instance.create_surface(window)?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: Some(&surface),
+            apply_limit_buckets: false,
+        }))
+        .context("No compatible adapter was found")?;
+        ensure!(
+            adapter.get_info().device_type != wgpu::DeviceType::Cpu,
+            "Only a software adapter is available"
+        );
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let mut config = surface
+            .get_default_config(&adapter, width.max(1), height.max(1))
+            .context("The window cannot be drawn with this adapter")?;
+        // Vello writes finished sRGB values; the window must not encode them
+        // again.
+        config.format = config.format.remove_srgb_suffix();
+        config.view_formats.clear();
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        config.desired_maximum_frame_latency = 1;
+        surface.configure(&device, &config);
+        let renderer = Renderer::new(
+            &device,
+            RendererOptions {
+                antialiasing_support: AaSupport::area_only(),
+                ..RendererOptions::default()
+            },
+        )?;
+        Ok(Self {
+            target: target(&device, config.width, config.height),
+            blitter: wgpu::util::TextureBlitter::new(&device, config.format),
+            device,
+            queue,
+            surface,
+            config,
+            renderer,
+        })
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 || (width, height) == (self.config.width, self.config.height) {
+            return;
+        }
+        (self.config.width, self.config.height) = (width, height);
+        self.target = target(&self.device, width, height);
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    /// Show a scene. Returns whether it has to be tried again.
+    fn present(&mut self, scene: &vello::Scene) -> Result<bool> {
+        use wgpu::CurrentSurfaceTexture as Current;
+        let (frame, stale) = match self.surface.get_current_texture() {
+            Current::Success(frame) => (frame, false),
+            Current::Suboptimal(frame) => (frame, true),
+            Current::Outdated | Current::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return Ok(true);
+            }
+            Current::Timeout => return Ok(true),
+            // It is asked to draw again when it can be seen.
+            Current::Occluded => return Ok(false),
+            Current::Validation => anyhow::bail!("The window refused its configuration"),
+        };
+        self.renderer.render_to_texture(
+            &self.device,
+            &self.queue,
+            scene,
+            &self.target,
+            &RenderParams {
+                base_color: Color::BLACK,
+                width: self.config.width,
+                height: self.config.height,
+                antialiasing_method: AaConfig::Area,
+            },
+        )?;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let view = frame.texture.create_view(&Default::default());
+        self.blitter
+            .copy(&self.device, &mut encoder, &self.target, &view);
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(frame);
+        // Lets wgpu recycle finished resources. Never blocks.
+        self.device.poll(wgpu::PollType::Poll)?;
+        if stale {
+            self.surface.configure(&self.device, &self.config);
+        }
+        Ok(false)
+    }
+}
+
+/// The compiler that comes with the program, if it does.
+fn modern_compiler() -> Option<wgpu::Dx12Compiler> {
+    let library = std::env::current_exe()
+        .ok()?
+        .with_file_name("dxcompiler.dll");
+    library.is_file().then(|| wgpu::Dx12Compiler::DynamicDxc {
+        dxc_path: library.to_string_lossy().into_owned(),
+    })
+}
+
+fn target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("window"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+struct Reader(Arc<Mutex<Access>>);
+impl accesskit::ActivationHandler for Reader {
+    fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+        self.0.lock().ok()?.whole()
+    }
+}
+struct Actor(Arc<Mutex<Access>>, EventLoopProxy<Wake>);
+impl accesskit::ActionHandler for Actor {
+    fn do_action(&mut self, request: accesskit::ActionRequest) {
+        if let Ok(access) = self.0.lock()
+            && let Some(act) = &access.act
+        {
+            act(request);
+        }
+        // Without a program to wake there is nothing to do.
+        let _ = self.1.send_event(Wake);
+    }
+}
+struct Leaver;
+impl accesskit::DeactivationHandler for Leaver {
+    fn deactivate_accessibility(&mut self) {}
+}
+
+impl Host {
+    fn open(
+        event_loop: &ActiveEventLoop,
+        options: WindowOptions,
+        build: BuildRoot,
+        app: &mut App,
+        wake: EventLoopProxy<Wake>,
+    ) -> Result<Self> {
+        let mut attributes = winit::window::Window::default_attributes().with_visible(false);
+        if let Some(title) = options.titlebar.and_then(|bar| bar.title) {
+            attributes = attributes.with_title(title.to_string());
+        }
+        if let Some(WindowBounds::Windowed(bounds)) = options.window_bounds {
+            let size = LogicalSize::new(bounds.size.width.0, bounds.size.height.0);
+            attributes = attributes.with_inner_size(size);
+        }
+        if let Some(least) = options.window_min_size {
+            let size = LogicalSize::new(least.width.0, least.height.0);
+            attributes = attributes.with_min_inner_size(size);
+        }
+        let native = Arc::new(event_loop.create_window(attributes)?);
+        let scale = native.scale_factor() as f32;
+        let inner = native.inner_size();
+        if let Some(screen) = native.current_monitor() {
+            let (outer, area, corner) = (native.outer_size(), screen.size(), screen.position());
+            native.set_outer_position(winit::dpi::PhysicalPosition::new(
+                corner.x + (area.width as i32 - outer.width as i32) / 2,
+                corner.y + (area.height as i32 - outer.height as i32) / 2,
+            ));
+        }
+        let viewport = size(
+            px(inner.width as f32 / scale),
+            px(inner.height as f32 / scale),
+        );
+        let mut window = Window::new(viewport, scale);
+        let access = accesskit_winit::Adapter::with_direct_handlers(
+            event_loop,
+            &native,
+            Reader(window.access.clone()),
+            Actor(window.access.clone(), wake),
+            Leaver,
+        );
+        let gpu = Gpu::new(native.clone())?;
+        window.root = Some(build(&mut window, app));
+        let mut host = Self {
+            native,
+            gpu,
+            window,
+            access,
+            modifiers: ModifiersState::empty(),
+            pressed: None,
+            pointer: Point::default(),
+            takes_input: false,
+            wheel_lines: wheel_lines(),
+        };
+        // The first frame is ready before the window shows, so it never
+        // appears empty.
+        host.draw(app);
+        host.native.set_visible(true);
+        Ok(host)
+    }
+
+    fn draw(&mut self, app: &mut App) {
+        self.window.draw(app);
+        match self.gpu.present(&self.window.scene) {
+            Ok(again) => self.window.dirty |= again,
+            Err(error) => log::error!("The window could not be drawn: {error:#}"),
+        }
+        for update in self.window.access_updates.drain(..) {
+            self.access.update_if_active(|| update);
+        }
+        let takes_input = self.window.takes_input();
+        if takes_input != self.takes_input {
+            self.takes_input = takes_input;
+            self.native.set_ime_allowed(takes_input);
+        }
+        let caret = (self.window).with_input(|input, window| input.caret(window, app));
+        if let Some(caret) = caret.flatten() {
+            // Lists of candidates go under the caret.
+            self.native.set_ime_cursor_area(
+                LogicalPosition::new(caret.origin.x.0, caret.origin.y.0),
+                LogicalSize::new(caret.size.width.0.max(1.0), caret.size.height.0),
+            );
+        }
+        self.show_cursor();
+    }
+
+    fn show_cursor(&self) {
+        self.native
+            .set_cursor(winit::window::CursorIcon::from(self.window.cursor()));
+    }
+
+    /// Do what was left for later, and ask for a frame if anything changed.
+    fn settle(&mut self, app: &mut App) {
+        while !app.later.is_empty() {
+            for later in std::mem::take(&mut app.later) {
+                later(&mut self.window, app);
+            }
+        }
+        app.release();
+        if std::mem::take(&mut app.notified) {
+            self.window.dirty = true;
+        }
+        if self.window.dirty {
+            self.native.request_redraw();
+        }
+    }
+
+    fn keys(&self) -> Modifiers {
+        Modifiers {
+            control: self.modifiers.control_key(),
+            alt: self.modifiers.alt_key(),
+            shift: self.modifiers.shift_key(),
+            platform: self.modifiers.super_key(),
+        }
+    }
+
+    fn event(&mut self, event: WindowEvent, app: &mut App) {
+        let (modifiers, scale) = (self.keys(), self.window.scale);
+        match event {
+            WindowEvent::RedrawRequested => self.draw(app),
+            WindowEvent::Resized(PhysicalSize { width, height }) => {
+                self.gpu.resize(width, height);
+                if width > 0 && height > 0 {
+                    self.window.viewport =
+                        size(px(width as f32 / scale), px(height as f32 / scale));
+                    // Right away, or the old frame would show stretched.
+                    self.draw(app);
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.window.scale = scale_factor as f32;
+                self.window.dirty = true;
+            }
+            WindowEvent::Focused(active) => {
+                self.window.active = active;
+                self.window.dirty = true;
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::CursorMoved { position, .. } => {
+                let position = point(
+                    px((position.x / f64::from(scale)) as f32),
+                    px((position.y / f64::from(scale)) as f32),
+                );
+                self.pointer = position;
+                self.window.move_mouse(position);
+                let event = MouseMoveEvent {
+                    position,
+                    pressed_button: self.pressed,
+                    modifiers,
+                };
+                self.window.dispatch_mouse(&event, app);
+                self.show_cursor();
+            }
+            WindowEvent::CursorLeft { .. } if self.pressed.is_none() => {
+                self.window.move_mouse(point(px(-1.0), px(-1.0)));
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let button = match button {
+                    winit::event::MouseButton::Left => MouseButton::Left,
+                    winit::event::MouseButton::Right => MouseButton::Right,
+                    winit::event::MouseButton::Middle => MouseButton::Middle,
+                    _ => return,
+                };
+                let position = self.window.mouse;
+                if state == ElementState::Pressed {
+                    self.pressed = Some(button);
+                    let event = MouseDownEvent {
+                        button,
+                        position,
+                        modifiers,
+                    };
+                    self.window.dispatch_mouse(&event, app);
+                } else {
+                    self.pressed = None;
+                    let event = MouseUpEvent {
+                        button,
+                        position,
+                        modifiers,
+                    };
+                    self.window.dispatch_mouse(&event, app);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let delta = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        ScrollDelta::Lines(point(x * self.wheel_lines, y * self.wheel_lines))
+                    }
+                    MouseScrollDelta::PixelDelta(delta) => {
+                        let delta = delta.to_logical::<f32>(f64::from(scale));
+                        ScrollDelta::Pixels(point(px(delta.x), px(delta.y)))
+                    }
+                };
+                // The system turns the wheel of the window under the pointer, so it
+                // is here even if a late notice said that it left.
+                self.window.move_mouse(self.pointer);
+                let position = self.window.mouse;
+                let event = ScrollWheelEvent {
+                    position,
+                    delta,
+                    modifiers,
+                };
+                self.window.dispatch_mouse(&event, app);
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                let text = event
+                    .text
+                    .as_deref()
+                    .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
+                // Text that no key writes, such as an emoji or a double accent,
+                // has only itself for a name.
+                let Some(key) = key_name(&event).or(text.map(str::to_owned)) else {
+                    return;
+                };
+                let event = KeyDownEvent {
+                    keystroke: Keystroke {
+                        modifiers,
+                        key,
+                        key_char: text.map(str::to_owned),
+                    },
+                    is_held: event.repeat,
+                };
+                self.window.dispatch_key(&event, app);
+            }
+            WindowEvent::Ime(Ime::Preedit(text, caret)) => {
+                (self.window).with_input(|input, window| input.compose(&text, caret, window, app));
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                (self.window).with_input(|input, window| input.write(&text, window, app));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What the user chose in the settings of the system. The library that opens
+/// the window counts steps and does not know it.
+fn wheel_lines() -> f32 {
+    #[cfg(windows)]
+    if let Some(lines) = windows_registry::CURRENT_USER
+        .open(r"Control Panel\Desktop")
+        .and_then(|desktop| desktop.get_string("WheelScrollLines"))
+        .ok()
+        .and_then(|lines| lines.parse::<u32>().ok())
+    {
+        // The highest number means a whole page.
+        return if lines > 100 { 20.0 } else { lines as f32 };
+    }
+    3.0
+}
+
+fn key_name(event: &winit::event::KeyEvent) -> Option<String> {
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement as _;
+    Some(match event.key_without_modifiers() {
+        Key::Character(text) => text.to_lowercase(),
+        Key::Named(key) => match key {
+            NamedKey::ArrowLeft => "left".into(),
+            NamedKey::ArrowRight => "right".into(),
+            NamedKey::ArrowUp => "up".into(),
+            NamedKey::ArrowDown => "down".into(),
+            NamedKey::Control | NamedKey::Shift | NamedKey::Alt | NamedKey::Super => return None,
+            // The rest have the same names, such as `Enter` or `PageUp`.
+            other => format!("{other:?}").to_lowercase(),
+        },
+        // Accents write with the next key.
+        Key::Dead(_) | Key::Unidentified(_) => return None,
+    })
+}
+
+impl Runner {
+    fn settle(&mut self, event_loop: &ActiveEventLoop) {
+        for (options, build) in std::mem::take(&mut self.app.opening) {
+            match Host::open(event_loop, options, build, &mut self.app, self.wake.clone()) {
+                Ok(host) => self.hosts.push(host),
+                Err(error) => log::error!("The window could not open: {error:#}"),
+            }
+        }
+        for host in &mut self.hosts {
+            host.settle(&mut self.app);
+        }
+        if self.app.quitting || self.hosts.is_empty() {
+            event_loop.exit();
+        }
+    }
+}
+
+impl ApplicationHandler<Wake> for Runner {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(start) = self.start.take() {
+            start(&mut self.app);
+            self.settle(event_loop);
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _: Wake) {
+        for host in &mut self.hosts {
+            host.window.dirty = true;
+        }
+        self.settle(event_loop);
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::CloseRequested) {
+            self.hosts.retain(|host| host.native.id() != id);
+        } else if let Some(host) = self.hosts.iter_mut().find(|host| host.native.id() == id) {
+            host.access.process_event(&host.native, &event);
+            host.event(event, &mut self.app);
+        }
+        self.settle(event_loop);
+    }
+}

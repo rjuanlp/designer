@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
+// The path is written so the probe of `designer-ui` can use this file too.
 #[cfg(windows)]
+#[path = "text_field/view.rs"]
 pub(crate) mod view;
 
 /// Editable text and a reversible editing session.

@@ -5,6 +5,7 @@ members = [
     "crates/designer-render",
     "crates/designer-gpu-bridge",
     "crates/designer-mcp",
+    "crates/designer-ui",
     "crates/designer",
 ]
 # Patched third-party source; built as a dependency, never linted as our code.

@@ -803,3 +803,48 @@ tree of `fcef1a4`. `scripts\package.ps1` built the zip from that commit
 no missing licenses). Extracted to an empty folder: every checksum matches,
 `designer.exe` opens the start window and a document with glass, whose blur was
 changed by dragging, and `designer-mcp.exe` lists its 10 tools.
+
+## 2026-12-22 — Trial of our own interface layer (`designer-ui`, not in use)
+
+Branch `claude/ui-engine`, written by Claude. `designer-ui` offers the part of
+GPUI that a panel, a text field, a list and a canvas need, with the same names.
+One probe is built with each library; the only change is the line
+`extern crate designer_ui as gpui`, plus the module that hands over the canvas.
+The probe uses the real text field and theme of Designer. The application still
+uses GPUI.
+
+RTX 4050 Laptop at 144 Hz, 1440 x 900, everything moving, two runs each, one at
+a time. CPU is time per frame in the last three seconds.
+
+| Layers | Library | First canvas frame | Median | p99 | CPU per frame | Private memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | GPUI | 1334, 979 ms | 6.99, 7.00 ms | 8.86, 8.96 ms | 3.88, 3.72 ms | 670, 666 MB |
+| 1,000 | own, Direct3D 12 | 736, 794 ms | 6.97, 6.95 ms | 8.08, 9.68 ms | 3.74, 5.16 ms | 627, 627 MB |
+| 1,000 | own, Vulkan | 1018, 531 ms | 7.03, 6.97 ms | 12.62, 7.88 ms | 6.85, 3.90 ms | 656, 653 MB |
+| 10,000 | GPUI | 1471, 1040 ms | 17.83, 17.82 ms | 20.65, 20.35 ms | 18.21, 18.27 ms | 721, 691 MB |
+| 10,000 | own, Direct3D 12 | 788, 717 ms | 18.44, 18.28 ms | 20.13, 19.61 ms | 18.47, 18.39 ms | 654, 653 MB |
+| 10,000 | own, Vulkan | 580, 604 ms | 18.59, 18.60 ms | 20.65, 21.61 ms | 18.35, 18.83 ms | 681, 681 MB |
+
+At 1,000 layers the screen sets the pace. At 10,000 the new layer is about 3 %
+slower. Dedicated GPU memory, sampled once: GPUI 487 MB, own 445 MB.
+
+All rows have `dxcompiler.dll` (from the Windows SDK) beside the executable.
+Without it wgpu falls back to the old compiler, and the first canvas frame took
+3.5 and 6.1 s with GPUI and 3.2 and 3.3 s with the new layer. The application
+would gain the same by shipping that library, whatever happens with GPUI.
+
+Tried in both windows with posted messages: typing `ñú 12` with a dead key,
+deleting, wheel (both stop at row 9), hover, clicks, the shadowed bar over the
+canvas, and the accessibility tree through UI Automation. In the new one also
+the button pressed through UI Automation and resizing the window.
+
+Worse than GPUI: light text on dark looks thinner; winit 0.30.13 panics when a
+dead key is posted together with its release (`keyboard.rs:161`), which GPUI
+survives and a real keyboard should not cause.
+
+Not tried: input methods with candidates, the emoji panel, other display
+scales, other computers, a screen reader, device loss. Not built: key bindings,
+observers and tasks, images and icons, tooltips and overlays, scrolling boxes,
+file dialogs, dropped files, and canvas effects.
+
+`scripts\verify.ps1`: exit 0 (368 tests, 10 ignored because they need a GPU).
