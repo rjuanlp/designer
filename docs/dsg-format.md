@@ -1,10 +1,10 @@
-# DSG format — schema 10
+# DSG format — schema 11
 
 A `.dsg` file is a ZIP archive with:
 
 | Entry | Content |
 | --- | --- |
-| `manifest.json` | `format: "designer-dsg"`, `schema_version: 10` and a generator string. |
+| `manifest.json` | `format: "designer-dsg"`, `schema_version: 11` and a generator string. |
 | `document.json` | The document in UTF-8. Identifiers survive save and open. |
 | `assets/<sha256>.png`, `.jpg` | Images used by the document. |
 | `fonts/<sha256>.ttf`, `.otf` | Embedded fonts used by the document. |
@@ -12,10 +12,17 @@ A `.dsg` file is a ZIP archive with:
 Details are in [text and images](text-images-format.md),
 [layout](layout-format.md) and [components and styles](components-format.md).
 
-Writes always use schema 10. Versions 1 to 9 remain readable; missing fields
+Writes always use schema 11. Versions 1 to 10 remain readable; missing fields
 take defaults that keep older documents looking the same. A newer schema is
 refused. **The format is not frozen**: until it is, a new version may write
 files that older builds cannot open. Do not use simultaneous writers.
+
+## Turned layers (schema 11)
+
+A layer has an optional `rotation`, in degrees clockwise around the center of its
+`bounds`, which are those it has before turning. It is left out when it is 0. The keys of
+an animation can have the `rotation` property, and the changes of a prototype state a
+`rotation`.
 
 ## Corners, borders and compound paths (schema 9)
 
