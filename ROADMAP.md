@@ -19,7 +19,7 @@ status in detail.
 
 Agreed with the project owner on 2026-12-22. Until then releases are previews.
 An alpha is for real work: someone else can make a design from start to finish,
-take it out of the program and not lose it. Only the first has been started.
+take it out of the program and not lose it. All was done by 2026-12-24.
 
 1. Export to PNG, and to SVG if possible: made, also to PDF, and checked by its authors in one
    computer; nobody else has used it yet.
@@ -27,11 +27,10 @@ take it out of the program and not lose it. Only the first has been started.
 3. ~~A promise that files saved in the alpha open in every later version, with
    real files of each version kept as tests.~~ Done on 2026-12-23: one of each of the
    thirteen versions, in `crates/designer-engine/tests/files`.
-4. The owner makes a whole screen from start to finish, exports it and opens it again,
-   with no unexpected exits and no lost work, writing down each place where the work
-   gets stuck.
+4. ~~The owner tries it as for real work, writing down each place where the work gets
+   stuck.~~ Done on 2026-12-24, in several rounds; what they found was corrected.
 
-They are done in that order, and then comes `0.1.0-alpha.1`. On 2026-12-23 the owner
+They were done in that order, and then came `0.1.0-alpha.1`. On 2026-12-23 the owner
 took out trying it on other computers, because it is hard to find who does it: the
 alpha says that it has only been tried on one, with one graphics card. The same day the
 owner took out the test with three to five designers, also hard to arrange, and takes

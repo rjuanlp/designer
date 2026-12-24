@@ -16,9 +16,9 @@ Spanish or English.
 
 ## Project status
 
-**Pre-alpha. Preview builds are available for testing** on the
-[releases page](https://github.com/rjuanlp/designer/releases). Keep copies of
-anything you care about: the `.dsg` format can still change.
+**Alpha. Builds are available** on the
+[releases page](https://github.com/rjuanlp/designer/releases). What the alpha
+saves will open in every later version; keep copies of anything you care about.
 
 What works today:
 
@@ -32,10 +32,11 @@ What works today:
 - **Components:** main components, variants, instances with overrides, and
   local color and text styles. They belong to one document; there is no shared
   library.
-- **Animation:** a keyframe timeline with editable curves, path morphing
-  between matching shapes, and nested sequences.
-- **Interaction:** hover and click states with animated transitions, live on
-  the canvas.
+- **Animation:** a keyframe timeline with editable curves for position, size, turn,
+  fills, strokes, corners and effects; routes that bend; path morphing
+  between matching shapes; and nested sequences.
+- **Interaction:** hover and click states with animated transitions, also of
+  colors and effects, live on the canvas.
 - **Files:** save, open, recovery after an unexpected exit, and import of
   Figma `.fig` files, or structured JSON, with a report of what was lost.
 - **Export:** PNG and SVG of a page or a layer; PDF with a sheet for each frame, in
@@ -51,7 +52,7 @@ Known limitations:
 
 - Layers turn only around their center, and cannot be mirrored or slanted. Inside
   auto layout they are reordered in the layers panel, not on the canvas.
-- Only fills take gradients. Shadows and blurs cannot be animated.
+- Only fills take gradients.
   The color palette's areas are not exposed to screen readers.
 - The interface creates interactions from the initial state only. Longer chains need MCP.
 - Performance has been measured on one machine only (RTX 4050 Laptop); see the

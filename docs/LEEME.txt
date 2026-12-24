@@ -1,12 +1,14 @@
-Designer: versión preliminar para probar
+Designer: primera versión alpha
 
 1. Extrae la carpeta completa y abre designer.exe. La aplicación no está
    firmada: si Windows muestra "Windows protegió su PC", pulsa "Más
    información" y "Ejecutar de todas formas".
 2. Necesitas Windows de 64 bits y una tarjeta gráfica con DirectX 12. El lienzo
    puede tardar unos segundos en aparecer.
-3. El formato .dsg todavía puede cambiar: guarda copias de lo que te importe.
-4. Guarda a menudo con Ctrl+S: es una versión preliminar.
+3. Lo que guardes se abrirá en todas las versiones siguientes, pero no en las
+   anteriores a esta.
+4. Guarda a menudo con Ctrl+S y conserva copias de lo que te importe: es una
+   alpha.
 
 Qué probar:
 - Dibuja formas y un trazado con la pluma. Con doble clic editas sus puntos y
@@ -25,6 +27,10 @@ Qué probar:
 - En Prototipar, crea un estado al pasar por una capa y cambia otra en él.
   Vuelve a Inicial y pasa el ratón por la primera.
 - En Animar, mueve la barrita, cambia una capa con claves y pulsa Espacio.
+- Anima también el color: pulsa el rombo de Relleno y cámbialo en otro momento.
+- Elige una capa que se mueva y arrastra el punto del centro de su línea para
+  curvar la ruta.
+- Copia una imagen y pégala con Ctrl+V donde está el ratón.
 - Gira una capa desde fuera de una esquina.
 - Exporta una página a PNG, SVG o PDF con Ctrl+Mayús+E.
 - Mueve un panel por su pestaña, júntalo con otro y guarda la disposición.
