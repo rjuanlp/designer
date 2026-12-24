@@ -1125,7 +1125,8 @@ impl Shell {
             P::Align => self.align_inside(palette, cx),
             P::Curves => {
                 // Beside the curve where there is room, or under it.
-                let own = (self.current_page()).map(|page| self.curve_parts(page, palette, cx));
+                let own =
+                    (self.current_page()).map(|page| self.curve_parts(None, page, palette, cx));
                 let saved = div()
                     .flex()
                     .flex_1()

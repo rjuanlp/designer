@@ -110,7 +110,12 @@ pub(super) fn width(kind: PanelKind) -> f32 {
 
 /// Where a panel is lined up when it is let go at a point: with the margins of
 /// the canvas and with the sides of the other panels.
-fn settle(at: (f32, f32), size: (f32, f32), others: &[Area], canvas: (f32, f32)) -> (f32, f32) {
+pub(super) fn settle(
+    at: (f32, f32),
+    size: (f32, f32),
+    others: &[Area],
+    canvas: (f32, f32),
+) -> (f32, f32) {
     let margin = metrics::FLOAT_MARGIN;
     let own = Area::new(at, size);
     let mut across = vec![margin, canvas.0 - size.0 - margin];
@@ -176,6 +181,39 @@ fn free_spot(size: (f32, f32), taken: &[Area], canvas: (f32, f32)) -> (f32, f32)
         keep(margin + step, size.0, canvas.0),
         keep(margin + step, size.1, canvas.1),
     )
+}
+
+/// Where something goes to leave a place free, by the shortest way. Nowhere
+/// if it is not there, or if there is no room beside it.
+pub(super) fn step_aside(
+    own: Area,
+    place: Area,
+    taken: &[Area],
+    canvas: (f32, f32),
+) -> Option<Area> {
+    if !own.near(place, GAP - 0.5) {
+        return None;
+    }
+    let margin = metrics::FLOAT_MARGIN;
+    [
+        (place.x - GAP - own.w, own.y),
+        (place.right() + GAP, own.y),
+        (own.x, place.y - GAP - own.h),
+        (own.x, place.bottom() + GAP),
+    ]
+    .into_iter()
+    .map(|at| Area::new(at, (own.w, own.h)))
+    .filter(|area| {
+        area.x >= margin - 0.5
+            && area.y >= margin - 0.5
+            && area.right() + margin <= canvas.0 + 0.5
+            && area.bottom() + margin <= canvas.1 + 0.5
+            && !taken.iter().any(|other| other.near(*area, GAP - 0.5))
+    })
+    .min_by(|a, b| {
+        let away = |area: &Area| (area.x - own.x).abs() + (area.y - own.y).abs();
+        away(a).total_cmp(&away(b))
+    })
 }
 
 /// Where a panel is kept: across, as a part of the room it has, so that what
@@ -527,6 +565,11 @@ impl Shell {
             || !self.panels().docked.is_empty()
     }
 
+    /// Whether the curves are beside the timeline, and not being taken out.
+    pub(super) fn curves_beside(&self) -> bool {
+        !self.panels().holds(PanelKind::Curves) && !self.piece_carried(PanelKind::Curves)
+    }
+
     fn piece_carried(&self, kind: PanelKind) -> bool {
         (self.pieces.drag.as_ref())
             .is_some_and(|drag| drag.moved && drag.stack.kinds().contains(&kind))
@@ -688,6 +731,12 @@ impl Shell {
         fixed.map(|area| area.moved(away)).collect()
     }
 
+    /// The panels that float, in the place where they do.
+    pub(super) fn laid_areas(&self) -> Vec<Area> {
+        let laid = self.laid(self.panels(), true).into_iter();
+        laid.map(|laid| laid.area).collect()
+    }
+
     /// Whether no panel is over a place of the canvas.
     pub(super) fn is_free(&self, place: Area) -> bool {
         (self.laid(self.panels(), true).iter()).all(|laid| !laid.area.near(place, GAP))
@@ -700,6 +749,40 @@ impl Shell {
         let given = own.stack(kind).is_none()
             || (own.groups()).any(|group| group.tabs.contains(&kind) && group.size.is_some());
         Some((area.w - INSIDE, given.then_some(area.h - HEAD - INSIDE)))
+    }
+
+    /// Move the panels that the zoom was left on, or that were left on it.
+    /// The ones that have their own place, and those with no room beside it,
+    /// stay.
+    pub(super) fn give_room(&mut self, zoom: Area) {
+        let Some((_, canvas)) = self.pieces.canvas.get() else {
+            return;
+        };
+        let laid = self.laid(self.panels(), true);
+        let mut moves = Vec::new();
+        for (index, one) in laid.iter().enumerate() {
+            if (one.stack.kinds().iter()).any(|kind| PanelKind::MAIN.contains(kind)) {
+                continue;
+            }
+            let mut taken = self.fixed_among_pieces();
+            taken.push(zoom);
+            taken.extend(
+                (laid.iter().enumerate())
+                    .filter(|(other, _)| *other != index)
+                    .map(|(other, laid)| {
+                        let moved = moves.iter().find(|(at, _, _)| *at == other);
+                        moved.map_or(laid.area, |(_, _, area)| *area)
+                    }),
+            );
+            if let Some(area) = step_aside(one.area, zoom, &taken, canvas) {
+                moves.push((index, one.stack.clone(), area));
+            }
+        }
+        for (_, stack, area) in moves {
+            let (x, y) = stored((area.x, area.y), (area.w, area.h), canvas);
+            self.panels_mut().land(&stack, x, y);
+            self.pieces.unsaved = true;
+        }
     }
 
     /// What is over the canvas, other than a panel.
@@ -860,7 +943,9 @@ impl Shell {
         let own = self.panels();
         let docked = own.is_docked(kind) || !own.holds(kind);
         let stack = own.lift(kind, whole);
-        let area = if docked {
+        let area = if kind == PanelKind::Curves && !own.holds(kind) {
+            self.curves_home()
+        } else if docked {
             self.pieces
                 .column
                 .borrow()
@@ -951,6 +1036,7 @@ impl Shell {
             Some(Landing::Beside(side, at)) => self.panels_mut().at_side(stack, side, at),
         }
         self.pieces.unsaved = true;
+        self.settle_zoom();
     }
 
     /// Give up carrying a panel. Returns whether there was one.
@@ -1730,6 +1816,27 @@ mod tests {
 
     const CANVAS: (f32, f32) = (900.0, 700.0);
     const SIZE: (f32, f32) = (180.0, 120.0);
+
+    #[test]
+    fn what_is_in_the_way_steps_aside_by_the_shortest_way() {
+        let zoom = Area::new((400.0, 300.0), (180.0, 32.0));
+        let own = Area::new((300.0, 310.0), SIZE);
+        let go = |own, taken: &[Area]| step_aside(own, zoom, taken, CANVAS);
+        assert_eq!(
+            go(own, &[zoom]),
+            Some(Area::new((300.0, zoom.bottom() + GAP), SIZE))
+        );
+        // Another one is there already.
+        let other = Area::new((300.0, 440.0), SIZE);
+        assert_eq!(
+            go(own, &[zoom, other]),
+            Some(Area::new((zoom.x - GAP - SIZE.0, 310.0), SIZE))
+        );
+        assert_eq!(go(Area::new((20.0, 20.0), SIZE), &[zoom]), None);
+        // As tall as the canvas and with no room at its sides.
+        let wide = Area::new((12.0, 12.0), (870.0, 676.0));
+        assert_eq!(go(wide, &[zoom]), None);
+    }
 
     #[test]
     fn a_panel_lines_up_with_what_is_near_and_stays_elsewhere() {

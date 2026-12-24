@@ -1806,3 +1806,25 @@ before and 20.7 now. The same.
 
 `verify.ps1 -Gpu`: exit 0, 571 passed, 0 failed, 17 ignored. Before that it failed once, in
 the test that fixed the old limits of the zoom, which now has the new ones.
+
+## 2026-12-24: the second trial of the owner
+
+By Claude. Six more notes; five are done, and the one about a prototype that is always live
+waits for an answer.
+
+- **Curves.** Beside the timeline they had no tab, so nothing to drag. They have it now.
+- **Space.** The focused button took it. In animate it is a command that comes first, and it
+  plays on release, as holding it moves the canvas. Texts and menus keep theirs.
+- **Handles.** The line of a handle could not be picked. The closest point wins, so a short
+  handle is not hidden by its anchor, and what is picked does not jump to the pointer.
+- **Zoom.** `step_aside` finds the shortest way out. Loose panels are moved, and the tool bar
+  only while the zoom is there. The zoom goes out of layers, properties and timeline.
+- **Files.** Windows gives the path alone and `parse_options` refused it.
+
+Tried in the real program, clear, dark, in Spanish: the curves out, space with the focus on
+an alignment button, the zoom left on the tool bar, on the layers and on the curves, and a
+handle dragged by the middle of its line. At hand, the curves out. A file opened by its path
+alone with the release build. Focus was not tried again.
+
+`verify.ps1`: exit 0, 559 passed, 0 failed, 17 ignored, without the tests of `-Gpu`: the
+renderer did not change.

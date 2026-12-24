@@ -137,6 +137,8 @@ actions!(
         PreviousProject,
         /// Close the project shown.
         CloseProject,
+        /// Play the animation, or stop it.
+        PlayAnimation,
         /// Open another window.
         NewWindow,
         /// Delete the selected layer.
@@ -434,6 +436,8 @@ pub struct Shell {
     /// Last pointer position of the pan drag in progress, in window pixels.
     pan: Option<(f32, f32)>,
     space_held: bool,
+    /// Whether letting go of it plays the animation: it moved nothing.
+    space_plays: bool,
     prompt_pending: bool,
     a11y_focus: A11yNodeId,
     a11y_cache: Option<TreeUpdate>,
@@ -743,6 +747,7 @@ impl Shell {
             path_edit: None,
             pan: None,
             space_held: false,
+            space_plays: false,
             prompt_pending: false,
             a11y_focus: A11yNodeId(0),
             a11y_cache: None,
@@ -1888,9 +1893,39 @@ impl Shell {
         self.space_held = event.keystroke.key == "space" && !event.keystroke.modifiers.modified();
     }
 
-    fn release_space(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    /// When animating, space plays wherever the focus is, and enter is what
+    /// presses a button. It waits for the release, as holding it moves the
+    /// canvas.
+    fn play_with_space(&mut self, _: &PlayAnimation, _: &mut Window, cx: &mut Context<Self>) {
+        let menu = self.file_menu
+            || self.layer_menu.is_some()
+            || self.page_menu.is_some()
+            || self.projects.menu.is_some()
+            || self.pieces.tab_menu.is_some()
+            || self.pieces.menu
+            || self.shelf.menu.is_some()
+            || self.interface_menu
+            || self.all_pages.is_some()
+            || self.font_menu.is_some();
+        if self.screen != Screen::Animate || self.covered() || self.editing_text() || menu {
+            cx.propagate();
+            return;
+        }
+        // The key repeats while it is down.
+        if !self.space_held {
+            self.space_held = true;
+            self.space_plays = true;
+        }
+    }
+
+    fn release_space(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "space" {
             self.space_held = false;
+            let plays = std::mem::take(&mut self.space_plays) && self.screen == Screen::Animate;
+            let page = self.current_page().filter(|_| plays);
+            if page.is_some_and(|page| timeline_view::has_tracks(&page.animation)) {
+                self.play_animation(cx);
+            }
         }
     }
 
@@ -2075,6 +2110,7 @@ impl Shell {
         self.font_menu = None;
         self.close_beside();
         if self.space_held {
+            self.space_plays = false;
             self.pan = Some((f32::from(event.position.x), f32::from(event.position.y)));
             return;
         }
@@ -3738,6 +3774,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::new_document))
             .on_action(cx.listener(Self::next_project))
             .on_action(cx.listener(Self::previous_project))
+            .on_action(cx.listener(Self::play_with_space))
             .on_action(cx.listener(Self::close_current))
             .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::delete_selection))

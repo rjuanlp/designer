@@ -1,7 +1,7 @@
 //! What floats over the canvas: the tool bar, which can be dragged anywhere,
 //! and the zoom.
 
-use super::pieces::Area;
+use super::pieces::{Area, GAP, settle, step_aside};
 use super::*;
 use crate::motion;
 use designer_engine::preferences::{Dock, ToolbarPlace};
@@ -248,11 +248,8 @@ impl Shell {
                 drag.pointer.1 - drag.grab.1 - yard.1,
             ));
         }
-        if let Some((x, y)) = self
-            .zoom_at
-            .filter(|at| at.0.is_finite() && at.1.is_finite())
-        {
-            return inside((x * room.0 - size.0 / 2.0, y * room.1 - size.1 / 2.0));
+        if let Some(left) = self.left_zoom() {
+            return (left.x - away.0, left.y - away.1);
         }
         let usual = zoom_place(bar, stage, size);
         if self.interface == Interface::Focus {
@@ -301,24 +298,103 @@ impl Shell {
 
     /// Leave the zoom where it is.
     pub(super) fn zoom_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(drag) = self.zoom_drag.filter(|drag| drag.moved) else {
+        if !self.zoom_drag.is_some_and(|drag| drag.moved) {
             self.zoom_drag = None;
             return;
-        };
+        }
         if let (Some((yard, room)), Some((corner, stage))) =
             (self.pieces.canvas.get(), self.pieces.stage.get())
         {
             let size = self.zoom_size();
-            let (x, y) = self.zoom_spot(rest(self.toolbar, stage), stage);
-            debug_assert!(drag.moved);
-            self.zoom_at = Some((
-                (x + corner.0 - yard.0 + size.0 / 2.0) / room.0.max(1.0),
-                (y + corner.1 - yard.1 + size.1 / 2.0) / room.1.max(1.0),
-            ));
+            let before = self.bar_rest(stage);
+            let away = (corner.0 - yard.0, corner.1 - yard.1);
+            let (x, y) = self.zoom_spot(before, stage);
+            // Lined up with what is near, as a panel is.
+            let others: Vec<Area> = (self.laid_areas().into_iter())
+                .chain([Area::new((before.x, before.y), before.size()).moved(away)])
+                .collect();
+            let at = settle((x + away.0, y + away.1), size, &others, room);
+            self.zoom_drag = None;
+            self.keep_zoom(at, size, room);
+            self.settle_zoom();
+            let after = self.bar_rest(stage);
+            if after != before {
+                self.bar_drop = Some(BarDrop {
+                    from: before,
+                    since: Instant::now(),
+                });
+            }
         }
         self.zoom_drag = None;
         self.save_preferences(window);
         cx.notify();
+    }
+
+    fn keep_zoom(&mut self, at: (f32, f32), size: (f32, f32), room: (f32, f32)) {
+        self.zoom_at = Some((
+            (at.0 + size.0 / 2.0) / room.0.max(1.0),
+            (at.1 + size.1 / 2.0) / room.1.max(1.0),
+        ));
+    }
+
+    /// The zoom where it was left by hand, among the panels. Not while it is
+    /// carried.
+    fn left_zoom(&self) -> Option<Area> {
+        let (_, room) = self.pieces.canvas.get()?;
+        let size = self.zoom_size();
+        let (x, y) = (self.zoom_at).filter(|at| at.0.is_finite() && at.1.is_finite())?;
+        let keep = |at: f32, length: f32, room: f32| at.min(room - length).max(0.0);
+        let at = (
+            keep(x * room.0 - size.0 / 2.0, size.0, room.0),
+            keep(y * room.1 - size.1 / 2.0, size.1, room.1),
+        );
+        // A panel that keeps its place, or that grew, does not cover it.
+        let panels = self.laid_areas();
+        let near = |area: Area| panels.iter().find(|panel| panel.near(area, GAP - 0.5));
+        let mut free = Area::new(at, size);
+        // Out of one it may come over another.
+        for _ in 0..panels.len() {
+            let Some(under) = near(free) else {
+                break;
+            };
+            free = step_aside(free, *under, &panels, room)?;
+        }
+        near(free).is_none().then_some(free)
+    }
+
+    /// Make room between the zoom left by hand and the panels, that step
+    /// aside if they can.
+    pub(super) fn settle_zoom(&mut self) {
+        let Some(((x, y), (_, room))) = self.zoom_at.zip(self.pieces.canvas.get()) else {
+            return;
+        };
+        let size = self.zoom_size();
+        let at = (x * room.0 - size.0 / 2.0, y * room.1 - size.1 / 2.0);
+        self.give_room(Area::new(at, size));
+        match self.left_zoom() {
+            Some(free) => self.keep_zoom((free.x, free.y), size, room),
+            // Nowhere near: back to its corner.
+            None => self.zoom_at = None,
+        }
+    }
+
+    /// Where the bar rests, beside the zoom if that was left there.
+    fn bar_rest(&self, stage: (f32, f32)) -> Spot {
+        let spot = rest(self.toolbar, stage);
+        let (Some(zoom), Some((yard, _)), Some((corner, _))) = (
+            self.left_zoom(),
+            self.pieces.canvas.get(),
+            self.pieces.stage.get(),
+        ) else {
+            return spot;
+        };
+        let zoom = zoom.moved((yard.0 - corner.0, yard.1 - corner.1));
+        let own = Area::new((spot.x, spot.y), spot.size());
+        step_aside(own, zoom, &[zoom], stage).map_or(spot, |area| Spot {
+            x: area.x,
+            y: area.y,
+            ..spot
+        })
     }
 
     /// Whether the bar is still moving to its place.
@@ -368,7 +444,7 @@ impl Shell {
 
     /// Where the bar and the zoom are over a canvas of this size.
     pub(super) fn fixed_over_canvas(&self, canvas: (f32, f32)) -> Vec<Area> {
-        let bar = rest(self.toolbar, canvas);
+        let bar = self.bar_rest(canvas);
         vec![
             Area::new((bar.x, bar.y), bar.size()),
             Area::new(self.zoom_spot(bar, canvas), self.zoom_size()),
@@ -383,7 +459,7 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let resting = rest(self.toolbar, size);
+        let resting = self.bar_rest(size);
         let zoom = self.zoom_spot(resting, size);
         let mut views = vec![self.zoom_view(zoom, origin, palette, cx)];
         if let Some(drag) = self.bar_drag {

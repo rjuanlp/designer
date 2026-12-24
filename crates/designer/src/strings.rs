@@ -1793,6 +1793,10 @@ pub fn shortcut_groups() -> [(&'static str, Vec<(&'static str, &'static str)>); 
                     pick("Desplazar el lienzo", "Move the canvas"),
                     pick("Espacio+arrastre", "Space+drag"),
                 ),
+                (
+                    pick("Reproducir la animación", "Play the animation"),
+                    pick("Espacio", "Space"),
+                ),
                 (pick("Diseñar o animar", "Design or animate"), "Ctrl+T"),
                 (
                     pick("Tema claro u oscuro", "Light or dark theme"),

@@ -5,6 +5,11 @@ use designer_core::{
 };
 use designer_render::document::ViewTransform;
 
+/// How far from a point it can be taken, in pixels of the screen.
+const POINT_REACH: f64 = 10.0;
+/// And from the line of a handle: as from a line of the design.
+const LINE_REACH: f64 = 6.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Anchor {
     pub point: PathPoint,
@@ -286,25 +291,56 @@ impl Draft {
             ..Self::default()
         }
     }
+    /// What is under the pointer: the closest point, or else the line of a
+    /// handle, that moves the handle.
     pub fn hit(&self, screen: (f64, f64), view: ViewTransform) -> Option<Target> {
-        let near = |p: PathPoint| {
-            let p = view.to_screen(p.x, p.y);
-            (p.0 - screen.0).hypot(p.1 - screen.1) <= 6.0
+        let place = |p: PathPoint| view.to_screen(p.x, p.y);
+        let away = |p: (f64, f64)| (p.0 - screen.0).hypot(p.1 - screen.1);
+        let handles = || {
+            self.anchors.iter().enumerate().flat_map(|(i, a)| {
+                let own = [(Target::In(i), a.in_handle), (Target::Out(i), a.out_handle)];
+                own.into_iter()
+                    .filter_map(move |(target, handle)| Some((target, a.point, handle?)))
+            })
         };
-        for (i, a) in self.anchors.iter().enumerate() {
-            if near(a.point) {
-                return Some(Target::Anchor(i));
-            }
+        let anchors = (self.anchors.iter().enumerate()).map(|(i, a)| (Target::Anchor(i), a.point));
+        // Of two at the same place, the first one: the anchor.
+        let points = anchors.chain(handles().map(|(target, _, handle)| (target, handle)));
+        let closest = |found: Vec<(Target, f64)>, reach: f64| {
+            (found.into_iter().filter(|(_, away)| *away <= reach))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(target, _)| target)
+        };
+        closest(
+            points.map(|(target, p)| (target, away(place(p)))).collect(),
+            POINT_REACH,
+        )
+        .or_else(|| {
+            let line = |(target, from, to)| {
+                let (from, to) = (place(from), place(to));
+                let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+                let long = dx * dx + dy * dy;
+                let along = (screen.0 - from.0) * dx + (screen.1 - from.1) * dy;
+                let part = if long > 0.0 {
+                    (along / long).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (target, away((from.0 + dx * part, from.1 + dy * part)))
+            };
+            closest(handles().map(line).collect(), LINE_REACH)
+        })
+    }
+    /// Where a point is.
+    pub fn target_point(&self, target: Target) -> PathPoint {
+        let (Target::Anchor(i) | Target::In(i) | Target::Out(i)) = target;
+        let a = &self.anchors[i];
+        match target {
+            Target::Anchor(_) => Some(a.point),
+            Target::In(_) => a.in_handle,
+            Target::Out(_) => a.out_handle,
         }
-        for (i, a) in self.anchors.iter().enumerate() {
-            if a.in_handle.is_some_and(near) {
-                return Some(Target::In(i));
-            }
-            if a.out_handle.is_some_and(near) {
-                return Some(Target::Out(i));
-            }
-        }
-        None
+        .unwrap_or(a.point)
     }
     pub fn move_target(&mut self, target: Target, point: PathPoint) {
         match target {
@@ -520,9 +556,24 @@ mod tests {
             offset_y: -20.0,
         };
         assert_eq!(d.hit((125.9, 20.0), view), Some(Target::Anchor(0)));
-        assert_eq!(d.hit((126.1, 20.0), view), None);
+        assert_eq!(d.hit((129.9, 20.0), view), Some(Target::Anchor(0)));
+        assert_eq!(d.hit((130.1, 20.0), view), None);
         assert_eq!(d.hit((180.0, 80.0), view), Some(Target::Out(1)));
         assert_eq!(d.hit((140.0, 40.0), view), Some(Target::In(1)));
+    }
+    #[test]
+    fn the_line_of_a_handle_takes_it_and_the_closest_point_wins() {
+        let mut d = draft();
+        d.anchors[0].out_handle = Some(p(110.0, 20.0));
+        let view = ViewTransform::IDENTITY;
+        assert_eq!(d.anchors[0].point, p(10.0, 20.0));
+        assert_eq!(d.hit((60.0, 15.0), view), Some(Target::Out(0)));
+        assert_eq!(d.hit((60.0, 13.0), view), None);
+        assert_eq!(d.target_point(Target::Out(0)), p(110.0, 20.0));
+        // Short, so that both are within reach.
+        d.anchors[0].out_handle = Some(p(18.0, 20.0));
+        assert_eq!(d.hit((13.0, 20.0), view), Some(Target::Anchor(0)));
+        assert_eq!(d.hit((15.0, 20.0), view), Some(Target::Out(0)));
     }
     #[test]
     fn commit_and_edit_are_single_undo_steps_and_morphs_keep_bounds() {

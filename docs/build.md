@@ -23,7 +23,8 @@ cargo doc --workspace --no-deps --locked
 ```
 
 `Cargo.lock` and `rust-toolchain.toml` are checked in and every command uses
-`--locked`. There is no installer or file association yet; previews are zip files.
+`--locked`. There is no installer yet, and Windows has to be told once to open `.dsg` files with
+`designer.exe`; previews are zip files.
 
 ## Running the application shell
 
@@ -67,7 +68,7 @@ Launch options set the initial state, mainly for screenshots:
 | `--panel NAME` | `layers`, `canvas` or `inspector`; used below 840 logical pixels of width. |
 | `--timeline` | Start in the animate mode, as `--screen animate`. |
 | `--light` | Start with the light theme. |
-| `--open FILE.dsg` | Open a local document instead of the sample. |
+| `FILE.dsg` or `--open FILE.dsg` | Open a local document instead of the sample. |
 
 Keyboard: Tab and Shift+Tab move focus, Enter or Space activates the focused
 control. Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+O opens, Ctrl+Z undoes,
@@ -80,7 +81,8 @@ Left/Right moves between the top-level sections.
 In the timeline, select a layer and property, seek to a time, then add or
 adjust a keyframe. The curve button cycles through constant, linear, ease-in,
 ease-out, and ease-in-out presets; the adjacent graph shows the curve, and its
-handles and numeric fields edit it. Playback loops for the page duration. What is changed on the
+handles and numeric fields edit it. Playback loops for the page duration. Space plays and stops it
+wherever the focus is; Enter presses the focused button. What is changed on the
 canvas gets a key if it is animated, and changes the design if it is not. Nested sequences can be added at the current playhead
 and selected from the timeline. A child sequence uses an offset and duration
 relative to its parent, plays once, then holds its last values. The

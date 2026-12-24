@@ -1082,7 +1082,7 @@ impl Shell {
                             .min_h_0()
                             .overflow_y_scroll()
                             .child(rows)
-                            .when(!wide && !self.panels().holds(PanelKind::Curves), |this| {
+                            .when(!wide && self.curves_beside(), |this| {
                                 this.child(
                                     div()
                                         .flex()
@@ -1098,7 +1098,7 @@ impl Shell {
         panel
             .child(tracks)
             // It has its own panel, that may be open.
-            .when(wide && !self.panels().holds(PanelKind::Curves), |this| {
+            .when(wide && self.curves_beside(), |this| {
                 this.child(
                     self.curve_column(page, palette, cx)
                         .h_full()
@@ -1495,19 +1495,21 @@ impl Shell {
         }
     }
 
-    /// The curve towards the next key.
     /// The curve at the right of the tracks.
     fn curve_column(&self, page: &Page, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        self.curve_parts(page, palette, cx)
+        let tab = self.tab(PanelKind::Curves, true, palette, cx);
+        self.curve_parts(Some(tab), page, palette, cx)
             .w(px(CURVE_WIDTH))
             .px(px(metrics::SPACE_M + metrics::SPACE_XS))
             .py(px(metrics::SPACE_S))
             .bg(rgb(palette.panel))
     }
 
-    /// The curve of the key, to see it and change it.
+    /// The curve of the key, to see it and change it, under a tab that takes
+    /// it out when it has no panel.
     pub(super) fn curve_parts(
         &self,
+        tab: Option<AnyElement>,
         page: &Page,
         palette: &Palette,
         cx: &mut Context<Self>,
@@ -1530,11 +1532,12 @@ impl Shell {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .child(
+                    .child(tab.unwrap_or_else(|| {
                         muted(strings::curve(), palette)
                             .text_size(px(metrics::TEXT_S))
-                            .font_weight(designer_ui::FontWeight::SEMIBOLD),
-                    )
+                            .font_weight(designer_ui::FontWeight::SEMIBOLD)
+                            .into_any_element()
+                    }))
                     .child(if editable {
                         control("key-easing", palette, false)
                             .bg(rgb(palette.well))

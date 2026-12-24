@@ -486,7 +486,7 @@ impl Shell {
             }))
     }
 
-    fn tab(
+    pub(super) fn tab(
         &self,
         kind: PanelKind,
         shown: bool,
@@ -1178,6 +1178,7 @@ impl Shell {
             self.panels_mut().edge_mut(side).size = Some(size.round());
         }
         self.pieces.unsaved = true;
+        self.settle_zoom();
     }
 
     /// The size of the side being resized, by the pointer.
@@ -1381,12 +1382,13 @@ impl Shell {
         } else {
             strings::panel_close()
         };
-        vec![
-            places,
-            joins,
-            sizes,
-            vec![(Icon::Close, close.into(), TabMove::Close)],
-        ]
+        let mut groups = vec![places, joins, sizes];
+        // Beside the timeline the curves are at home.
+        if kind != PanelKind::Curves || own.holds(kind) {
+            groups.push(vec![(Icon::Close, close.into(), TabMove::Close)]);
+        }
+        groups.retain(|group| !group.is_empty());
+        groups
     }
 
     fn move_tab(&mut self, kind: PanelKind, to: TabMove, cx: &mut Context<Self>) {

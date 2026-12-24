@@ -8,7 +8,8 @@ pub(super) struct Editing {
     node: NodeId,
     draft: Draft,
     selected: Option<usize>,
-    drag: Option<(Target, Draft)>,
+    /// What is moved, how all was, and from where in it the pointer has it.
+    drag: Option<(Target, Draft, (f64, f64))>,
     /// Where the layer was: the points are as if it were straight.
     place: Placement,
 }
@@ -157,7 +158,9 @@ impl Shell {
                 edit.selected = Some(match target {
                     Target::Anchor(i) | Target::In(i) | Target::Out(i) => i,
                 });
-                edit.drag = Some((target, edit.draft.clone()));
+                let at = edit.draft.target_point(target);
+                let grab = (at.x - own.0, at.y - own.1);
+                edit.drag = Some((target, edit.draft.clone(), grab));
                 self.redraw(cx);
                 return true;
             }
@@ -202,11 +205,12 @@ impl Shell {
         let Some(edit) = &mut self.path_edit else {
             return false;
         };
-        let Some((target, original)) = &edit.drag else {
+        let Some((target, original, grab)) = &edit.drag else {
             return false;
         };
         edit.draft = original.clone();
         let (x, y) = edit.place.turn().undo().apply(point);
+        let (x, y) = (x + grab.0, y + grab.1);
         edit.draft.move_target(*target, PathPoint { x, y });
         if crate::path_edit::has_morph(&page, edit.node) {
             edit.draft.clamp(edit.place.area);
@@ -233,7 +237,7 @@ impl Shell {
         let Some(edit) = &mut self.path_edit else {
             return false;
         };
-        let Some((_, original)) = edit.drag.take() else {
+        let Some((_, original, _)) = edit.drag.take() else {
             return false;
         };
         let (selected, node, place) = (edit.selected, edit.node, edit.place);

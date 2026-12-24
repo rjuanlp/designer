@@ -259,6 +259,10 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
                         .map_err(|_| format!("--select needs a node id, got {text}"))?,
                 );
             }
+            // The system gives a file it was asked to open as it is.
+            other if !other.starts_with('-') && options.open.is_none() => {
+                options.open = Some(other.into());
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -357,6 +361,7 @@ mod app {
                     KeyBinding::new("ctrl-shift-tab", shell::PreviousProject, context),
                     KeyBinding::new("ctrl-w", shell::CloseProject, context),
                     KeyBinding::new("ctrl-f4", shell::CloseProject, context),
+                    KeyBinding::new("space", shell::PlayAnimation, context),
                     KeyBinding::new("delete", DeleteSelection, context),
                     KeyBinding::new("backspace", DeleteSelection, context),
                     KeyBinding::new("escape", Cancel, context),
@@ -385,6 +390,7 @@ mod app {
                 ]);
                 cx.bind_keys(
                     [
+                        "space",
                         "delete",
                         "backspace",
                         "escape",
@@ -487,6 +493,16 @@ mod tests {
 
     fn parse(arguments: &[&str]) -> Result<LaunchOptions, String> {
         parse_options(arguments.iter().map(|argument| argument.to_string()))
+    }
+
+    #[test]
+    fn a_file_given_as_it_is_is_opened() {
+        let parse = |given: &[&str]| parse_options(given.iter().map(|text| text.to_string()));
+        let path = r"C:\My designs\a.dsg";
+        assert_eq!(parse(&[path]), parse(&["--open", path]));
+        assert!(parse(&[path]).unwrap().can_join());
+        assert!(parse(&["--nothing"]).is_err());
+        assert!(parse(&[path, "b.dsg"]).is_err());
     }
 
     #[test]

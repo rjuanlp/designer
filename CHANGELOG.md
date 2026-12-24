@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Opening a `.dsg` file from Windows works once it is told to use `designer.exe`. Before, the
+  program left without a word.
+- Drag the curves out from beside the timeline by their tab.
+- Space plays and stops the animation wherever the focus is. Enter presses the focused button.
+- The points of a path are picked from 10 pixels away, and the blue line of a handle moves it.
+- Panels and the tool bar step aside for the zoom. It does so for the ones that keep their
+  place, also when they grow.
 - Animate without leaving the moment you see: choose and move layers on the canvas at any
   time. What has keys gets a key there; what has none changes in the design. The button to
   edit the base is gone, as it is not needed.
