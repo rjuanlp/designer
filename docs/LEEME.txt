@@ -22,8 +22,14 @@ Qué probar:
 - Crea, renombra (doble clic) y borra páginas.
 - Selecciona un marco, activa auto layout y añade capas.
 - Crea un componente e inserta copias desde "Componentes y estilos".
-- En Prototipar, crea un estado al pulsar una capa y pruébalo.
-- Arrastra los bordes de los paneles para cambiar su tamaño.
+- En Prototipar, crea un estado al pasar por una capa y cambia otra en él.
+  Vuelve a Inicial y pasa el ratón por la primera.
+- En Animar, mueve la barrita, cambia una capa con claves y pulsa Espacio.
+- Gira una capa desde fuera de una esquina.
+- Exporta una página a PNG, SVG o PDF con Ctrl+Mayús+E.
+- Mueve un panel por su pestaña, júntalo con otro y guarda la disposición.
+- Prueba las disposiciones A mano, Despejado y Foco.
+- Abre varios proyectos en pestañas y varias ventanas.
 
 Si algo falla, cuenta qué hiciste justo antes, qué esperabas y qué tarjeta
 gráfica tienes: https://github.com/rjuanlp/designer/issues

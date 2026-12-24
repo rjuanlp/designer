@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-preview.5 — 2026-12-24
+
 - Opening a `.dsg` file from Windows works once it is told to use `designer.exe`. Before, the
   program left without a word.
 - Drag the curves out from beside the timeline by their tab.
@@ -101,6 +103,14 @@
   out blank. There is still a limit, about half as far again.
 - Fix gradients whose first color is not at the start, or with transparent colors:
   they now look as in Figma and in an SVG.
+- Export an animation to MP4 (Windows only), GIF, APNG or single PNG frames.
+- Three interfaces: at hand, clear, with everything floating over the canvas, and focus,
+  one piece at a time. A quick wheel with the actions you choose, and a bar beside the
+  selection with what it needs most.
+- Panels for each mode, that open only when wanted. Gradients and animation presets can be
+  saved in the document.
+- Eight more color themes, eighteen in all, and a button that keeps proportions.
+- If the application closes because of an error, it keeps a report of what happened.
 - Several windows, each a workspace: its projects, their order and its size come
   back on their own. `Ctrl+Shift+N` opens one, the menu of a tab moves the
   project to another with its undo history, and the documents window lists them

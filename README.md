@@ -34,8 +34,8 @@ What works today:
   library.
 - **Animation:** a keyframe timeline with editable curves, path morphing
   between matching shapes, and nested sequences.
-- **Interaction:** hover and click states with animated transitions, played in
-  the preview.
+- **Interaction:** hover and click states with animated transitions, live on
+  the canvas.
 - **Files:** save, open, recovery after an unexpected exit, and import of
   Figma `.fig` files, or structured JSON, with a report of what was lost.
 - **Export:** PNG and SVG of a page or a layer; PDF with a sheet for each frame, in
