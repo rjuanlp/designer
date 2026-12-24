@@ -1909,3 +1909,9 @@ clear, and Paste of the menu of the canvas. Ctrl+V uses the same place, but the 
 cannot keep the pointer over a window that is out of the screen, so that was not seen.
 
 - `scripts/verify.ps1`: exit 0, 574 passed, 0 failed, 17 ignored (the renderer did not change).
+
+The owner said that clear was still wrong. There the properties, that are shown while a panel is
+carried, left when it was let go with nothing selected, and the guide was as tall as what is
+carried and not as the panel. Both corrected and tried in the real program with the same steps.
+
+- `scripts/verify.ps1`: exit 0, 574 passed, 0 failed, 17 ignored.

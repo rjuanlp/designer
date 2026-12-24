@@ -19,6 +19,8 @@
   the zoom goes to where the layer is at that moment of the animation.
 - In focus, the list of panels and the panels open over the timeline and not behind it. The
   curves can be let go there without being lost.
+- In the clear interface the properties stay when a panel is let go, and the guide shows the
+  whole place where a panel will be.
 - The panel of the curves no longer has a gap in it, nor goes over the timeline.
 - MCP: `set_paint_keyframe`, `remove_paint_keyframe` and `set_route`. Files are written with
   schema 13.

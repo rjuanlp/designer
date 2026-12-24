@@ -325,7 +325,6 @@ pub(super) struct PieceDrag {
     whole: bool,
     /// From its corner to the pointer.
     grab: (f32, f32),
-    size: (f32, f32),
     start: Point<Pixels>,
     pub at: Point<Pixels>,
     pub moved: bool,
@@ -990,7 +989,6 @@ impl Shell {
             kind,
             whole,
             grab: (grab.0.min(size.0 - 16.0), grab.1),
-            size,
             start: event.position,
             at: event.position,
             moved: false,
@@ -1023,6 +1021,9 @@ impl Shell {
             return;
         };
         let landing = self.piece_landing(&drag).filter(|_| drag.moved);
+        // The clear canvas shows the properties while something is carried:
+        // they stay, instead of leaving just when it is let go.
+        self.page_card |= drag.moved && self.interface == Interface::Clear;
         self.pieces.drag = None;
         cx.notify();
         if !drag.moved {
@@ -1132,7 +1133,8 @@ impl Shell {
         }
         let (at, canvas) = self.carried_corner(drag)?;
         let others = self.canvas_taken(Some(drag.kind));
-        let (x, y) = settle(at, drag.size, &others, canvas);
+        // With all its height, although only the start of it is carried.
+        let (x, y) = settle(at, self.stack_size(&drag.stack), &others, canvas);
         Some(Landing::Float(x, y))
     }
 
@@ -1218,13 +1220,14 @@ impl Shell {
             && let Some((at, _)) = self.carried_corner(drag)
             && ((at.0 - x).abs() > 0.5 || (at.1 - y).abs() > 0.5)
         {
+            let size = self.stack_size(&drag.stack);
             views.push(
                 div()
                     .absolute()
                     .left(px(x))
                     .top(px(y))
-                    .w(px(drag.size.0))
-                    .h(px(drag.size.1))
+                    .w(px(size.0))
+                    .h(px(size.1))
                     .rounded(px(metrics::RADIUS_L))
                     .border_2()
                     .border_color(rgb(palette.accent))
