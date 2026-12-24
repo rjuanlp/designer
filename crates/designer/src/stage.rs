@@ -6,54 +6,80 @@
 //! design itself.
 
 use designer_core::{
-    Animation, NodeId, Operation, Page, Property, PrototypeStateId, Sequence, SequenceId,
+    Animation, NodeId, Operation, Page, PaintValue, Property, PrototypeStateId, Sequence,
+    SequenceId,
 };
 
-/// Where the track seen for a property at a moment is: in a sequence, or in
+use crate::timeline::Channel;
+
+/// Where the track seen for a channel at a moment is: in a sequence, or in
 /// the page itself. The sequence being edited goes first.
 pub(crate) fn track_owner(
     animation: &Animation,
     active: Option<SequenceId>,
     time_ms: u32,
     node: NodeId,
-    property: Property,
+    channel: Channel,
 ) -> Option<Option<SequenceId>> {
     /// The last one that applies is the one seen.
     fn last(
         sequences: &[Sequence],
         time_ms: u32,
-        node: NodeId,
-        property: Property,
+        has: &impl Fn(Option<SequenceId>) -> bool,
     ) -> Option<SequenceId> {
         sequences.iter().rev().find_map(|sequence| {
             let local = time_ms.checked_sub(sequence.offset_ms)?;
             let local = local.min(sequence.duration_ms);
-            last(&sequence.children, local, node, property).or_else(|| {
-                let track = sequence.track(node, property)?;
-                (!track.keys.is_empty()).then_some(sequence.id)
-            })
+            last(&sequence.children, local, has)
+                .or_else(|| has(Some(sequence.id)).then_some(sequence.id))
         })
     }
-    let own = active
-        .and_then(|id| animation.sequence(id))
-        .and_then(|sequence| sequence.track(node, property))
-        .is_some_and(|track| !track.keys.is_empty());
-    if own {
+    let has =
+        |sequence| (channel.keys(animation, sequence, node)).is_some_and(|keys| !keys.is_empty());
+    if active.is_some() && has(active) {
         return Some(active);
     }
-    let whole = animation
-        .track(node, property)
-        .is_some_and(|track| !track.keys.is_empty());
-    last(&animation.sequences, time_ms, node, property)
+    last(&animation.sequences, time_ms, &has)
         .map(Some)
-        .or(whole.then_some(None))
+        .or(has(None).then_some(None))
 }
 
 /// Whether anything of a page changes with time.
 pub(crate) fn moves(animation: &Animation) -> bool {
     !(animation.tracks.is_empty()
         && animation.morph_tracks.is_empty()
+        && animation.paint_tracks.is_empty()
         && animation.sequences.is_empty())
+}
+
+/// How much a layer is turned at a moment to face its route, on top of its
+/// own turn.
+pub(crate) fn facing(page: &Page, time_ms: u32, node: NodeId) -> f64 {
+    fn look_away(sequences: &mut [Sequence], node: NodeId) -> bool {
+        sequences.iter_mut().fold(false, |any, sequence| {
+            let own = still(&mut sequence.routes, node);
+            look_away(&mut sequence.children, node) || own || any
+        })
+    }
+    fn still(routes: &mut [designer_core::Route], node: NodeId) -> bool {
+        let mut own = routes
+            .iter_mut()
+            .filter(|route| route.node == node && route.faces);
+        own.next()
+            .is_some_and(|route| std::mem::take(&mut route.faces))
+    }
+    let mut plain = page.clone();
+    let animation = &mut plain.animation;
+    let faces = still(&mut animation.routes, node);
+    if !(look_away(&mut animation.sequences, node) || faces) {
+        return 0.0;
+    }
+    let turn = |page: &Page| {
+        page.at_time(time_ms)
+            .node(node)
+            .map_or(0.0, |own| own.rotation)
+    };
+    turn(page) - turn(&plain)
 }
 
 /// Turn the operations of a gesture on `shown`, a moment of `page`, into keys
@@ -62,11 +88,31 @@ pub(crate) fn at_moment(
     page: &Page,
     shown: &Page,
     operations: Vec<Operation>,
-    animated: impl Fn(NodeId, Property) -> bool,
+    animated: impl Fn(NodeId, Channel) -> bool,
     key: impl Fn(NodeId, Property, f64) -> Option<Operation>,
+    paint_key: impl Fn(NodeId, PaintValue) -> Option<Operation>,
+    facing: impl Fn(NodeId) -> f64,
 ) -> Vec<Operation> {
     let mut kept = Vec::new();
     for mut operation in operations {
+        if let Some((node, value)) = painted(&operation)
+            && animated(node, Channel::Paint(value.part()))
+        {
+            let seen = shown
+                .node(node)
+                .map(|seen| PaintValue::of(seen, value.part()));
+            if seen.as_ref() != Some(&value) {
+                kept.extend(paint_key(node, value));
+            }
+            continue;
+        }
+        // Its own turn is without the one its route gives it.
+        let mut own = None;
+        if let Operation::SetRotation { node, rotation, .. } = &mut operation {
+            let route = facing(*node);
+            *rotation -= route;
+            own = shown.node(*node).map(|seen| seen.rotation - route);
+        }
         let (node, values): (_, Vec<(Property, &mut f64)>) = match &mut operation {
             Operation::SetBounds { node, bounds, .. } => (
                 *node,
@@ -83,6 +129,11 @@ pub(crate) fn at_moment(
             Operation::SetOpacity { node, opacity, .. } => {
                 (*node, vec![(Property::Opacity, opacity)])
             }
+            Operation::SetCornerRadius {
+                node,
+                corner_radius,
+                ..
+            } => (*node, vec![(Property::Radius, corner_radius)]),
             _ => {
                 kept.push(operation);
                 continue;
@@ -93,10 +144,17 @@ pub(crate) fn at_moment(
             continue;
         };
         let mut still = false;
+        // A place that moves in both directions gets its two keys, as the
+        // route goes through places.
+        let across = [Property::X, Property::Y];
+        let whole = matches!(operation_moves(&values, seen), Some(true))
+            && (across.iter()).all(|own| animated(node, Channel::Property(*own)));
         for (property, value) in values {
             let base = crate::timeline::value(base, property);
-            if animated(node, property) {
-                if *value != crate::timeline::value(seen, property) {
+            let seen = own.unwrap_or_else(|| crate::timeline::value(seen, property));
+            if animated(node, Channel::Property(property)) {
+                let place = whole && across.contains(&property);
+                if place || *value != seen {
                     kept.extend(key(node, property, *value));
                 }
                 *value = base;
@@ -108,6 +166,38 @@ pub(crate) fn at_moment(
         }
     }
     kept
+}
+
+/// Whether some of these values takes the layer to another place. Nothing if
+/// none is of its place.
+fn operation_moves(values: &[(Property, &mut f64)], seen: &designer_core::Node) -> Option<bool> {
+    (values.iter())
+        .filter(|(property, _)| matches!(property, Property::X | Property::Y))
+        .map(|(property, value)| **value != crate::timeline::value(seen, *property))
+        .reduce(|a, b| a || b)
+}
+
+/// The part of the look an operation gives a layer, as it would end.
+fn painted(operation: &Operation) -> Option<(NodeId, PaintValue)> {
+    Some(match operation {
+        Operation::SetFill { node, fill, .. } => {
+            let (color, gradient) = (*fill, None);
+            (*node, PaintValue::Fill { color, gradient })
+        }
+        Operation::SetGradient { node, gradient, .. } => {
+            let color = Some(gradient.first_color());
+            let gradient = Some(gradient.clone());
+            (*node, PaintValue::Fill { color, gradient })
+        }
+        Operation::SetStroke { node, stroke, .. } => {
+            (*node, PaintValue::Stroke { stroke: *stroke })
+        }
+        Operation::SetEffects { node, effects, .. } => {
+            let effects = effects.clone();
+            (*node, PaintValue::Effects { effects })
+        }
+        _ => return None,
+    })
 }
 
 /// Turn the operations of a gesture on a state of the prototype into one that
@@ -127,6 +217,10 @@ pub(crate) fn in_state(
                 | Operation::SetRotation { .. }
                 | Operation::SetOpacity { .. }
                 | Operation::SetFill { .. }
+                | Operation::SetGradient { .. }
+                | Operation::SetStroke { .. }
+                | Operation::SetEffects { .. }
+                | Operation::SetCornerRadius { .. }
                 | Operation::SetVisible { .. }
         );
         if !belongs {
@@ -175,7 +269,7 @@ mod tests {
         let seen = shown.node(id).unwrap().bounds;
         assert_eq!(seen.x, 50.0);
         let animated =
-            |node, property| track_owner(&page.animation, None, 500, node, property).is_some();
+            |node, channel| track_owner(&page.animation, None, 500, node, channel).is_some();
         let write = |_, _, value| Some(key(500, value));
         let kept = at_moment(
             page,
@@ -183,6 +277,8 @@ mod tests {
             moved(page, id, seen.translated(10.0, 5.0)),
             animated,
             write,
+            |_, _| None,
+            |_| 0.0,
         );
         let base = page.node(id).unwrap().bounds;
         assert_eq!(
@@ -193,7 +289,18 @@ mod tests {
             ]
         );
         // What stays where it was seen leaves no key.
-        assert!(at_moment(page, &shown, moved(page, id, seen), animated, write).is_empty());
+        assert!(
+            at_moment(
+                page,
+                &shown,
+                moved(page, id, seen),
+                animated,
+                write,
+                |_, _| None,
+                |_| 0.0
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -216,6 +323,8 @@ mod tests {
             duration_ms: 400,
             tracks,
             morph_tracks: Vec::new(),
+            paint_tracks: Vec::new(),
+            routes: Vec::new(),
             children,
         };
         let inner = sequence(2, 100, vec![track()], Vec::new());
@@ -224,12 +333,23 @@ mod tests {
             sequences: vec![sequence(1, 500, Vec::new(), vec![inner])],
             ..Animation::default()
         };
-        let owner = |active, time| track_owner(&animation, active, time, node, Property::X);
+        let owner = |active, time| {
+            track_owner(
+                &animation,
+                active,
+                time,
+                node,
+                Channel::Property(Property::X),
+            )
+        };
         // Before the nested one starts, the page's own is seen.
         assert_eq!(owner(Some(SequenceId(1)), 599), Some(None));
         assert_eq!(owner(Some(SequenceId(1)), 600), Some(Some(SequenceId(2))));
         assert_eq!(owner(None, 600), Some(Some(SequenceId(2))));
-        assert_eq!(track_owner(&animation, None, 600, node, Property::Y), None);
+        assert_eq!(
+            track_owner(&animation, None, 600, node, Channel::Property(Property::Y)),
+            None
+        );
     }
 
     #[test]
@@ -252,5 +372,130 @@ mod tests {
         assert_eq!(changes.len(), 2);
         assert!(changes.iter().all(|change| change.bounds == Some(to)));
         assert!(prototype.state(INITIAL_STATE).unwrap().overrides.is_empty());
+    }
+
+    #[test]
+    fn the_look_goes_to_a_key_or_to_the_state() {
+        use designer_core::{Color, Effect, EffectKind, PaintPart, Stroke};
+        let document = sample_document();
+        let page = &document.pages[0];
+        let id = page.nodes[0].id;
+        let color = Color::rgb(1, 2, 3);
+        let stroke = Some(Stroke {
+            color,
+            ..crate::inspector::DEFAULT_STROKE
+        });
+        let effects = vec![Effect::new(EffectKind::DropShadow)];
+        let look = vec![
+            Operation::SetFill {
+                page: page.id,
+                node: id,
+                fill: Some(color),
+            },
+            Operation::SetStroke {
+                page: page.id,
+                node: id,
+                stroke,
+            },
+            Operation::SetEffects {
+                page: page.id,
+                node: id,
+                effects: effects.clone(),
+            },
+        ];
+        // Only the fill has keys: the others change the design.
+        let animated = |_, channel| channel == Channel::Paint(PaintPart::Fill);
+        let key = |node, value| {
+            Some(Operation::SetPaintKeyframe {
+                page: page.id,
+                sequence: None,
+                node,
+                time_ms: 300,
+                value,
+                easing: Easing::Linear,
+            })
+        };
+        let kept = at_moment(
+            page,
+            page,
+            look.clone(),
+            animated,
+            |_, _, _| None,
+            key,
+            |_| 0.0,
+        );
+        let value = PaintValue::Fill {
+            color: Some(color),
+            gradient: None,
+        };
+        assert_eq!(kept[0], key(id, value).unwrap());
+        assert_eq!(kept[1..], look[1..]);
+        // In a state everything belongs to it, and the design stays.
+        let mut document = document.clone();
+        let state = PrototypeStateId(7);
+        document.pages[0].prototype.states.push(PrototypeState {
+            id: state,
+            name: "Encima".into(),
+            overrides: Vec::new(),
+        });
+        let changes = in_state(&document.pages[0], state, look);
+        let after = document.transact(&changes).unwrap().0;
+        let shown = after.pages[0].in_prototype_state(state).unwrap();
+        let seen = shown.node(id).unwrap();
+        assert_eq!((seen.fill, seen.stroke), (Some(color), stroke));
+        assert_eq!(seen.effects, effects);
+        assert_eq!(after.pages[0].nodes, document.pages[0].nodes);
+    }
+
+    #[test]
+    fn the_turn_of_a_route_is_not_given_to_the_layer() {
+        use designer_core::Route;
+        let mut document = sample_document();
+        document.pages[0].animation = Animation::default();
+        let (page, node) = (document.pages[0].id, document.pages[0].nodes[0].id);
+        let key = |property, time_ms, value| Operation::SetKeyframe {
+            page,
+            node,
+            property,
+            time_ms,
+            value,
+            easing: Easing::Linear,
+        };
+        let turn = |rotation| Operation::SetRotation {
+            page,
+            node,
+            rotation,
+        };
+        let operations = [
+            key(Property::X, 0, 0.0),
+            key(Property::Y, 0, 0.0),
+            key(Property::X, 1000, 100.0),
+            key(Property::Y, 1000, 100.0),
+            turn(10.0),
+        ];
+        let mut document = document.transact(&operations).unwrap().0;
+        assert_eq!(facing(&document.pages[0], 500, node), 0.0);
+        document.pages[0].animation.routes.push(Route {
+            node,
+            bends: Vec::new(),
+            faces: true,
+        });
+        let page = &document.pages[0];
+        assert!((facing(page, 500, node) - 45.0).abs() < 1.0e-9);
+        let shown = page.at_time(500);
+        assert!((shown.node(node).unwrap().rotation - 55.0).abs() < 1.0e-9);
+        let kept = at_moment(
+            page,
+            &shown,
+            vec![turn(65.0)],
+            |_, _| false,
+            |_, _, _| None,
+            |_, _| None,
+            |node| facing(page, 500, node),
+        );
+        let [Operation::SetRotation { rotation, .. }] = kept[..] else {
+            panic!("{kept:?}");
+        };
+        assert!((rotation - 20.0).abs() < 1.0e-9);
     }
 }

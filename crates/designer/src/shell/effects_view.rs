@@ -1,9 +1,11 @@
 //! The inspector section with the shadows and blurs of the selection.
 use super::inspector_view::{Target, paint_swatch};
 use super::pieces::Section;
+use super::prototype_view::StateChange;
 use super::*;
 use crate::inspector;
 use crate::text_field::view::FieldView;
+use crate::timeline::Channel;
 use designer_core::{Effect, EffectKind, MAX_EFFECTS};
 use designer_engine::preferences::PanelKind;
 
@@ -150,13 +152,8 @@ pub(super) fn at(
 }
 
 impl Shell {
-    fn shows_effects(&self) -> bool {
-        self.screen.edits() && self.edit_state().is_none()
-    }
-
     fn effect(&self, id: NodeId, index: usize) -> Option<Effect> {
-        let node = self.current_page()?.node(id)?;
-        node.effects.get(index).copied()
+        self.effective_node(id)?.effects.get(index).copied()
     }
 
     /// The number of an effect in every layer that has one of its kind there.
@@ -194,10 +191,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let nodes = self.edited_with(id);
-        let Some(page) = self.current_page() else {
+        let Some(page) = self.staged() else {
             return;
         };
-        let operations = operations(page, &nodes, change);
+        let operations = self.kept(operations(&page, &nodes, change));
         self.apply_edit(&operations, cx);
     }
 
@@ -230,9 +227,9 @@ impl Shell {
     pub(super) fn sync_effect_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let node = self
             .selection
-            .filter(|_| self.shows_effects())
-            .and_then(|id| self.current_page()?.node(id))
+            .and_then(|id| self.effective_node(id))
             .filter(|node| !node.locked);
+        let node = node.as_ref();
         let id = node.map(|node| node.id);
         let shape = node.map(|node| node.kind.clone());
         let effects = node.map(|node| node.effects.clone()).unwrap_or_default();
@@ -293,9 +290,6 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<Section> {
-        if !self.shows_effects() {
-            return None;
-        }
         let id = node.id;
         let add = command(
             "add-effect",
@@ -324,9 +318,67 @@ impl Shell {
         Some(Section {
             kind: PanelKind::Effects,
             title: strings::effects().into(),
-            action: Some(add),
+            action: Some(self.effects_action(node, add, palette, cx)),
             rows,
         })
+    }
+
+    /// What goes beside the title: the key of the effects at this moment, or
+    /// what a state changes undone, and the button that adds one.
+    fn effects_action(
+        &self,
+        node: &Node,
+        add: AnyElement,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = node.id;
+        let channel = Channel::Paint(designer_core::PaintPart::Effects);
+        let button = |id: &'static str, icon: Icon, color: u32, label: &'static str| {
+            div()
+                .id(id)
+                .flex_none()
+                .size(px(metrics::ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(metrics::RADIUS_FIELD))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(palette.hover)))
+                .tooltip(tooltip(label, palette))
+                .child(icon_image(icon, color).size(px(metrics::ICON_SMALL)))
+        };
+        let more = if self.showing_moment() && !node.locked {
+            let (animated, here) = self.key_state(id, channel);
+            let icon = if here { Icon::KeyFull } else { Icon::KeyEmpty };
+            let color = if animated {
+                palette.accent
+            } else {
+                palette.text_muted
+            };
+            let key = button("effects-key", icon, color, strings::toggle_key());
+            Some(key.on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_key(id, channel, cx);
+            })))
+        } else if self
+            .state_change(id)
+            .is_some_and(|own| own.effects.is_some())
+        {
+            let label = strings::reset_override();
+            let undo = button("effects-reset", Icon::Reset, palette.accent, label);
+            Some(undo.on_click(cx.listener(move |this, _, _, cx| {
+                this.remove_change(id, StateChange::Effects, cx);
+            })))
+        } else {
+            None
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .children(more)
+            .child(add)
+            .into_any_element()
     }
 
     fn effect_row(
@@ -505,7 +557,7 @@ impl Shell {
 
     /// The color of an effect of the first of some layers.
     pub(super) fn effect_color(&self, target: &Target, index: usize) -> Option<Color> {
-        if target.page != self.page || !self.shows_effects() {
+        if target.page != self.page {
             return None;
         }
         let effect = self.effect(*target.nodes.first()?, index)?;

@@ -4,6 +4,20 @@
 
 ## 0.1.0-preview.5 — 2026-12-24
 
+- Fills, gradients, strokes, corners, shadows and blurs have keys: each one changes with time
+  like the position does. The diamond beside each property puts its key, and with keys any
+  change goes to the moment you see.
+- A layer can follow a route. With keys of X and Y, its way is drawn on the canvas: drag the
+  point in the middle of a line to bend it, its handles to shape it and its places to move
+  them. The layer can turn to where it goes.
+- A state of a prototype can also change the gradient, the stroke, the corners and the
+  effects, and the change is gradual.
+- Paste pictures: a screenshot, an image of the browser, or PNG and JPEG files copied in
+  Windows. They go in the middle of what you see, or in the chosen frame.
+- In focus, the note of a layer no longer jumps from side to side while the zoom moves, and
+  the zoom goes to where the layer is at that moment of the animation.
+- MCP: `set_paint_keyframe`, `remove_paint_keyframe` and `set_route`. Files are written with
+  schema 13.
 - Opening a `.dsg` file from Windows works once it is told to use `designer.exe`. Before, the
   program left without a word.
 - In focus, the prototype says which state is seen, opens their list and goes back to the

@@ -4,6 +4,7 @@
 use super::clear_view::card;
 use super::pieces::Area;
 use super::*;
+use crate::timeline::Channel;
 use crate::{layers, motion};
 use designer_core::{Animation, Sequence};
 use designer_engine::preferences::{Dock, Interface, PanelKind};
@@ -27,6 +28,9 @@ const NOTE: (f32, f32) = (132.0, 44.0);
 const NOTE_GAP: f32 = 14.0;
 /// Distance from the piece to its notes.
 const AWAY: f32 = 52.0;
+/// How far from the middle of the piece, as a part of its width, something is
+/// still in the middle. The numbers of the zoom are not exact.
+const IN_THE_MIDDLE: f64 = 0.001;
 /// Most notes at each side.
 const NOTES: usize = 3;
 /// Size of the miniature of a sibling, and of its tile.
@@ -73,23 +77,25 @@ struct Note {
 
 /// Where the notes go: for each one its corner and whether it is at the
 /// right. `points` are what they are about and `limits` are where something
-/// else ends at the left and begins at the right.
+/// else ends at the left and begins at the right. The sides and the order are
+/// chosen by `parts`, where the points are inside the piece from 0 to 1: they
+/// do not change with the zoom, so no note jumps while it moves.
 fn arrange(
     points: &[(f32, f32)],
+    parts: &[(f64, f64)],
     piece: ((f32, f32), (f32, f32)),
     limits: (f32, f32),
 ) -> Vec<Option<((f32, f32), bool)>> {
     let ((left, top), (width, height)) = piece;
-    let center = left + width / 2.0;
     let mut sides: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
     let mut order: Vec<usize> = (0..points.len()).collect();
     // Those further from the middle choose first.
     order.sort_by(|a, b| {
-        let far = |index: usize| (points[index].0 - center).abs();
+        let far = |index: usize| (parts[index].0 - 0.5).abs();
         far(*b).total_cmp(&far(*a))
     });
     for index in order {
-        let side = usize::from(points[index].0 >= center);
+        let side = usize::from(parts[index].0 >= 0.5 - IN_THE_MIDDLE);
         if let Some(side) = [side, 1 - side]
             .into_iter()
             .find(|side| sides[*side].len() < NOTES)
@@ -99,7 +105,7 @@ fn arrange(
     }
     let mut places = vec![None; points.len()];
     for (side, mut notes) in sides.into_iter().enumerate() {
-        notes.sort_by(|a, b| points[*a].1.total_cmp(&points[*b].1));
+        notes.sort_by(|a, b| parts[*a].1.total_cmp(&parts[*b].1));
         let x = if side == 0 {
             // Never on the piece, even if something covers a part of it.
             (left - AWAY - NOTE.0)
@@ -127,38 +133,24 @@ fn arrange(
 /// When a node moves, from its first key to its last one, with the clock of
 /// the page.
 fn moves(animation: &Animation, node: NodeId) -> Option<(u32, u32)> {
-    fn join(range: &mut Option<(u32, u32)>, keys: impl Iterator<Item = u32>) {
-        for time in keys {
-            let (from, to) = range.unwrap_or((time, time));
-            *range = Some((from.min(time), to.max(time)));
-        }
-    }
-    fn walk(sequences: &[Sequence], node: NodeId, start: u32, range: &mut Option<(u32, u32)>) {
+    fn walk(sequences: &[Sequence], start: u32, own: &mut Vec<(Option<SequenceId>, u32)>) {
         for sequence in sequences {
             let start = start + sequence.offset_ms;
-            let own = sequence.tracks.iter().filter(|track| track.node == node);
-            join(
-                range,
-                own.flat_map(|t| &t.keys).map(|key| start + key.time_ms),
-            );
-            let shapes = (sequence.morph_tracks.iter()).filter(|track| track.node == node);
-            join(
-                range,
-                shapes.flat_map(|t| &t.keys).map(|key| start + key.time_ms),
-            );
-            walk(&sequence.children, node, start, range);
+            own.push((Some(sequence.id), start));
+            walk(&sequence.children, start, own);
         }
     }
-    let mut range = None;
-    let own = animation.tracks.iter().filter(|track| track.node == node);
-    join(&mut range, own.flat_map(|t| &t.keys).map(|key| key.time_ms));
-    let shapes = (animation.morph_tracks.iter()).filter(|track| track.node == node);
-    join(
-        &mut range,
-        shapes.flat_map(|t| &t.keys).map(|key| key.time_ms),
-    );
-    walk(&animation.sequences, node, 0, &mut range);
-    range
+    let mut places = vec![(None, 0)];
+    walk(&animation.sequences, 0, &mut places);
+    let times: Vec<u32> = (places.into_iter())
+        .flat_map(|(sequence, start)| {
+            Channel::all()
+                .filter_map(move |channel| channel.keys(animation, sequence, node))
+                .flatten()
+                .map(move |(time, _)| start + time)
+        })
+        .collect();
+    Some((*times.iter().min()?, *times.iter().max()?))
 }
 
 /// What most matters of a node, in a few letters.
@@ -329,6 +321,7 @@ impl Shell {
         // under the pointer.
         let busy = self.drag.is_some()
             || self.selection_box.is_some()
+            || self.route_drag.is_some()
             || self.path_edit.is_some()
             || self.editing_text();
         if self.focused.page != Some(self.page) {
@@ -386,9 +379,12 @@ impl Shell {
     }
 
     fn focus_on(&mut self, id: Option<NodeId>) {
-        let Some(page) = self.session.document().page(self.page) else {
+        // Where the moment or the state seen have it, that can be far from
+        // its place in the design.
+        let Some(page) = self.page_on_canvas() else {
             return;
         };
+        let page = &*page;
         let area = match id {
             Some(id) => match absolute_bounds(page, id) {
                 Some(bounds) => {
@@ -807,7 +803,16 @@ impl Shell {
             .filter_map(|note| place(note.at).map(|at| (note, at)))
             .collect();
         let points: Vec<(f32, f32)> = notes.iter().map(|(_, at)| *at).collect();
-        let mut places = arrange(&points, piece, limits);
+        let parts: Vec<(f64, f64)> = (notes.iter())
+            .map(|(note, _)| {
+                let part = |at: f64, from: f64, size: f64| (at - from) / size.max(f64::EPSILON);
+                (
+                    part(note.at.0, bounds.x, bounds.width),
+                    part(note.at.1, bounds.y, bounds.height),
+                )
+            })
+            .collect();
+        let mut places = arrange(&points, &parts, piece, limits);
         // A panel in the middle of the canvas covers no note, nor half of it.
         let panels = self.floating_areas();
         for place in &mut places {
@@ -1217,9 +1222,13 @@ mod tests {
             (560.0, 305.0),
             (680.0, 320.0),
         ];
-        let places = arrange(&points, piece, (0.0, 1100.0));
+        let parts = points.map(|(x, y)| {
+            let part = |at: f32, from: f32, size: f32| f64::from((at - from) / size);
+            (part(x, 400.0, 300.0), part(y, 300.0, 100.0))
+        });
+        let places = arrange(&points, &parts, piece, (0.0, 1100.0));
         let right = |limit| {
-            let places = arrange(&points, piece, (0.0, limit));
+            let places = arrange(&points, &parts, piece, (0.0, limit));
             let mut right = places.iter().flatten().filter(|(_, right)| *right);
             right.next().expect("a note at the right").0.0
         };
@@ -1228,7 +1237,7 @@ mod tests {
         assert!(right(860.0) < right(1100.0) && right(720.0) > 700.0);
         // The same at the left.
         let left = |limit| {
-            let places = arrange(&points, piece, (limit, 1100.0));
+            let places = arrange(&points, &parts, piece, (limit, 1100.0));
             let mut left = places.iter().flatten().filter(|(_, right)| !*right);
             left.next().expect("a note at the left").0.0
         };
@@ -1247,6 +1256,21 @@ mod tests {
             for ((bx, by), _) in places.iter().skip(index + 1).flatten() {
                 assert!(bx != x || (by - y).abs() >= NOTE.1 + NOTE_GAP - 0.01);
             }
+        }
+    }
+
+    #[test]
+    fn a_note_of_the_middle_keeps_its_side_while_the_zoom_moves() {
+        for step in 0..200 {
+            let size = 60.0 + step as f32 * 1.7;
+            let left = 33.3 + step as f32 * 0.37;
+            // What is left of the exact middle after the numbers of the zoom.
+            let noise = if step % 2 == 0 { 0.01 } else { -0.01 };
+            let points = [(left + size / 2.0 + noise, 200.0)];
+            let parts = [(0.5 - 1.0e-9 * f64::from(step % 3), 0.5)];
+            let piece = ((left, 150.0), (size, 100.0));
+            let places = arrange(&points, &parts, piece, (0.0, 1100.0));
+            assert!(places[0].is_some_and(|(_, right)| right), "{step}");
         }
     }
 

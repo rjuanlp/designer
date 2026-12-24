@@ -49,6 +49,11 @@ pub struct CanvasOverlay {
         Option<designer_core::PathPoint>,
         Option<designer_core::PathPoint>,
     )>,
+    /// Curves a layer follows, each with its ends and handles, in page
+    /// coordinates.
+    pub route: Vec<[(f64, f64); 4]>,
+    /// Points in the middle of them, to bend them.
+    pub route_middles: Vec<(f64, f64)>,
     /// Draft geometry and its document bounds.
     pub pen: Option<(PathData, Rect)>,
     /// Highlight the first anchor as a closing target.
@@ -1329,6 +1334,21 @@ pub fn draw_overlay(scene: &mut Scene, page: &Page, view: ViewTransform, overlay
             None,
             &vello_path(path, *bounds),
         );
+    }
+    for [a, b, c, d] in &overlay.route {
+        let at = |(x, y): (f64, f64)| view.to_screen(x, y);
+        let curve = vello::kurbo::CubicBez::new(at(*a), at(*b), at(*c), at(*d));
+        // Seen over any color.
+        let white = peniko::Color::from_rgba8(255, 255, 255, 170);
+        for (width, color) in [(3.5, white), (1.5, ink)] {
+            scene.stroke(&Stroke::new(width), Affine::IDENTITY, color, None, &curve);
+        }
+    }
+    for (x, y) in &overlay.route_middles {
+        let dot = vello::kurbo::Circle::new(view.to_screen(*x, *y), overlay_tokens::HANDLE + 1.0);
+        let white = peniko::Color::WHITE;
+        scene.fill(Fill::NonZero, Affine::IDENTITY, white, None, &dot);
+        scene.stroke(&Stroke::new(1.5), Affine::IDENTITY, ink, None, &dot);
     }
     for (i, (anchor, incoming, outgoing)) in overlay.anchors.iter().enumerate() {
         let shown = |point: &designer_core::PathPoint| {

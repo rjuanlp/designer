@@ -1,10 +1,10 @@
-# DSG format — schema 12
+# DSG format — schema 13
 
 A `.dsg` file is a ZIP archive with:
 
 | Entry | Content |
 | --- | --- |
-| `manifest.json` | `format: "designer-dsg"`, `schema_version: 12` and a generator string. |
+| `manifest.json` | `format: "designer-dsg"`, `schema_version: 13` and a generator string. |
 | `document.json` | The document in UTF-8. Identifiers survive save and open. |
 | `assets/<sha256>.png`, `.jpg` | Images used by the document. |
 | `fonts/<sha256>.ttf`, `.otf` | Embedded fonts used by the document. |
@@ -12,10 +12,27 @@ A `.dsg` file is a ZIP archive with:
 Details are in [text and images](text-images-format.md),
 [layout](layout-format.md) and [components and styles](components-format.md).
 
-Writes always use schema 12. Versions 1 to 11 remain readable; missing fields
+Writes always use schema 13. Versions 1 to 12 remain readable; missing fields
 take defaults that keep older documents looking the same. A newer schema is
 refused. **The format is not frozen**: until it is, a new version may write
 files that older builds cannot open. Do not use simultaneous writers.
+
+## The look in animations and states (schema 13)
+
+- `animation` and each sequence have optional `paint_tracks`. Each one has a `node`, a
+  `part` (`fill`, `stroke` or `effects`) and `keys` with `time_ms`, `easing` and a `value`:
+  `{ "part": "fill", "color", "gradient" }`, `{ "part": "stroke", "stroke" }` or
+  `{ "part": "effects", "effects" }`. Without a `color` or a `stroke` there is none at that
+  time, and it fades. Two gradients of the same kind blend stop by stop.
+- The keys of an animation can have the `radius` property.
+- `animation` and each sequence have optional `routes`. Each one has a `node`, its `bends`
+  and an optional `faces`. A bend has the `time_ms` of a place, which is a key of both `x`
+  and `y`, and the handles `before` and `after` of the curves that come and leave, measured
+  from the place. The layer goes along the curve at the pace of the easing of its `x` key.
+  With `faces` it also turns to where it goes, on top of its own `rotation`.
+- The changes of a prototype state have optional `gradient` (with a `fill`), `stroke`
+  (`{ "action": "set", "stroke" }` or `{ "action": "clear" }`), `effects` and
+  `corner_radius`.
 
 ## Color marks (schema 12)
 

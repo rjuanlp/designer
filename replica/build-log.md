@@ -1865,3 +1865,28 @@ arrangements. Faults found and fixed:
 - In a narrow window the button that folds the tree was cut.
 - `scripts/verify.ps1`: exit 0, 561 passed, 0 failed, 17 ignored (hardware tests not repeated;
   the renderer did not change).
+
+### What the owner missed in the last trial
+
+The owner tried everything and approved it except for these points. By Claude: format, core,
+interface and tests.
+
+- Keys for the fill, the stroke, the corners and the effects (`PaintTrack`, `Property::Radius`),
+  routes with bends (`Route`, `legs`) and states that change all of that (`NodeOverride`).
+  Schema 13, with its kept file `v13.dsg`; those of before are the same.
+- Pictures of the clipboard and copied image files.
+- Two faults of focus seen in a video of the owner. The note of a layer changed sides during
+  the zoom, as its point is exactly in the middle and the numbers of the zoom are not exact:
+  the side is chosen now with the place in the page. The zoom went to the place of the design
+  and not to that of the moment.
+
+Tried in the real program with simulated input: a line bent by its middle, a place moved,
+undo, the layer that faces its route, a color and a shadow between two keys, a gradient, a
+stroke, corners and a shadow in a state of the prototype, a picture copied in a browser, and
+20 frames in a row of the zoom of focus with the note always at the right. Not tried by hand:
+files copied in the explorer, a route inside a turned frame or in a nested sequence, and the
+export of a film with them (it draws the same pages).
+
+- `scripts/verify.ps1`: exit 0, 573 passed, 0 failed, 17 ignored. Those of the hardware, as the
+  drawing over the canvas changed: 15 passed on an RTX 4050, and `gpu_probe`. A first run
+  failed when the computer ran out of memory while linking; with three jobs at once it passed.

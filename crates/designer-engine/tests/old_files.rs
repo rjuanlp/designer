@@ -14,14 +14,15 @@ use std::{
 };
 
 use designer_core::{
-    Animation, AutoLayout, Color, ColorStyle, ComponentRole, Document, Easing, Effect, EffectKind,
-    FillOverride, Gradient, GradientKind, GradientStop, HorizontalConstraint, ImageScaleMode,
-    Keyframe, LayoutAlign, LayoutDirection, LayoutJustify, LineHeight, Look, Mark, MorphKeyframe,
-    MorphTrack, Node, NodeId, NodeKind, NodeLayout, NodeOverride, Overridable, Padding, Page,
-    PageId, PathContour, PathData, PathPoint, PathSegment, Preset, Property, Prototype,
-    PrototypeState, PrototypeStateId, PrototypeTransition, PrototypeTrigger, Rect, Sequence,
-    SequenceId, SharedNode, Stroke, StrokeAlign, StrokeSides, StyleId, StyleRefs, Styles,
-    TextAlign, TextSizing, TextStyle, TextStyleDef, Track, VerticalConstraint,
+    Animation, AutoLayout, Bend, Color, ColorStyle, ComponentRole, Document, Easing, Effect,
+    EffectKind, FillOverride, Gradient, GradientKind, GradientStop, HorizontalConstraint,
+    ImageScaleMode, Keyframe, LayoutAlign, LayoutDirection, LayoutJustify, LineHeight, Look, Mark,
+    MorphKeyframe, MorphTrack, Node, NodeId, NodeKind, NodeLayout, NodeOverride, Overridable,
+    Padding, Page, PageId, PaintKeyframe, PaintPart, PaintTrack, PaintValue, PathContour, PathData,
+    PathPoint, PathSegment, Preset, Property, Prototype, PrototypeState, PrototypeStateId,
+    PrototypeTransition, PrototypeTrigger, Rect, Route, Sequence, SequenceId, SharedNode, Stroke,
+    StrokeAlign, StrokeOverride, StrokeSides, StyleId, StyleRefs, Styles, TextAlign, TextSizing,
+    TextStyle, TextStyleDef, Track, VerticalConstraint,
 };
 use designer_engine::dsg;
 use serde_json::Value;
@@ -156,6 +157,60 @@ fn effect(kind: EffectKind, visible: bool) -> Effect {
         x: 3.0,
         y: 5.0,
         spread: 2.0,
+    }
+}
+
+/// The keys of a part of the look: with it, and with nothing.
+fn painted(node: NodeId, part: PaintPart) -> PaintTrack {
+    let fill = gradient(GradientKind::Angular);
+    let (with, without) = match part {
+        PaintPart::Fill => (
+            PaintValue::Fill {
+                color: Some(fill.first_color()),
+                gradient: Some(fill),
+            },
+            PaintValue::Fill {
+                color: None,
+                gradient: None,
+            },
+        ),
+        PaintPart::Stroke => (
+            PaintValue::Stroke {
+                stroke: Some(stroke(StrokeAlign::Outside)),
+            },
+            PaintValue::Stroke { stroke: None },
+        ),
+        PaintPart::Effects => (
+            PaintValue::Effects {
+                effects: vec![effect(EffectKind::DropShadow, true)],
+            },
+            PaintValue::Effects {
+                effects: Vec::new(),
+            },
+        ),
+    };
+    let key = |time_ms, value| PaintKeyframe {
+        time_ms,
+        value,
+        easing: Easing::EaseInOut,
+    };
+    PaintTrack {
+        node,
+        part,
+        keys: vec![key(0, with), key(400, without)],
+    }
+}
+
+fn route(node: NodeId, faces: bool) -> Route {
+    let bend = Bend {
+        time_ms: 0,
+        before: (-4.0, 2.0),
+        after: (30.0, -12.5),
+    };
+    Route {
+        node,
+        bends: vec![bend],
+        faces,
     }
 }
 
@@ -503,6 +558,7 @@ fn everything() -> Document {
         (Property::Height, [120.0, 60.0, 90.0]),
         (Property::Opacity, [0.0, 1.0, 0.5]),
         (Property::Rotation, [0.0, 400.0, -30.0]),
+        (Property::Radius, [0.0, 12.0, 4.0]),
     ];
     let animation = Animation {
         duration_ms: 1500,
@@ -514,6 +570,10 @@ fn everything() -> Document {
             })
             .to_vec(),
         morph_tracks: vec![morph(14)],
+        paint_tracks: PaintPart::ALL
+            .map(|part| painted(NodeId(10), part))
+            .to_vec(),
+        routes: vec![route(NodeId(10), true)],
         sequences: vec![Sequence {
             id: SequenceId(1),
             name: "Entrada".to_owned(),
@@ -525,6 +585,8 @@ fn everything() -> Document {
                 keys: keys([1.0, 2.0, 3.0]),
             }],
             morph_tracks: Vec::new(),
+            paint_tracks: vec![painted(NodeId(11), PaintPart::Fill)],
+            routes: vec![route(NodeId(11), false)],
             children: vec![Sequence {
                 id: SequenceId(2),
                 name: "Dentro".to_owned(),
@@ -536,6 +598,8 @@ fn everything() -> Document {
                     keys: keys([4.0, 5.0, 6.0]),
                 }],
                 morph_tracks: Vec::new(),
+                paint_tracks: Vec::new(),
+                routes: Vec::new(),
                 children: Vec::new(),
             }],
         }],
@@ -563,20 +627,21 @@ fn everything() -> Document {
                 "Encima",
                 vec![
                     NodeOverride {
-                        node: NodeId(11),
                         bounds: Some(rect(5.0, 6.0, 50.0, 52.0)),
                         fill: Some(FillOverride::Set(color(9, 8, 7, 255))),
                         opacity: Some(0.7),
                         visible: Some(true),
                         rotation: Some(45.0),
+                        gradient: Some(gradient(GradientKind::Linear)),
+                        stroke: Some(StrokeOverride::Set(stroke(StrokeAlign::Inside))),
+                        effects: Some(vec![effect(EffectKind::LayerBlur, true)]),
+                        corner_radius: Some(9.0),
+                        ..NodeOverride::new(NodeId(11))
                     },
                     NodeOverride {
-                        node: NodeId(12),
-                        bounds: None,
                         fill: Some(FillOverride::Clear),
-                        opacity: None,
-                        visible: None,
-                        rotation: None,
+                        stroke: Some(StrokeOverride::Clear),
+                        ..NodeOverride::new(NodeId(12))
                     },
                 ],
             ),
@@ -645,6 +710,8 @@ fn everything() -> Document {
             duration_ms: 2000,
             tracks: Vec::new(),
             morph_tracks: Vec::new(),
+            paint_tracks: Vec::new(),
+            routes: Vec::new(),
             sequences: Vec::new(),
         },
         prototype: Prototype::default(),

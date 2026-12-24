@@ -355,8 +355,8 @@ impl Shell {
             let node = target.nodes.first()?;
             (target.page == self.page && target.state == self.edit_state())
                 .then(|| {
-                    let page = self.session.document().page(target.page)?;
-                    inspector::effective_node(page, *node, target.state)
+                    let page = self.staged()?;
+                    page.node(*node).cloned()
                 })
                 .flatten()
         };
@@ -426,10 +426,10 @@ impl Shell {
                         }])
                     }
                     PickTarget::Effect(layers, index) => {
-                        let page = self.session.document().page(layers.page)?;
+                        let page = self.staged().filter(|page| page.id == layers.page)?;
                         let kind = page.node(*layers.nodes.first()?)?.effects.get(*index)?.kind;
                         let change = effects_view::at(*index, kind, |effect| effect.color = color);
-                        Some(effects_view::operations(page, &layers.nodes, change))
+                        Some(self.kept(effects_view::operations(&page, &layers.nodes, change)))
                     }
                     _ => None,
                 };
@@ -444,15 +444,14 @@ impl Shell {
             })
         });
         match paint {
-            Paint::Gradient(gradient) => Some(
-                nodes
-                    .map(|node| Operation::SetGradient {
-                        page: layers.page,
-                        node,
-                        gradient: gradient.clone(),
-                    })
-                    .collect(),
-            ),
+            Paint::Gradient(gradient) => {
+                let given = nodes.map(|node| Operation::SetGradient {
+                    page: layers.page,
+                    node,
+                    gradient: gradient.clone(),
+                });
+                Some(self.kept(given.collect()))
+            }
             Paint::Solid(color) => {
                 let values: Vec<_> = nodes
                     .map(|node| (node, inspector::color_text(*color)))
@@ -837,15 +836,35 @@ impl Shell {
             .update(cx, |view, _| view.sync(opacity, palette));
     }
 
+    /// The layers and the slot to link to a saved color. Not where the paint
+    /// has keys: there the color goes to the key.
+    fn link_slot<'a>(&self, target: &'a PickTarget) -> Option<(&'a Target, StyleSlot)> {
+        let (target, slot) = saved_slot(target)?;
+        let part = match slot {
+            StyleSlot::Stroke => designer_core::PaintPart::Stroke,
+            _ => designer_core::PaintPart::Fill,
+        };
+        let channel = crate::timeline::Channel::Paint(part);
+        let keyed = self.showing_moment()
+            && (target.nodes.iter()).any(|node| self.is_animated(*node, channel));
+        (!keyed).then_some((target, slot))
+    }
+
     /// Use a saved color: layers follow it from then on.
     fn use_saved_color(&mut self, style: StyleId, color: Color, cx: &mut Context<Self>) {
         let links = self.picker.as_ref().and_then(|picker| {
-            let (target, slot) = saved_slot(&picker.target)?;
+            let (target, slot) = self.link_slot(&picker.target)?;
             Some(link_operations(target, slot, style))
         });
         match links {
             Some(links) => self.apply_edit(&links, cx),
-            None => self.choose_color(color, cx),
+            None => {
+                let styles = &self.session.document().styles.colors;
+                match styles.get(&style).and_then(|own| own.gradient.clone()) {
+                    Some(gradient) => self.commit_paint(Paint::Gradient(gradient), cx),
+                    None => self.choose_color(color, cx),
+                }
+            }
         }
     }
 
@@ -860,7 +879,7 @@ impl Shell {
             color: paint.color(0),
             gradient: paint.gradient(),
         }];
-        if let Some((target, slot)) = saved_slot(&picker.target) {
+        if let Some((target, slot)) = self.link_slot(&picker.target) {
             operations.extend(link_operations(target, slot, styles.next_id()));
         }
         self.apply_edit(&operations, cx);
@@ -937,13 +956,7 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // Prototype states only change the plain color.
-        let blends = match &picker.target {
-            PickTarget::Fill(target) => target.state.is_none(),
-            PickTarget::Style(_) => true,
-            _ => false,
-        };
-        if !blends {
+        if !matches!(picker.target, PickTarget::Fill(_) | PickTarget::Style(_)) {
             return None;
         }
         let current = match paint {

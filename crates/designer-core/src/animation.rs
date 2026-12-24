@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{NodeId, Page, PathData};
+use crate::{NodeId, Page, PaintTrack, PathData, Route, paints};
 
 /// Longest animation a page may have, in milliseconds.
 pub const MAX_DURATION_MS: u32 = 600_000;
@@ -37,6 +37,8 @@ pub enum Property {
     Opacity,
     /// Degrees turned, clockwise. Past 360 it goes around more than once.
     Rotation,
+    /// Corner radius of a layer that has corners.
+    Radius,
 }
 
 fn set_morph_key(tracks: &mut Vec<MorphTrack>, node: NodeId, key: MorphKeyframe) {
@@ -74,13 +76,14 @@ fn remove_morph_key(tracks: &mut Vec<MorphTrack>, node: NodeId, time_ms: u32) ->
 
 impl Property {
     /// Every animatable property.
-    pub const ALL: [Property; 6] = [
+    pub const ALL: [Property; 7] = [
         Property::X,
         Property::Y,
         Property::Width,
         Property::Height,
         Property::Opacity,
         Property::Rotation,
+        Property::Radius,
     ];
 
     /// Whether `value` is acceptable for this property.
@@ -88,7 +91,7 @@ impl Property {
         value.is_finite()
             && match self {
                 Property::X | Property::Y => true,
-                Property::Width | Property::Height => value >= 0.0,
+                Property::Width | Property::Height | Property::Radius => value >= 0.0,
                 Property::Opacity => (0.0..=1.0).contains(&value),
                 Property::Rotation => value.abs() <= crate::MAX_ROTATION,
             }
@@ -96,7 +99,7 @@ impl Property {
 }
 
 /// What the keyframes of any track must satisfy, by their time and easing.
-fn validate_keys<'a>(
+pub(crate) fn validate_keys<'a>(
     keys: impl ExactSizeIterator<Item = (u32, &'a Easing)>,
     duration_ms: u32,
     label: &str,
@@ -367,11 +370,34 @@ pub struct Sequence {
     /// Path morphs in this sequence.
     #[serde(default)]
     pub morph_tracks: Vec<MorphTrack>,
+    /// Fills, strokes and effects that change in this sequence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint_tracks: Vec<PaintTrack>,
+    /// How the layers move between their places in this sequence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<Route>,
     /// Child sequences with offsets relative to this sequence.
     pub children: Vec<Sequence>,
 }
 
+/// The tracks of a sequence, or those of the page itself.
+pub(crate) struct Owned<'a> {
+    pub tracks: &'a mut Vec<Track>,
+    pub morphs: &'a mut Vec<MorphTrack>,
+    pub paints: &'a mut Vec<PaintTrack>,
+    pub routes: &'a mut Vec<Route>,
+}
+
 impl Sequence {
+    fn owned(&mut self) -> Owned<'_> {
+        Owned {
+            tracks: &mut self.tracks,
+            morphs: &mut self.morph_tracks,
+            paints: &mut self.paint_tracks,
+            routes: &mut self.routes,
+        }
+    }
+
     /// The track of a node property in this sequence, if present.
     pub fn track(&self, node: NodeId, property: Property) -> Option<&Track> {
         self.tracks
@@ -406,6 +432,12 @@ pub struct Animation {
     /// Path morph tracks.
     #[serde(default)]
     pub morph_tracks: Vec<MorphTrack>,
+    /// Fills, strokes and effects that change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint_tracks: Vec<PaintTrack>,
+    /// How the layers move between their places.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<Route>,
     /// Nested sequences, each with a local clock.
     #[serde(default)]
     pub sequences: Vec<Sequence>,
@@ -417,6 +449,8 @@ impl Default for Animation {
             duration_ms: 2000,
             tracks: Vec::new(),
             morph_tracks: Vec::new(),
+            paint_tracks: Vec::new(),
+            routes: Vec::new(),
             sequences: Vec::new(),
         }
     }
@@ -510,23 +544,54 @@ impl Animation {
     }
 
     /// Run something on the tracks of the page and of every sequence.
-    fn each_tracks(&mut self, change: &mut dyn FnMut(&mut Vec<Track>, &mut Vec<MorphTrack>)) {
-        fn walk(
-            sequences: &mut [Sequence],
-            change: &mut dyn FnMut(&mut Vec<Track>, &mut Vec<MorphTrack>),
-        ) {
+    fn each_tracks(&mut self, change: &mut dyn FnMut(Owned)) {
+        fn walk(sequences: &mut [Sequence], change: &mut dyn FnMut(Owned)) {
             for sequence in sequences {
-                change(&mut sequence.tracks, &mut sequence.morph_tracks);
+                change(sequence.owned());
                 walk(&mut sequence.children, change);
             }
         }
-        change(&mut self.tracks, &mut self.morph_tracks);
+        change(self.owned());
         walk(&mut self.sequences, change);
+    }
+
+    fn owned(&mut self) -> Owned<'_> {
+        Owned {
+            tracks: &mut self.tracks,
+            morphs: &mut self.morph_tracks,
+            paints: &mut self.paint_tracks,
+            routes: &mut self.routes,
+        }
+    }
+
+    /// What a sequence has, or the page itself.
+    pub(crate) fn owned_by(&mut self, sequence: Option<SequenceId>) -> Option<Owned<'_>> {
+        match sequence {
+            Some(id) => Some(self.sequence_mut(id)?.owned()),
+            None => Some(self.owned()),
+        }
+    }
+
+    /// The paint tracks of a sequence, or those of the page itself.
+    pub fn paints(&self, sequence: Option<SequenceId>) -> &[PaintTrack] {
+        match sequence {
+            Some(id) => (self.sequence(id)).map_or(&[], |own| &own.paint_tracks),
+            None => &self.paint_tracks,
+        }
+    }
+
+    /// The route of a layer in a sequence, or in the page itself.
+    pub fn route(&self, sequence: Option<SequenceId>, node: NodeId) -> Option<&Route> {
+        let routes = match sequence {
+            Some(id) => &self.sequence(id)?.routes,
+            None => &self.routes,
+        };
+        routes.iter().find(|route| route.node == node)
     }
 
     /// Move the position keyframes of a node by a distance.
     pub(crate) fn shift_node(&mut self, node: NodeId, dx: f64, dy: f64) {
-        self.each_tracks(&mut |tracks, _| {
+        self.each_tracks(&mut |Owned { tracks, .. }| {
             for track in tracks.iter_mut().filter(|track| track.node == node) {
                 let by = match track.property {
                     Property::X => dx,
@@ -540,7 +605,7 @@ impl Animation {
 
     /// Turn every rotation keyframe of a node by some degrees.
     pub(crate) fn turn_node(&mut self, node: NodeId, degrees: f64) {
-        self.each_tracks(&mut |tracks, _| {
+        self.each_tracks(&mut |Owned { tracks, .. }| {
             let of_node =
                 |track: &&mut Track| track.node == node && track.property == Property::Rotation;
             for track in tracks.iter_mut().filter(of_node) {
@@ -551,12 +616,13 @@ impl Animation {
 
     /// Point every track at the node that replaces its own.
     pub(crate) fn rename_nodes(&mut self, ids: &std::collections::HashMap<NodeId, NodeId>) {
-        self.each_tracks(&mut |tracks, morphs| {
-            for track in tracks {
-                track.node = ids.get(&track.node).copied().unwrap_or(track.node);
-            }
-            for track in morphs {
-                track.node = ids.get(&track.node).copied().unwrap_or(track.node);
+        self.each_tracks(&mut |own| {
+            let nodes = (own.tracks.iter_mut().map(|track| &mut track.node))
+                .chain(own.morphs.iter_mut().map(|track| &mut track.node))
+                .chain(own.paints.iter_mut().map(|track| &mut track.node))
+                .chain(own.routes.iter_mut().map(|route| &mut route.node));
+            for node in nodes {
+                *node = ids.get(node).copied().unwrap_or(*node);
             }
         });
     }
@@ -564,12 +630,13 @@ impl Animation {
     /// Give copied nodes the tracks of their originals. `pairs` starts with
     /// the copied root, whose position moves by `offset`.
     pub(crate) fn copy_nodes(&mut self, pairs: &[(NodeId, NodeId)], offset: (f64, f64)) {
-        fn copy(
-            tracks: &mut Vec<Track>,
-            morphs: &mut Vec<MorphTrack>,
-            pairs: &[(NodeId, NodeId)],
-            offset: (f64, f64),
-        ) {
+        self.each_tracks(&mut |own| {
+            let Owned {
+                tracks,
+                morphs,
+                paints,
+                routes,
+            } = own;
             let new_id = |id: NodeId| pairs.iter().find(|(old, _)| *old == id).map(|p| p.1);
             let root = pairs.first().map(|pair| pair.0);
             let copied: Vec<Track> = tracks
@@ -596,20 +663,25 @@ impl Animation {
                 })
                 .collect();
             morphs.extend(copied);
-        }
-        fn walk(sequences: &mut [Sequence], pairs: &[(NodeId, NodeId)], offset: (f64, f64)) {
-            for sequence in sequences {
-                copy(
-                    &mut sequence.tracks,
-                    &mut sequence.morph_tracks,
-                    pairs,
-                    offset,
-                );
-                walk(&mut sequence.children, pairs, offset);
-            }
-        }
-        copy(&mut self.tracks, &mut self.morph_tracks, pairs, offset);
-        walk(&mut self.sequences, pairs, offset);
+            let copied = paints.iter().filter_map(|track| {
+                let node = new_id(track.node)?;
+                Some(PaintTrack {
+                    node,
+                    ..track.clone()
+                })
+            });
+            let copied: Vec<_> = copied.collect();
+            paints.extend(copied);
+            let copied = routes.iter().filter_map(|route| {
+                let node = new_id(route.node)?;
+                Some(Route {
+                    node,
+                    ..route.clone()
+                })
+            });
+            let copied: Vec<_> = copied.collect();
+            routes.extend(copied);
+        });
     }
 
     /// Insert or replace a keyframe on a nested sequence.
@@ -636,7 +708,7 @@ impl Animation {
         time_ms: u32,
     ) -> bool {
         self.sequence_mut(sequence)
-            .is_some_and(|sequence| remove_key(&mut sequence.tracks, node, property, time_ms))
+            .is_some_and(|sequence| remove_key(sequence.owned(), node, property, time_ms))
     }
 
     /// Insert a keyframe, replacing one at the same time.
@@ -682,26 +754,17 @@ impl Animation {
     /// Remove a keyframe. A track left without keys is removed. Returns
     /// whether the keyframe existed.
     pub(crate) fn remove_key(&mut self, node: NodeId, property: Property, time_ms: u32) -> bool {
-        remove_key(&mut self.tracks, node, property, time_ms)
+        remove_key(self.owned(), node, property, time_ms)
     }
 
     /// Remove every track of the given nodes.
     pub(crate) fn remove_nodes(&mut self, removed: &[NodeId]) {
-        self.tracks.retain(|track| !removed.contains(&track.node));
-        self.morph_tracks
-            .retain(|track| !removed.contains(&track.node));
-        fn remove_nodes_from(sequences: &mut [Sequence], removed: &[NodeId]) {
-            for sequence in sequences {
-                sequence
-                    .tracks
-                    .retain(|track| !removed.contains(&track.node));
-                sequence
-                    .morph_tracks
-                    .retain(|track| !removed.contains(&track.node));
-                remove_nodes_from(&mut sequence.children, removed);
-            }
-        }
-        remove_nodes_from(&mut self.sequences, removed);
+        self.each_tracks(&mut |own| {
+            own.tracks.retain(|track| !removed.contains(&track.node));
+            own.morphs.retain(|track| !removed.contains(&track.node));
+            own.paints.retain(|track| !removed.contains(&track.node));
+            own.routes.retain(|route| !removed.contains(&route.node));
+        });
     }
 
     /// Check the invariants. `on_page` tells whether a node belongs to the
@@ -719,6 +782,12 @@ impl Animation {
         }
         validate_tracks(&self.tracks, self.duration_ms, &on_page, "page")?;
         validate_morph_tracks(&self.morph_tracks, self.duration_ms, &path_of, "page")?;
+        paints::validate(
+            (&self.paint_tracks, &self.routes),
+            self.duration_ms,
+            &on_page,
+            "page",
+        )?;
         let mut ids = std::collections::HashSet::new();
         let mut count = 0;
         validate_sequences(
@@ -753,7 +822,8 @@ fn set_key(tracks: &mut Vec<Track>, node: NodeId, property: Property, key: Keyfr
     }
 }
 
-fn remove_key(tracks: &mut Vec<Track>, node: NodeId, property: Property, time_ms: u32) -> bool {
+fn remove_key(own: Owned, node: NodeId, property: Property, time_ms: u32) -> bool {
+    let tracks = own.tracks;
     let Some(index) = tracks
         .iter()
         .position(|track| track.node == node && track.property == property)
@@ -767,6 +837,17 @@ fn remove_key(tracks: &mut Vec<Track>, node: NodeId, property: Property, time_ms
     keys.remove(found);
     if keys.is_empty() {
         tracks.remove(index);
+    }
+    // A bend belongs to a place, that is no longer there.
+    let place = [Property::X, Property::Y];
+    let left = (tracks.iter())
+        .filter(|track| track.node == node && place.contains(&track.property))
+        .any(|track| track.keys.iter().any(|key| key.time_ms == time_ms));
+    if place.contains(&property) && !left {
+        for route in own.routes.iter_mut().filter(|route| route.node == node) {
+            route.bends.retain(|bend| bend.time_ms != time_ms);
+        }
+        own.routes.retain(|route| !route.is_plain());
     }
     true
 }
@@ -858,6 +939,12 @@ fn validate_sequences(
             path_of,
             &format!("sequence {}", sequence.id.0),
         )?;
+        paints::validate(
+            (&sequence.paint_tracks, &sequence.routes),
+            sequence.duration_ms,
+            on_page,
+            &format!("sequence {}", sequence.id.0),
+        )?;
         validate_sequences(
             &sequence.children,
             sequence.duration_ms,
@@ -881,8 +968,11 @@ impl Page {
     pub fn at_time(&self, time_ms: u32) -> Page {
         let mut page = self.clone();
         let time_ms = time_ms.min(self.animation.duration_ms);
-        apply_tracks(&mut page, &self.animation.tracks, time_ms);
-        apply_morph_tracks(&mut page, &self.animation.morph_tracks, time_ms);
+        let own = &self.animation;
+        apply_tracks(&mut page, &own.tracks, time_ms);
+        paints::apply_routes(&mut page, &own.routes, &own.tracks, time_ms);
+        apply_morph_tracks(&mut page, &own.morph_tracks, time_ms);
+        paints::apply(&mut page, &own.paint_tracks, time_ms);
         for sequence in &self.animation.sequences {
             apply_sequence(&mut page, sequence, time_ms);
         }
@@ -902,6 +992,11 @@ fn apply_tracks(page: &mut Page, tracks: &[Track], time_ms: u32) {
             Property::Height => node.bounds.height = value,
             Property::Opacity => node.opacity = value,
             Property::Rotation => node.rotation = value,
+            Property::Radius => {
+                if let Some(radius) = node.kind.corner_radius_mut() {
+                    *radius = value;
+                }
+            }
         }
     }
 }
@@ -914,7 +1009,9 @@ fn apply_sequence(page: &mut Page, sequence: &Sequence, parent_time_ms: u32) {
         .saturating_sub(sequence.offset_ms)
         .min(sequence.duration_ms);
     apply_tracks(page, &sequence.tracks, local_time_ms);
+    paints::apply_routes(page, &sequence.routes, &sequence.tracks, local_time_ms);
     apply_morph_tracks(page, &sequence.morph_tracks, local_time_ms);
+    paints::apply(page, &sequence.paint_tracks, local_time_ms);
     for child in &sequence.children {
         apply_sequence(page, child, local_time_ms);
     }
@@ -1097,6 +1194,8 @@ mod tests {
                 keys: vec![key(0, 0.0, Easing::Linear), key(400, 100.0, Easing::Linear)],
             }],
             morph_tracks: Vec::new(),
+            paint_tracks: Vec::new(),
+            routes: Vec::new(),
             children: vec![Sequence {
                 id: SequenceId(2),
                 name: "Child".into(),
@@ -1108,6 +1207,8 @@ mod tests {
                     keys: vec![key(0, 20.0, Easing::Linear), key(200, 60.0, Easing::Linear)],
                 }],
                 morph_tracks: Vec::new(),
+                paint_tracks: Vec::new(),
+                routes: Vec::new(),
                 children: Vec::new(),
             }],
         });
@@ -1266,6 +1367,8 @@ mod tests {
                 keys,
             }],
             morph_tracks: Vec::new(),
+            paint_tracks: Vec::new(),
+            routes: Vec::new(),
             sequences: Vec::new(),
         };
         let linear = |time, value| key(time, value, Easing::Linear);

@@ -88,6 +88,8 @@ pub(crate) const A11Y_LAYER_KIND_BASE: u64 = 3025;
 pub(crate) const A11Y_LAYER_KIND_LAST: u64 = 3029;
 
 /// Stable play identity.
+/// One for each channel of the timeline.
+pub(crate) const A11Y_CHANNEL_BASE: u64 = 6030;
 pub(crate) const A11Y_PLAY: u64 = 3021;
 
 /// Stable hover identity.
@@ -629,40 +631,25 @@ pub(crate) fn build_accessibility_tree(snapshot: A11ySnapshot<'_>) -> TreeUpdate
                 ));
                 let selected = page.and_then(|p| selection.and_then(|id| p.node(id)));
                 let editable = selected.is_some_and(|n| !n.locked);
-                for (i, property) in designer_core::Property::ALL.into_iter().enumerate() {
-                    controls.push((
-                        6000 + i as u64,
-                        strings::property_label(property),
-                        true,
-                        Some(channel == crate::timeline::Channel::Property(property)),
-                    ));
-                }
-                if selected.is_some_and(|n| matches!(n.kind, designer_core::NodeKind::Path { .. }))
-                {
-                    controls.push((
-                        6005,
-                        strings::shape_channel(),
-                        true,
-                        Some(channel == crate::timeline::Channel::Shape),
-                    ));
+                let is_path = selected
+                    .is_some_and(|n| matches!(n.kind, designer_core::NodeKind::Path { .. }));
+                for (i, own) in crate::timeline::Channel::all().enumerate() {
+                    if own != crate::timeline::Channel::Shape || is_path {
+                        controls.push((
+                            A11Y_CHANNEL_BASE + i as u64,
+                            own.label(),
+                            true,
+                            Some(channel == own),
+                        ));
+                    }
                 }
                 let has_key = page.zip(selection).is_some_and(|(p, id)| {
-                    let seq = sequence.and_then(|s| p.animation.sequence(s));
                     let (offset, duration) = sequence
                         .and_then(|s| p.animation.sequence_timing(s))
                         .map_or((0, p.animation.duration_ms), |(o, d, _)| (o, d));
                     let local = time_ms.saturating_sub(offset).min(duration);
-                    if channel == crate::timeline::Channel::Shape {
-                        seq.map_or(&p.animation.morph_tracks, |s| &s.morph_tracks)
-                            .iter()
-                            .find(|t| t.node == id)
-                            .is_some_and(|t| t.keys.iter().any(|k| k.time_ms == local))
-                    } else {
-                        seq.map_or(&p.animation.tracks, |s| &s.tracks)
-                            .iter()
-                            .find(|t| t.node == id && t.property == channel.property())
-                            .is_some_and(|t| t.keys.iter().any(|k| k.time_ms == local))
-                    }
+                    (channel.keys(&p.animation, sequence, id))
+                        .is_some_and(|keys| keys.iter().any(|(time, _)| *time == local))
                 });
                 controls.extend([
                     (

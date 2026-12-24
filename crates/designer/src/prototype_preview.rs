@@ -218,24 +218,17 @@ mod tests {
             id: PrototypeStateId(1),
             name: "Hover".into(),
             overrides: vec![NodeOverride {
-                rotation: None,
-                node: NodeId(1),
                 bounds: Some(Rect::new(0.0, 0.0, 20.0, 10.0)),
                 fill: Some(FillOverride::Set(Color::rgb(120, 10, 10))),
-                opacity: None,
-                visible: None,
+                ..NodeOverride::new(NodeId(1))
             }],
         });
         prototype.states.push(PrototypeState {
             id: PrototypeStateId(2),
             name: "Pressed".into(),
             overrides: vec![NodeOverride {
-                rotation: None,
-                node: NodeId(1),
                 bounds: Some(Rect::new(0.0, 0.0, 30.0, 10.0)),
-                fill: None,
-                opacity: None,
-                visible: None,
+                ..NodeOverride::new(NodeId(1))
             }],
         });
         prototype.transitions = vec![

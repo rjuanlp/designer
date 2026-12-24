@@ -25,6 +25,13 @@ pub fn import_image_file(path: &Path) -> io::Result<ImportedImage> {
     let mut data = Vec::new();
     file.take(MAX_IMAGE_BYTES as u64 + 1)
         .read_to_end(&mut data)?;
+    import_image_data(data)
+}
+/// Prepare a PNG/JPEG that is already in memory.
+pub fn import_image_data(data: Vec<u8>) -> io::Result<ImportedImage> {
+    if data.len() > MAX_IMAGE_BYTES {
+        return Err(io::Error::other("image exceeds 64 MiB"));
+    }
     let (id, asset) = designer_core::images::inspect(&data).map_err(io::Error::other)?;
     Ok(ImportedImage {
         operation: Operation::AddImageAsset { data },

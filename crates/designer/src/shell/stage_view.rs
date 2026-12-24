@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::stage;
-use designer_core::Property;
+use crate::timeline::Channel;
+use designer_core::{PaintValue, Property};
 
 /// How far from a line the pointer still takes it, in logical pixels.
 const REACH: f64 = 6.0;
@@ -43,30 +44,38 @@ impl Shell {
             return operations;
         }
         let shown = page.at_time(self.animation.time_ms);
-        stage::at_moment(
+        let kept = stage::at_moment(
             page,
             &shown,
             operations,
-            |id, property| self.is_animated(id, property),
+            |id, channel| self.is_animated(id, channel),
             |id, property, value| self.moment_key(id, property, value),
-        )
+            |id, value| self.moment_paint(id, value),
+            |id| stage::facing(page, self.animation.time_ms, id),
+        );
+        crate::route::splitting(page, kept)
     }
 
-    fn owner(&self, id: NodeId, property: Property) -> Option<Option<SequenceId>> {
+    pub(super) fn owner(&self, id: NodeId, channel: Channel) -> Option<Option<SequenceId>> {
         let page = self.session.document().page(self.page)?;
         let active = self.animation.active_sequence;
-        stage::track_owner(
-            &page.animation,
-            active,
-            self.animation.time_ms,
-            id,
-            property,
-        )
+        stage::track_owner(&page.animation, active, self.animation.time_ms, id, channel)
     }
 
-    /// Whether a property is seen as some track has it.
-    pub(super) fn is_animated(&self, id: NodeId, property: Property) -> bool {
-        self.owner(id, property).is_some()
+    /// The number of a property a layer has at the moment shown, without the
+    /// turn its route gives it.
+    pub(super) fn moment_value(&self, page: &Page, node: &Node, property: Property) -> f64 {
+        let value = crate::timeline::value(node, property);
+        if property == Property::Rotation {
+            value - stage::facing(page, self.animation.time_ms, node.id)
+        } else {
+            value
+        }
+    }
+
+    /// Whether a channel is seen as some track has it.
+    pub(super) fn is_animated(&self, id: NodeId, channel: Channel) -> bool {
+        self.owner(id, channel).is_some()
     }
 
     /// The operation that keys a value at this moment in the track seen.
@@ -77,8 +86,16 @@ impl Shell {
         value: f64,
     ) -> Option<Operation> {
         let page = self.session.document().page(self.page)?;
-        let place = self.time_in(page, self.owner(id, property)?);
+        let place = self.time_in(page, self.owner(id, Channel::Property(property))?);
         self.key_at(place, id, property, value)
+    }
+
+    /// The same for a fill, an outline or the effects.
+    fn moment_paint(&self, id: NodeId, value: PaintValue) -> Option<Operation> {
+        let page = self.session.document().page(self.page)?;
+        let channel = Channel::Paint(value.part());
+        let place = self.time_in(page, self.owner(id, channel)?);
+        Some(self.paint_key_at(place, id, value))
     }
 
     /// Whether any of these layers has a place that changes with time or that
@@ -89,7 +106,7 @@ impl Shell {
                 && nodes.iter().any(|id| {
                     [Property::X, Property::Y]
                         .into_iter()
-                        .any(|property| self.is_animated(*id, property))
+                        .any(|property| self.is_animated(*id, Channel::Property(property)))
                 })
     }
 

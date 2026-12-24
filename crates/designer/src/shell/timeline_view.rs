@@ -39,6 +39,23 @@ pub(super) fn morph_operation(
 /// What a key belongs to: its page, its sequence and its layer.
 type KeyPlace = (PageId, Option<SequenceId>, NodeId);
 
+/// The operation that puts a key of a fill, an outline or the effects.
+pub(super) fn paint_operation(
+    (page, sequence, node): KeyPlace,
+    time_ms: u32,
+    value: designer_core::PaintValue,
+    easing: Easing,
+) -> Operation {
+    Operation::SetPaintKeyframe {
+        page,
+        sequence,
+        node,
+        time_ms,
+        value,
+        easing,
+    }
+}
+
 /// The operation that takes away a key of a property.
 pub(super) fn removed_key(
     (page, sequence, node): KeyPlace,
@@ -118,18 +135,19 @@ fn append_sequence_rows(
     }
 }
 
-fn sequence_has_tracks(sequences: &[Sequence]) -> bool {
-    sequences.iter().any(|sequence| {
-        !sequence.tracks.is_empty()
-            || !sequence.morph_tracks.is_empty()
-            || sequence_has_tracks(&sequence.children)
-    })
-}
-
 pub(super) fn has_tracks(animation: &Animation) -> bool {
-    !animation.tracks.is_empty()
-        || !animation.morph_tracks.is_empty()
-        || sequence_has_tracks(&animation.sequences)
+    fn own(sequences: &[Sequence]) -> bool {
+        (sequences.iter()).any(|sequence| {
+            !(sequence.tracks.is_empty()
+                && sequence.morph_tracks.is_empty()
+                && sequence.paint_tracks.is_empty())
+                || own(&sequence.children)
+        })
+    }
+    !(animation.tracks.is_empty()
+        && animation.morph_tracks.is_empty()
+        && animation.paint_tracks.is_empty())
+        || own(&animation.sequences)
 }
 
 fn smaller_duration(duration: u32) -> u32 {
@@ -167,31 +185,17 @@ fn track_lines(
     selected: Option<NodeId>,
     active: Channel,
 ) -> Vec<TrackLine> {
-    let (tracks, morphs) = match sequence {
-        Some(sequence) => (&sequence.tracks, &sequence.morph_tracks),
-        None => (&page.animation.tracks, &page.animation.morph_tracks),
-    };
+    let sequence = sequence.map(|sequence| sequence.id);
     let mut nodes = Vec::new();
     flatten(&page.nodes, 0, &mut nodes);
     let mut lines = Vec::new();
     for (_, node) in nodes {
         let chosen = selected == Some(node.id);
         let mut own = Vec::new();
-        for channel in Property::ALL
-            .into_iter()
-            .map(Channel::Property)
-            .chain([Channel::Shape])
-        {
-            let keys: Option<Vec<u32>> = match channel {
-                Channel::Property(property) => tracks
-                    .iter()
-                    .find(|track| track.node == node.id && track.property == property)
-                    .map(|track| track.keys.iter().map(|key| key.time_ms).collect()),
-                Channel::Shape => morphs
-                    .iter()
-                    .find(|track| track.node == node.id)
-                    .map(|track| track.keys.iter().map(|key| key.time_ms).collect()),
-            };
+        for channel in Channel::all() {
+            let keys: Option<Vec<u32>> = channel
+                .keys(&page.animation, sequence, node.id)
+                .map(|keys| keys.into_iter().map(|(time, _)| time).collect());
             // A path can always be given a shape key from its own row.
             let offered = chosen
                 && (channel == active
@@ -328,12 +332,12 @@ impl Shell {
             return false;
         }
         match id {
-            6000..=6004 => {
-                self.animation.channel = Channel::Property(Property::ALL[(id - 6000) as usize]);
-                self.redraw(cx);
-            }
-            6005 => {
-                self.animation.channel = Channel::Shape;
+            id if (A11Y_CHANNEL_BASE..A11Y_CHANNEL_BASE + 20).contains(&id) => {
+                let index = (id - A11Y_CHANNEL_BASE) as usize;
+                let Some(channel) = Channel::all().nth(index) else {
+                    return false;
+                };
+                self.animation.channel = channel;
                 self.redraw(cx);
             }
             6010 => self.write_key(cx),
@@ -362,6 +366,13 @@ impl Shell {
         let place = (self.page, sequence, node);
         let operation = match self.animation.channel {
             Channel::Shape => removed_shape(place, time_ms),
+            Channel::Paint(part) => Operation::RemovePaintKeyframe {
+                page: self.page,
+                sequence,
+                node,
+                part,
+                time_ms,
+            },
             Channel::Property(property) => removed_key(place, property, time_ms),
         };
         self.animation_command(operation, cx);
@@ -373,34 +384,21 @@ impl Shell {
         let Some(id) = self.selection else {
             return self.animation.easing;
         };
-        let seq = self
-            .animation
-            .active_sequence
-            .and_then(|id| page.animation.sequence(id));
-        let (offset, duration) = self
-            .animation
-            .active_sequence
-            .and_then(|id| page.animation.sequence_timing(id))
-            .map_or((0, page.animation.duration_ms), |(o, d, _)| (o, d));
-        let time = self.animation.time_ms.saturating_sub(offset).min(duration);
-        if self.animation.channel == Channel::Shape {
-            let track = seq.map_or_else(
-                || page.animation.morph_tracks.iter().find(|t| t.node == id),
-                |s| s.morph_tracks.iter().find(|t| t.node == id),
-            );
-            track
-                .and_then(|t| t.keys.iter().find(|k| k.time_ms == time))
-                .map_or(self.animation.easing, |k| k.easing)
-        } else {
-            let property = self.animation.channel.property();
-            let track = seq.map_or_else(
-                || page.animation.track(id, property),
-                |s| s.track(id, property),
-            );
-            track
-                .and_then(|t| t.keys.iter().find(|k| k.time_ms == time))
-                .map_or(self.animation.easing, |k| k.easing)
-        }
+        let (sequence, time) = self.playhead(page);
+        self.easing_at(page, (sequence, time), id, self.animation.channel)
+            .unwrap_or(self.animation.easing)
+    }
+
+    /// The curve of the key a layer has at a time.
+    fn easing_at(
+        &self,
+        page: &Page,
+        (sequence, time_ms): (Option<SequenceId>, u32),
+        id: NodeId,
+        channel: Channel,
+    ) -> Option<Easing> {
+        let keys = channel.keys(&page.animation, sequence, id)?;
+        (keys.into_iter()).find_map(|(time, easing)| (time == time_ms).then_some(easing))
     }
 
     pub(super) fn commit_easing(&mut self, easing: Easing, cx: &mut Context<Self>) {
@@ -413,51 +411,49 @@ impl Shell {
         if page.node(id).is_none_or(|n| n.locked) {
             return;
         }
-        let sequence = self.animation.active_sequence;
-        let seq = sequence.and_then(|id| page.animation.sequence(id));
-        let (offset, duration) = sequence
-            .and_then(|id| page.animation.sequence_timing(id))
-            .map_or((0, page.animation.duration_ms), |(o, d, _)| (o, d));
-        let time_ms = self.animation.time_ms.saturating_sub(offset).min(duration);
-        let operation = if self.animation.channel == Channel::Shape {
-            seq.map_or_else(
-                || page.animation.morph_tracks.iter().find(|t| t.node == id),
-                |s| s.morph_tracks.iter().find(|t| t.node == id),
-            )
-            .and_then(|t| t.keys.iter().find(|k| k.time_ms == time_ms))
-            .map(|k| morph_operation(self.page, id, sequence, time_ms, k.path.clone(), easing))
-        } else {
-            let property = self.animation.channel.property();
-            seq.map_or_else(
-                || page.animation.track(id, property),
-                |s| s.track(id, property),
-            )
-            .and_then(|t| t.keys.iter().find(|k| k.time_ms == time_ms))
-            .map(|k| match sequence {
-                Some(sequence) => Operation::SetSequenceKeyframe {
-                    page: self.page,
-                    sequence,
-                    node: id,
-                    property,
-                    time_ms,
-                    value: k.value,
-                    easing,
-                },
-                None => Operation::SetKeyframe {
-                    page: self.page,
-                    node: id,
-                    property,
-                    time_ms,
-                    value: k.value,
-                    easing,
-                },
+        let (sequence, time_ms) = self.playhead(page);
+        let place = (self.page, sequence, id);
+        let animation = &page.animation;
+        let own = sequence.and_then(|id| animation.sequence(id));
+        let mut channels = vec![self.animation.channel];
+        // Along a curve both coordinates go at the same pace.
+        let across = [Property::X, Property::Y].map(Channel::Property);
+        if across.contains(&channels[0]) && animation.route(sequence, id).is_some() {
+            channels = across.to_vec();
+        }
+        let operations: Vec<Operation> = (channels.into_iter())
+            .filter_map(|channel| match channel {
+                Channel::Shape => {
+                    let tracks = own.map_or(&animation.morph_tracks, |own| &own.morph_tracks);
+                    let track = tracks.iter().find(|track| track.node == id)?;
+                    let key = track.keys.iter().find(|key| key.time_ms == time_ms)?;
+                    let path = key.path.clone();
+                    Some(morph_operation(
+                        self.page, id, sequence, time_ms, path, easing,
+                    ))
+                }
+                Channel::Paint(part) => {
+                    let mut tracks = animation.paints(sequence).iter();
+                    let track = tracks.find(|track| track.node == id && track.part == part)?;
+                    let key = track.keys.iter().find(|key| key.time_ms == time_ms)?;
+                    Some(paint_operation(place, time_ms, key.value.clone(), easing))
+                }
+                Channel::Property(property) => {
+                    let track = match own {
+                        Some(own) => own.track(id, property),
+                        None => animation.track(id, property),
+                    };
+                    let key = track?.keys.iter().find(|key| key.time_ms == time_ms)?;
+                    let key = designer_core::Keyframe { easing, ..*key };
+                    Some(placed_key(place, property, key))
+                }
             })
-        };
+            .collect();
         self.animation.easing = easing;
-        if let Some(op) = operation {
-            self.animation_command(op, cx);
-        } else {
+        if operations.is_empty() {
             self.redraw(cx);
+        } else {
+            self.animation_commands(&operations, cx);
         }
     }
 
@@ -649,7 +645,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         self.animation.pause();
-        let result = self.session.apply(operations);
+        let operations = match self.session.document().page(self.page) {
+            Some(page) => crate::route::splitting(page, operations.to_vec()),
+            None => operations.to_vec(),
+        };
+        let result = self.session.apply(&operations);
         let succeeded = result.is_ok();
         self.status = result
             .err()
@@ -733,22 +733,29 @@ impl Shell {
         }
     }
 
-    /// Whether a property has keys, and whether one is at the playhead.
-    pub(super) fn key_state(&self, id: NodeId, property: Property) -> (bool, bool) {
+    /// Whether a channel has keys, and whether one is at the playhead.
+    pub(super) fn key_state(&self, id: NodeId, channel: Channel) -> (bool, bool) {
         let Some(page) = self.session.document().page(self.page) else {
             return (false, false);
         };
-        let (sequence, time) = self.playhead(page);
-        let track = match sequence.and_then(|id| page.animation.sequence(id)) {
-            Some(sequence) => sequence.track(id, property),
-            None => page.animation.track(id, property),
-        };
-        track.map_or((false, false), |track| {
-            (
-                !track.keys.is_empty(),
-                track.keys.iter().any(|key| key.time_ms == time),
-            )
-        })
+        let (sequence, now) = self.playhead(page);
+        let keys = (channel.keys(&page.animation, sequence, id)).unwrap_or_default();
+        (!keys.is_empty(), keys.iter().any(|(time, _)| *time == now))
+    }
+
+    /// The operation that keys a part of the look at a time of a sequence,
+    /// keeping the curve of the key it replaces.
+    pub(super) fn paint_key_at(
+        &self,
+        (sequence, time_ms): (Option<SequenceId>, u32),
+        id: NodeId,
+        value: designer_core::PaintValue,
+    ) -> Operation {
+        let channel = Channel::Paint(value.part());
+        let easing = (self.session.document().page(self.page))
+            .and_then(|page| self.easing_at(page, (sequence, time_ms), id, channel))
+            .unwrap_or(self.animation.easing);
+        paint_operation((self.page, sequence, id), time_ms, value, easing)
     }
 
     /// The operation that keys a value at the playhead, keeping the curve of
@@ -772,39 +779,22 @@ impl Shell {
         value: f64,
     ) -> Option<Operation> {
         let page = self.session.document().page(self.page)?;
-        let track = match sequence.and_then(|id| page.animation.sequence(id)) {
-            Some(sequence) => sequence.track(id, property),
-            None => page.animation.track(id, property),
+        let easing = self
+            .easing_at(page, (sequence, time_ms), id, Channel::Property(property))
+            .unwrap_or(self.animation.easing);
+        let key = designer_core::Keyframe {
+            time_ms,
+            value,
+            easing,
         };
-        let easing = track
-            .and_then(|track| track.keys.iter().find(|key| key.time_ms == time_ms))
-            .map_or(self.animation.easing, |key| key.easing);
-        Some(match sequence {
-            Some(sequence) => Operation::SetSequenceKeyframe {
-                page: self.page,
-                sequence,
-                node: id,
-                property,
-                time_ms,
-                value,
-                easing,
-            },
-            None => Operation::SetKeyframe {
-                page: self.page,
-                node: id,
-                property,
-                time_ms,
-                value,
-                easing,
-            },
-        })
+        Some(placed_key((self.page, sequence, id), property, key))
     }
 
-    /// Put a key for a property of the selected layer at the playhead, or
+    /// Put a key for a channel of the selected layer at the playhead, or
     /// take away the one there.
-    pub(super) fn toggle_key(&mut self, id: NodeId, property: Property, cx: &mut Context<Self>) {
-        self.animation.channel = Channel::Property(property);
-        if self.key_state(id, property).1 {
+    pub(super) fn toggle_key(&mut self, id: NodeId, channel: Channel, cx: &mut Context<Self>) {
+        self.animation.channel = channel;
+        if self.key_state(id, channel).1 {
             self.remove_channel_key(cx);
         } else {
             self.write_key(cx);
@@ -825,7 +815,11 @@ impl Shell {
         };
         let operation = match self.animation.channel {
             Channel::Property(property) => {
-                self.key_operation(id, property, crate::timeline::value(node, property))
+                self.key_operation(id, property, self.moment_value(page, node, property))
+            }
+            Channel::Paint(part) => {
+                let value = designer_core::PaintValue::of(node, part);
+                Some(self.paint_key_at(self.playhead(page), id, value))
             }
             Channel::Shape => {
                 let NodeKind::Path { path } = &node.kind else {
@@ -1205,10 +1199,7 @@ impl Shell {
                 .into_any_element();
         };
         let active = selected && self.animation.channel == channel;
-        let label = match channel {
-            Channel::Property(property) => strings::property_label(property),
-            Channel::Shape => strings::shape_channel(),
-        };
+        let label = channel.label();
         let at = |time: u32| time as f32 / duration.max(1) as f32;
         let span = line.keys.first().zip(line.keys.last());
         let name = SharedString::from(format!("track-{}-{label}", node.0));
@@ -1477,22 +1468,7 @@ impl Shell {
 
     /// Whether the active channel has a key at the playhead.
     fn key_at_playhead(&self) -> bool {
-        let (Some(page), Some(id)) = (self.session.document().page(self.page), self.selection)
-        else {
-            return false;
-        };
-        match self.animation.channel {
-            Channel::Property(property) => self.key_state(id, property).1,
-            Channel::Shape => {
-                let (sequence, time) = self.playhead(page);
-                let tracks = sequence
-                    .and_then(|id| page.animation.sequence(id))
-                    .map_or(&page.animation.morph_tracks, |s| &s.morph_tracks);
-                tracks
-                    .iter()
-                    .any(|t| t.node == id && t.keys.iter().any(|key| key.time_ms == time))
-            }
-        }
+        (self.selection).is_some_and(|id| self.key_state(id, self.animation.channel).1)
     }
 
     /// The curve at the right of the tracks.
@@ -1646,6 +1622,8 @@ mod tests {
             duration_ms: 1000,
             tracks: Vec::new(),
             morph_tracks: vec![morph_track()],
+            paint_tracks: Vec::new(),
+            routes: Vec::new(),
             children: Vec::new(),
         });
         assert!(has_tracks(&animation));

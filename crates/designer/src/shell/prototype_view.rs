@@ -2,8 +2,8 @@
 //! each state changes.
 
 use super::*;
-use crate::inspector::{Field, number};
-use designer_core::Prototype;
+use crate::inspector::number;
+use designer_core::{Prototype, StrokeOverride};
 
 /// Change of duration per click, in milliseconds.
 const DURATION_STEP: u32 = 50;
@@ -26,8 +26,21 @@ pub(super) fn state_name(prototype: &Prototype, id: PrototypeStateId) -> String 
         .unwrap_or_default()
 }
 
-/// What a state changes in a layer, each with the field that undoes it.
-fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
+/// Something a state changes of a layer, that can be undone apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StateChange {
+    Place,
+    Rotation,
+    Opacity,
+    Fill,
+    Stroke,
+    Radius,
+    Effects,
+    Visible,
+}
+
+/// What a state changes in a layer, each with what undoes it.
+fn changes(node: &Node, change: &NodeOverride) -> Vec<(StateChange, String)> {
     let mut list = Vec::new();
     if let Some(bounds) = change.bounds {
         let base = node.bounds;
@@ -41,11 +54,11 @@ fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
         .filter(|(_, from, to)| from != to)
         .map(|(label, from, to)| format!("{label} {} → {}", number(from), number(to)))
         .collect();
-        list.push((Field::X, moved.join(", ")));
+        list.push((StateChange::Place, moved.join(", ")));
     }
     if let Some(rotation) = change.rotation {
         list.push((
-            Field::Rotation,
+            StateChange::Rotation,
             format!(
                 "{} {} → {}",
                 strings::rotation(),
@@ -56,7 +69,7 @@ fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
     }
     if let Some(opacity) = change.opacity {
         list.push((
-            Field::Opacity,
+            StateChange::Opacity,
             format!(
                 "{} {} → {} %",
                 strings::opacity(),
@@ -67,10 +80,46 @@ fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
     }
     if let Some(fill) = change.fill {
         let value = match fill {
+            FillOverride::Set(_) if change.gradient.is_some() => change
+                .gradient
+                .as_ref()
+                .map(|own| strings::gradient_name(own.kind))
+                .unwrap_or_default()
+                .to_owned(),
             FillOverride::Set(color) => format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b),
             FillOverride::Clear => strings::no_fill_value().to_owned(),
         };
-        list.push((Field::Fill, format!("{} {value}", strings::fill())));
+        list.push((StateChange::Fill, format!("{} {value}", strings::fill())));
+    }
+    if let Some(stroke) = change.stroke {
+        let value = match stroke {
+            StrokeOverride::Set(stroke) => {
+                let color = stroke.color;
+                let color = format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b);
+                format!("{color}, {}", number(stroke.width))
+            }
+            StrokeOverride::Clear => strings::no_stroke_value().to_owned(),
+        };
+        list.push((
+            StateChange::Stroke,
+            format!("{}: {value}", strings::stroke_color()),
+        ));
+    }
+    if let Some(radius) = change.corner_radius {
+        let from = node.kind.corner_radius().unwrap_or(0.0);
+        list.push((
+            StateChange::Radius,
+            format!(
+                "{} {} → {}",
+                strings::radius(),
+                number(from),
+                number(radius)
+            ),
+        ));
+    }
+    if let Some(effects) = &change.effects {
+        let value = strings::effects_told(effects.len());
+        list.push((StateChange::Effects, value));
     }
     if let Some(visible) = change.visible {
         let value = if visible {
@@ -78,7 +127,10 @@ fn changes(node: &Node, change: &NodeOverride) -> Vec<(Field, String)> {
         } else {
             strings::no()
         };
-        list.push((Field::Visible, format!("{} {value}", strings::visible())));
+        list.push((
+            StateChange::Visible,
+            format!("{} {value}", strings::visible()),
+        ));
     }
     list
 }
@@ -344,8 +396,8 @@ impl Shell {
                 let Some(node) = page.node(change.node) else {
                     continue;
                 };
-                for (field, summary) in changes(node, change) {
-                    rows.push(self.change_row(node, field, summary, palette, cx));
+                for (what, summary) in changes(node, change) {
+                    rows.push(self.change_row(node, what, summary, palette, cx));
                 }
             }
             if rows.is_empty() {
@@ -485,13 +537,13 @@ impl Shell {
     fn change_row(
         &self,
         node: &Node,
-        field: Field,
+        what: StateChange,
         summary: String,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = node.id;
-        let name = SharedString::from(format!("change-{}-{}", id.0, field as u64));
+        let name = SharedString::from(format!("change-{}-{}", id.0, what as u64));
         div()
             .flex()
             .items_center()
@@ -511,18 +563,18 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, _, cx| this.select_layer(id, cx))),
             )
             .child(command(
-                SharedString::from(format!("undo-change-{}-{}", id.0, field as u64)),
+                SharedString::from(format!("undo-change-{}-{}", id.0, what as u64)),
                 Icon::Reset,
                 strings::remove_change(),
                 !node.locked,
                 palette,
-                cx.listener(move |this, _, _, cx| this.remove_change(id, field, cx)),
+                cx.listener(move |this, _, _, cx| this.remove_change(id, what, cx)),
             ))
             .into_any_element()
     }
 
     /// Give a property of the state shown its base value again.
-    fn remove_change(&mut self, id: NodeId, field: Field, cx: &mut Context<Self>) {
+    pub(super) fn remove_change(&mut self, id: NodeId, what: StateChange, cx: &mut Context<Self>) {
         let state = self.prototype_preview.state();
         self.edit_prototype(
             |prototype| {
@@ -530,21 +582,18 @@ impl Shell {
                     return;
                 };
                 if let Some(change) = state.overrides.iter_mut().find(|c| c.node == id) {
-                    match field {
-                        Field::Fill => change.fill = None,
-                        Field::Opacity => change.opacity = None,
-                        Field::Rotation => change.rotation = None,
-                        Field::Visible => change.visible = None,
-                        _ => change.bounds = None,
+                    match what {
+                        StateChange::Place => change.bounds = None,
+                        StateChange::Rotation => change.rotation = None,
+                        StateChange::Opacity => change.opacity = None,
+                        StateChange::Fill => (change.fill, change.gradient) = (None, None),
+                        StateChange::Stroke => change.stroke = None,
+                        StateChange::Radius => change.corner_radius = None,
+                        StateChange::Effects => change.effects = None,
+                        StateChange::Visible => change.visible = None,
                     }
                 }
-                state.overrides.retain(|change| {
-                    change.bounds.is_some()
-                        || change.rotation.is_some()
-                        || change.fill.is_some()
-                        || change.opacity.is_some()
-                        || change.visible.is_some()
-                });
+                state.overrides.retain(|change| !change.is_empty());
             },
             cx,
         );
@@ -561,20 +610,25 @@ mod tests {
         node.bounds = Rect::new(948.0, 0.0, 300.0, 600.0);
         node.opacity = 1.0;
         let change = NodeOverride {
-            rotation: None,
-            node: node.id,
             bounds: Some(Rect::new(590.0, 0.0, 300.0, 600.0)),
             fill: Some(FillOverride::Set(Color::rgb(255, 0, 16))),
             opacity: Some(0.45),
             visible: Some(false),
+            stroke: Some(StrokeOverride::Clear),
+            effects: Some(vec![designer_core::Effect::new(
+                designer_core::EffectKind::DropShadow,
+            )]),
+            ..NodeOverride::new(node.id)
         };
         assert_eq!(
             changes(&node, &change),
             [
-                (Field::X, "X 948 → 590".to_owned()),
-                (Field::Opacity, "Opacidad 100 → 45 %".to_owned()),
-                (Field::Fill, "Relleno #FF0010".to_owned()),
-                (Field::Visible, "Visible No".to_owned()),
+                (StateChange::Place, "X 948 → 590".to_owned()),
+                (StateChange::Opacity, "Opacidad 100 → 45 %".to_owned()),
+                (StateChange::Fill, "Relleno #FF0010".to_owned()),
+                (StateChange::Stroke, "Trazo: sin trazo".to_owned()),
+                (StateChange::Effects, "1 efecto".to_owned()),
+                (StateChange::Visible, "Visible No".to_owned()),
             ]
         );
     }

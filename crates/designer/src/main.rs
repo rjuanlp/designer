@@ -32,6 +32,7 @@ mod inspector;
 mod layers;
 mod path_edit;
 mod prototype_preview;
+mod route;
 mod stage;
 mod strings;
 #[cfg(any(windows, test))]

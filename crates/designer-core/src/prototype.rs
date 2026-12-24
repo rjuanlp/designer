@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Color, Node, NodeId, Page, Rect, SharedNode,
+    Color, Effect, Gradient, Node, NodeId, Page, Rect, SharedNode, Stroke,
     animation::{Easing, MAX_DURATION_MS},
 };
 
@@ -68,6 +68,67 @@ pub struct NodeOverride {
     /// Replacement rotation, in degrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<f64>,
+    /// Gradient painted instead of the color of the replacement fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Gradient>,
+    /// Replacement outline or an instruction to remove it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<StrokeOverride>,
+    /// Replacement shadows and blurs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<Effect>>,
+    /// Replacement corner radius, of a layer that has corners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<f64>,
+}
+
+impl NodeOverride {
+    /// One that changes nothing yet.
+    pub fn new(node: NodeId) -> Self {
+        Self {
+            node,
+            bounds: None,
+            fill: None,
+            opacity: None,
+            visible: None,
+            rotation: None,
+            gradient: None,
+            stroke: None,
+            effects: None,
+            corner_radius: None,
+        }
+    }
+
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::new(self.node)
+    }
+
+    /// Give its changes to the layer.
+    pub fn give(&self, node: &mut Node) {
+        apply_override(node, self);
+    }
+
+    /// Whether every value is one a layer can have.
+    fn is_valid(&self) -> bool {
+        self.gradient.as_ref().is_none_or(|gradient| {
+            gradient.is_valid() && matches!(self.fill, Some(FillOverride::Set(_)))
+        }) && !matches!(self.stroke, Some(StrokeOverride::Set(stroke)) if !stroke.is_valid())
+            && self.effects.as_ref().is_none_or(|effects| {
+                effects.len() <= crate::MAX_EFFECTS && effects.iter().all(Effect::is_valid)
+            })
+            && (self.corner_radius).is_none_or(|radius| radius.is_finite() && radius >= 0.0)
+    }
+}
+
+/// How a state changes a node's outline.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", content = "stroke", rename_all = "snake_case")]
+pub enum StrokeOverride {
+    /// Replace the base outline.
+    Set(Stroke),
+    /// Remove the base outline.
+    Clear,
 }
 
 /// A named prototype state.
@@ -183,6 +244,12 @@ impl Prototype {
                 if !overridden_nodes.insert(change.node) {
                     return Err(format!(
                         "prototype state {} overrides node {} more than once",
+                        state.id.0, change.node.0
+                    ));
+                }
+                if !change.is_valid() {
+                    return Err(format!(
+                        "prototype state {} has an invalid look for node {}",
                         state.id.0, change.node.0
                     ));
                 }
@@ -360,18 +427,18 @@ fn interpolate_node(target: &mut Node, source: &Node, progress: f64) -> bool {
     } else {
         target.opacity = interpolate(target.opacity, source.opacity, progress);
     }
-    if target.gradient != source.gradient {
-        target.gradient = crate::gradient::between_fills(
-            (target.fill, target.gradient.as_ref()),
-            (source.fill, source.gradient.as_ref()),
-            progress,
-        );
+    (target.fill, target.gradient) = mix_fill(
+        (target.fill, target.gradient.as_ref()),
+        (source.fill, source.gradient.as_ref()),
+        progress,
+    );
+    target.stroke = mix_stroke(target.stroke, source.stroke, progress);
+    if let (Some(radius), Some(to)) = (target.kind.corner_radius_mut(), source.kind.corner_radius())
+    {
+        *radius = interpolate(*radius, to, progress);
     }
     if target.effects != source.effects {
         target.effects = crate::effects::between(&target.effects, &source.effects, progress);
-    }
-    if target.fill != source.fill {
-        target.fill = interpolate_fill(target.fill, source.fill, progress);
     }
     if progress >= 1.0 {
         target.visible = source.visible;
@@ -417,7 +484,18 @@ fn apply_override(node: &mut Node, change: &NodeOverride) {
         node.rotation = rotation;
     }
     if change.fill.is_some() {
-        node.gradient = None;
+        node.gradient.clone_from(&change.gradient);
+    }
+    match change.stroke {
+        Some(StrokeOverride::Set(stroke)) => node.stroke = Some(stroke),
+        Some(StrokeOverride::Clear) => node.stroke = None,
+        None => {}
+    }
+    if let Some(effects) = &change.effects {
+        node.effects.clone_from(effects);
+    }
+    if let (Some(radius), Some(own)) = (change.corner_radius, node.kind.corner_radius_mut()) {
+        *own = radius;
     }
     match change.fill {
         Some(FillOverride::Set(fill)) => node.fill = Some(fill),
@@ -432,7 +510,57 @@ fn apply_override(node: &mut Node, change: &NodeOverride) {
     }
 }
 
-fn interpolate(from: f64, to: f64, progress: f64) -> f64 {
+/// The fill there is on the way between two.
+pub(crate) fn mix_fill(
+    from: (Option<Color>, Option<&Gradient>),
+    to: (Option<Color>, Option<&Gradient>),
+    progress: f64,
+) -> (Option<Color>, Option<Gradient>) {
+    let gradient = if from.1 == to.1 {
+        from.1.cloned()
+    } else {
+        crate::gradient::between_fills(from, to, progress)
+    };
+    let color = if from.0 == to.0 {
+        from.0
+    } else {
+        interpolate_fill(from.0, to.0, progress)
+    };
+    (color, gradient)
+}
+
+/// The outline there is on the way between two. One that appears or goes
+/// does it little by little.
+pub(crate) fn mix_stroke(
+    from: Option<Stroke>,
+    to: Option<Stroke>,
+    progress: f64,
+) -> Option<Stroke> {
+    if from == to || progress <= 0.0 {
+        return from;
+    }
+    if progress >= 1.0 {
+        return to;
+    }
+    let gone = |stroke: Stroke| Stroke {
+        color: Color {
+            a: 0,
+            ..stroke.color
+        },
+        ..stroke
+    };
+    let (from, to) = (
+        from.or_else(|| to.map(gone))?,
+        to.or_else(|| from.map(gone))?,
+    );
+    Some(Stroke {
+        width: interpolate(from.width, to.width, progress),
+        color: interpolate_fill(Some(from.color), Some(to.color), progress)?,
+        ..from
+    })
+}
+
+pub(crate) fn interpolate(from: f64, to: f64, progress: f64) -> f64 {
     if progress <= 0.0 {
         from
     } else if progress >= 1.0 {
@@ -495,12 +623,10 @@ mod tests {
             id: PrototypeStateId(1),
             name: "Hover".to_owned(),
             overrides: vec![NodeOverride {
-                rotation: None,
-                node: NodeId(1),
                 bounds: Some(Rect::new(20.0, 10.0, 100.0, 80.0)),
                 fill: Some(FillOverride::Set(Color::rgb(200, 100, 50))),
                 opacity: Some(0.5),
-                visible: None,
+                ..NodeOverride::new(NodeId(1))
             }],
         });
         prototype.transitions.push(PrototypeTransition {

@@ -659,6 +659,8 @@ mod tests {
                     easing: Easing::Linear,
                 }],
             }],
+            paint_tracks: vec![],
+            routes: vec![],
             children: vec![],
         });
         assert!(has_morph(page, id));

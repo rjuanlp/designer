@@ -2,8 +2,8 @@
 use designer_core::{
     Color, ComponentRole, Document, FillOverride, HorizontalConstraint, ImageScaleMode,
     LayoutAlign, LayoutDirection, LayoutJustify, LineHeight, Node, NodeId, NodeKind, NodeOverride,
-    Operation, Padding, Page, PrototypeStateId, Rect, SharedNode, Stroke, TextAlign, TextSizing,
-    TextStyle, VerticalConstraint,
+    Operation, Padding, Page, PrototypeStateId, Rect, SharedNode, Stroke, StrokeOverride,
+    TextAlign, TextSizing, TextStyle, VerticalConstraint,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +205,9 @@ impl Field {
                 | Self::Height
                 | Self::Rotation
                 | Self::Fill
+                | Self::StrokeColor
+                | Self::StrokeWidth
+                | Self::Radius
                 | Self::Opacity
                 | Self::Visible
         )
@@ -1078,24 +1081,7 @@ pub(crate) fn effective_node(
         .and_then(|s| page.prototype.state(s))
         .and_then(|s| s.overrides.iter().find(|o| o.node == id))
     {
-        if let Some(bounds) = o.bounds {
-            node.bounds = bounds;
-        }
-        if let Some(rotation) = o.rotation {
-            node.rotation = rotation;
-        }
-        if let Some(fill) = o.fill {
-            node.fill = match fill {
-                FillOverride::Clear => None,
-                FillOverride::Set(c) => Some(c),
-            };
-        }
-        if let Some(visible) = o.visible {
-            node.visible = visible;
-        }
-        if let Some(opacity) = o.opacity {
-            node.opacity = opacity;
-        }
+        o.give(&mut node);
     }
     Some(node)
 }
@@ -1109,7 +1095,10 @@ pub(crate) fn edit_operation(
     reset: bool,
 ) -> Result<Vec<Operation>, ()> {
     let effective = effective_node(page, id, state).ok_or(())?;
-    let mut op = operation(page, id, field, value)?;
+    // What is given in parts starts from the ones seen.
+    let shown = (state.filter(|_| matches!(field, Field::StrokeColor | Field::StrokeWidth)))
+        .and_then(|state| page.in_prototype_state(state));
+    let mut op = operation(shown.as_ref().unwrap_or(page), id, field, value)?;
     if let Operation::SetBounds { bounds, .. } = &mut op {
         let parsed = *bounds;
         *bounds = effective.bounds;
@@ -1172,6 +1161,10 @@ pub(crate) fn state_operation(
     let id = match edit {
         Operation::SetBounds { node, .. }
         | Operation::SetFill { node, .. }
+        | Operation::SetGradient { node, .. }
+        | Operation::SetStroke { node, .. }
+        | Operation::SetEffects { node, .. }
+        | Operation::SetCornerRadius { node, .. }
         | Operation::SetOpacity { node, .. }
         | Operation::SetRotation { node, .. }
         | Operation::SetVisible { node, .. } => node,
@@ -1182,21 +1175,26 @@ pub(crate) fn state_operation(
         .iter()
         .position(|o| o.node == id)
         .unwrap_or_else(|| {
-            target.overrides.push(NodeOverride {
-                rotation: None,
-                node: id,
-                bounds: None,
-                fill: None,
-                opacity: None,
-                visible: None,
-            });
+            target.overrides.push(NodeOverride::new(id));
             target.overrides.len() - 1
         });
     let o = &mut target.overrides[index];
     match edit {
         Operation::SetBounds { bounds, .. } => o.bounds = (!reset).then_some(bounds),
         Operation::SetFill { fill, .. } => {
+            o.gradient = None;
             o.fill = (!reset).then_some(fill.map_or(FillOverride::Clear, FillOverride::Set))
+        }
+        Operation::SetGradient { gradient, .. } => {
+            o.fill = (!reset).then_some(FillOverride::Set(gradient.first_color()));
+            o.gradient = (!reset).then_some(gradient);
+        }
+        Operation::SetStroke { stroke, .. } => {
+            o.stroke = (!reset).then_some(stroke.map_or(StrokeOverride::Clear, StrokeOverride::Set))
+        }
+        Operation::SetEffects { effects, .. } => o.effects = (!reset).then_some(effects),
+        Operation::SetCornerRadius { corner_radius, .. } => {
+            o.corner_radius = (!reset).then_some(corner_radius);
         }
         Operation::SetOpacity { opacity, .. } => o.opacity = (!reset).then_some(opacity),
         Operation::SetRotation { rotation, .. } => {
@@ -1205,13 +1203,7 @@ pub(crate) fn state_operation(
         Operation::SetVisible { visible, .. } => o.visible = (!reset).then_some(visible),
         _ => unreachable!(),
     }
-    target.overrides.retain(|o| {
-        o.bounds.is_some()
-            || o.rotation.is_some()
-            || o.fill.is_some()
-            || o.opacity.is_some()
-            || o.visible.is_some()
-    });
+    target.overrides.retain(|o| !o.is_empty());
     Ok(Operation::SetPrototype {
         page: page.id,
         prototype,

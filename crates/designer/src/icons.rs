@@ -142,6 +142,10 @@ pub enum Icon {
     TurnLeft,
     /// A quarter turn to the right.
     TurnRight,
+    /// A layer that looks to where its route goes.
+    RouteFaces,
+    /// A straight line between two places.
+    RouteStraight,
     /// Align text to the left.
     AlignLeft,
     /// Center text.
@@ -266,7 +270,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 126] = [
+    pub const ALL: [Self; 128] = [
         Self::Tiles,
         Self::PanelLeft,
         Self::PanelRight,
@@ -333,6 +337,8 @@ impl Icon {
         Self::Unlink,
         Self::TurnLeft,
         Self::TurnRight,
+        Self::RouteFaces,
+        Self::RouteStraight,
         Self::AlignLeft,
         Self::AlignCenter,
         Self::AlignRight,
@@ -803,6 +809,14 @@ impl Icon {
             Self::TurnRight => (
                 "icons/turn-right.svg",
                 r#"<path d="M12.9 6.2a5.2 5.2 0 1 0 .3 2.6M13.2 3v3.4H9.8"/>"#,
+            ),
+            Self::RouteFaces => (
+                "icons/route-faces.svg",
+                r#"<path d="M2.5 13C2.5 7 6 4.5 12.5 4.5M9.5 1.5l3.5 3-3.5 3"/>"#,
+            ),
+            Self::RouteStraight => (
+                "icons/route-straight.svg",
+                r#"<path d="M4.8 11.2l6.4-6.4M1.8 11.2h3v3h-3zM11.2 1.8h3v3h-3z"/>"#,
             ),
             Self::AlignLeft => (
                 "icons/align-left.svg",

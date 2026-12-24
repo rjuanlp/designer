@@ -1040,7 +1040,49 @@ pub fn property_label(property: designer_core::Property) -> &'static str {
         Property::Height => height(),
         Property::Opacity => opacity(),
         Property::Rotation => rotation(),
+        Property::Radius => radius(),
     }
+}
+
+pub fn paint_label(part: designer_core::PaintPart) -> &'static str {
+    use designer_core::PaintPart;
+    match part {
+        PaintPart::Fill => fill(),
+        PaintPart::Stroke => stroke_color(),
+        PaintPart::Effects => effects(),
+    }
+}
+
+pub fn no_stroke_value() -> &'static str {
+    pick("sin trazo", "no stroke")
+}
+
+/// What a state leaves in a layer, as one of its changes.
+pub fn effects_told(count: usize) -> String {
+    match count {
+        0 => pick("Sin efectos", "No effects").into(),
+        1 => pick("1 efecto", "1 effect").into(),
+        n => say!("{n} efectos", "{n} effects"),
+    }
+}
+
+pub fn route() -> &'static str {
+    pick("Ruta", "Route")
+}
+pub fn route_hint() -> &'static str {
+    pick(
+        "Arrastra en el lienzo el punto del centro de la línea para curvarla",
+        "Drag the point in the middle of the line on the canvas to bend it",
+    )
+}
+pub fn route_faces() -> &'static str {
+    pick(
+        "Girar la capa hacia donde va",
+        "Turn the layer to where it goes",
+    )
+}
+pub fn route_straight() -> &'static str {
+    pick("Volver a líneas rectas", "Back to straight lines")
 }
 
 pub fn milliseconds(time: u32) -> String {
@@ -1897,10 +1939,20 @@ pub fn cut() -> &'static str {
 pub fn paste() -> &'static str {
     pick("Pegar", "Paste")
 }
+/// The layer of a picture that comes from the clipboard.
+pub fn pasted_image() -> &'static str {
+    pick("Imagen pegada", "Pasted image")
+}
+pub fn paste_image_failed(error: &impl std::fmt::Display) -> String {
+    say!(
+        "No se pudo pegar la imagen: {error}",
+        "The image could not be pasted: {error}"
+    )
+}
 pub fn nothing_to_paste() -> &'static str {
     pick(
-        "No hay capas copiadas para pegar",
-        "There are no copied layers to paste",
+        "No hay capas ni imágenes copiadas para pegar",
+        "There are no copied layers or images to paste",
     )
 }
 pub fn group() -> &'static str {
@@ -2828,11 +2880,14 @@ pub fn step_name(operation: &str) -> &'static str {
         "set_keyframe"
         | "set_sequence_keyframe"
         | "set_morph_keyframe"
+        | "set_paint_keyframe"
         | "set_sequence_morph_keyframe" => pick("Poner clave", "Set key"),
         "remove_keyframe"
         | "remove_sequence_keyframe"
         | "remove_morph_keyframe"
+        | "remove_paint_keyframe"
         | "remove_sequence_morph_keyframe" => pick("Quitar clave", "Remove key"),
+        "set_route" => pick("Cambiar ruta", "Change route"),
         "set_duration" => pick("Cambiar duración", "Change duration"),
         "add_sequence" | "remove_sequence" | "set_sequence_timing" => {
             pick("Cambiar secuencia", "Change sequence")

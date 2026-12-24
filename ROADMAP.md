@@ -10,7 +10,7 @@
 | 6 | Benchmark, packaging, fork onboarding and release review | Partial: see the [release review](replica/release-review.md). |
 
 Next, in no fixed order and without promised dates:
-animated effects, drag reordering in auto layout, interactions from any state, tests on other GPUs, and a frozen
+drag reordering in auto layout, interactions from any state, tests on other GPUs, and a frozen
 `.dsg` format. No cloud, developer mode, code generation or
 writing of .fig files is planned. [Features](replica/features.csv) has the
 status in detail.
@@ -26,7 +26,7 @@ take it out of the program and not lose it. Only the first has been started.
 2. ~~Shadows and rotation, also when importing from Figma.~~ Done on 2026-12-23.
 3. ~~A promise that files saved in the alpha open in every later version, with
    real files of each version kept as tests.~~ Done on 2026-12-23: one of each of the
-   twelve versions, in `crates/designer-engine/tests/files`.
+   thirteen versions, in `crates/designer-engine/tests/files`.
 4. The owner makes a whole screen from start to finish, exports it and opens it again,
    with no unexpected exits and no lost work, writing down each place where the work
    gets stuck.

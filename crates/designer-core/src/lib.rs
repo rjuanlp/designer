@@ -17,6 +17,7 @@ mod gradient;
 pub mod images;
 pub mod layout;
 mod model;
+mod paints;
 mod prototype;
 mod sample;
 mod structure;
@@ -50,10 +51,12 @@ pub use model::{
     PageId, PathContour, PathData, PathPoint, PathSegment, Rect, SharedNode, SharedPage, Stroke,
     StrokeAlign, StrokeSides,
 };
+pub use paints::{Bend, Leg, PaintKeyframe, PaintPart, PaintTrack, PaintValue, Route, legs};
 pub use prototype::{
     DEFAULT_PROTOTYPE_DURATION_MS, FillOverride, INITIAL_STATE, MAX_NODE_OVERRIDES,
     MAX_PROTOTYPE_STATES, MAX_PROTOTYPE_TRANSITIONS, NodeOverride, Prototype, PrototypeState,
-    PrototypeStateId, PrototypeTransition, PrototypeTrigger, interpolate_prototype_pages,
+    PrototypeStateId, PrototypeTransition, PrototypeTrigger, StrokeOverride,
+    interpolate_prototype_pages,
 };
 pub use sample::sample_document;
 pub use turn::{MAX_ROTATION, Placement, Turn};

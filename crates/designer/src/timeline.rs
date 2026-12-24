@@ -2,26 +2,70 @@
 
 use std::time::Instant;
 
-use designer_core::{Easing, Node, Property, SequenceId};
+use designer_core::{Animation, Easing, Node, NodeId, PaintPart, Property, SequenceId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Channel {
     Property(Property),
+    /// A fill, an outline or the effects.
+    Paint(PaintPart),
     Shape,
 }
 
 impl Channel {
+    /// Every one, in the order of the rows.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (Property::ALL.into_iter().map(Self::Property))
+            .chain(PaintPart::ALL.into_iter().map(Self::Paint))
+            .chain([Self::Shape])
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Property(property) => crate::strings::property_label(property),
+            Self::Paint(part) => crate::strings::paint_label(part),
+            Self::Shape => crate::strings::shape_channel(),
+        }
+    }
+
+    /// Its keys for a layer in a sequence, or in the page itself: the time
+    /// and the curve of each one. None without a track.
+    pub fn keys(
+        self,
+        animation: &Animation,
+        sequence: Option<SequenceId>,
+        node: NodeId,
+    ) -> Option<Vec<(u32, Easing)>> {
+        let sequence = match sequence {
+            Some(id) => Some(animation.sequence(id)?),
+            None => None,
+        };
+        match self {
+            Self::Property(property) => {
+                let track = match sequence {
+                    Some(own) => own.track(node, property),
+                    None => animation.track(node, property),
+                };
+                Some((track?.keys.iter().map(|key| (key.time_ms, key.easing))).collect())
+            }
+            Self::Paint(part) => {
+                let tracks = sequence.map_or(&animation.paint_tracks, |own| &own.paint_tracks);
+                let track = (tracks.iter()).find(|own| own.node == node && own.part == part);
+                Some((track?.keys.iter().map(|key| (key.time_ms, key.easing))).collect())
+            }
+            Self::Shape => {
+                let tracks = sequence.map_or(&animation.morph_tracks, |own| &own.morph_tracks);
+                let track = tracks.iter().find(|own| own.node == node);
+                Some((track?.keys.iter().map(|key| (key.time_ms, key.easing))).collect())
+            }
+        }
+    }
+
     pub fn for_selection(self, is_path: bool) -> Self {
         if self == Self::Shape && !is_path {
             Self::Property(Property::X)
         } else {
             self
-        }
-    }
-    pub fn property(self) -> Property {
-        match self {
-            Self::Property(property) => property,
-            Self::Shape => Property::X,
         }
     }
 }
@@ -90,6 +134,7 @@ pub(crate) fn value(node: &Node, property: Property) -> f64 {
         Property::Height => node.bounds.height,
         Property::Opacity => node.opacity,
         Property::Rotation => node.rotation,
+        Property::Radius => node.kind.corner_radius().unwrap_or(0.0),
     }
 }
 

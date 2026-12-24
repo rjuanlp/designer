@@ -45,6 +45,12 @@ node geometry/fill/opacity, keyframes, nested sequences, morph keys and
 interactive prototype states. A transaction either commits fully or leaves
 document and history untouched; one transaction creates one undo entry. A
 stale revision returns a conflict. Read the document again before retrying.
+`set_paint_keyframe` (`page`, optional `sequence`, `node`, `time_ms`, `value`, optional
+`easing`) keys a fill, an outline or the effects, and `remove_paint_keyframe` takes the
+`part` away at a time. `set_route` (`page`, optional `sequence`, `node`, `bends`, optional
+`faces`) bends the way of a node between the keys that both its `x` and `y` have; an empty
+list makes it straight again. Their values are those of the
+[format](dsg-format.md#the-look-in-animations-and-states-schema-13).
 The editor operations also include `set_corner_radius` (rectangles only),
 `set_visible`, `set_locked`, `reorder_node`, and `set_clips_content` (frames only).
 Each takes `page` and `node` IDs plus its named value (`corner_radius`, `visible`,

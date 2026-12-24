@@ -8,6 +8,7 @@ use super::prototype_view::{InteractionKey, key, state_name};
 use super::*;
 use crate::inspector::{Choice, Field, color_text};
 use crate::motion;
+use crate::timeline::Channel;
 use designer_core::{MorphTrack, Property, PrototypeTrigger, Track};
 use designer_engine::preferences::Interface;
 use designer_render::document::absolute_bounds;
@@ -100,11 +101,15 @@ fn place(piece: Area, size: (f32, f32), canvas: (f32, f32), taken: &[Area]) -> (
 }
 
 /// The first and the last moment of what a layer does.
-fn span(tracks: &[Track], shapes: &[MorphTrack], node: NodeId) -> Option<(u32, u32)> {
-    let own = tracks.iter().filter(|track| track.node == node);
-    let shapes = shapes.iter().filter(|track| track.node == node);
-    let times: Vec<u32> = (own.flat_map(|track| &track.keys).map(|key| key.time_ms))
-        .chain(shapes.flat_map(|track| &track.keys).map(|key| key.time_ms))
+fn span(
+    animation: &designer_core::Animation,
+    sequence: Option<designer_core::SequenceId>,
+    node: NodeId,
+) -> Option<(u32, u32)> {
+    let times: Vec<u32> = Channel::all()
+        .filter_map(|channel| channel.keys(animation, sequence, node))
+        .flatten()
+        .map(|(time, _)| time)
         .collect();
     Some((*times.iter().min()?, *times.iter().max()?))
 }
@@ -238,6 +243,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Option<AnyElement>)> {
         let (id, since) = self.beside.shown?;
+        // It would jump while the route changes under the pointer.
+        if self.route_drag.is_some() {
+            return None;
+        }
         let page = self.page_on_canvas()?;
         let node = self.effective_node(id)?;
         let bounds = absolute_bounds(&page, id)?;
@@ -272,6 +281,7 @@ impl Shell {
         taken.extend(
             (self.floating_areas().into_iter()).map(|area| area.moved((-origin.0, -origin.1))),
         );
+        taken.extend(self.route_marks(origin));
         let at = place(piece, (width, HEIGHT), canvas, &taken);
         let seen = if motion::enabled() {
             motion::brake(since.elapsed().as_secs_f32() / motion::OPEN.as_secs_f32())
@@ -741,18 +751,41 @@ impl Shell {
         let keys = [
             (
                 strings::position(),
-                &[Property::X, Property::Y][..],
+                &[
+                    Channel::Property(Property::X),
+                    Channel::Property(Property::Y),
+                ][..],
                 94.0_f32,
             ),
             (
                 strings::font_size(),
-                &[Property::Width, Property::Height][..],
+                &[
+                    Channel::Property(Property::Width),
+                    Channel::Property(Property::Height),
+                ][..],
                 86.0,
             ),
-            (strings::rotation(), &[Property::Rotation][..], 62.0),
-            (strings::opacity(), &[Property::Opacity][..], 96.0),
+            (
+                strings::rotation(),
+                &[Channel::Property(Property::Rotation)][..],
+                62.0,
+            ),
+            (
+                strings::opacity(),
+                &[Channel::Property(Property::Opacity)][..],
+                96.0,
+            ),
+            (
+                strings::fill(),
+                &[Channel::Paint(designer_core::PaintPart::Fill)][..],
+                84.0,
+            ),
         ];
         let keys = (keys.into_iter().enumerate())
+            .filter(|(_, (_, channels, _))| {
+                !channels.contains(&Channel::Paint(designer_core::PaintPart::Fill))
+                    || crate::inspector::Field::Fill.available(node)
+            })
             .map(|(index, (label, properties, width))| {
                 let states: Vec<_> = (properties.iter())
                     .map(|property| self.key_state(id, *property))
@@ -820,7 +853,7 @@ impl Shell {
 
     /// Give several properties a key at the playhead, or take away those
     /// there if every one has it.
-    fn toggle_keys(&mut self, id: NodeId, properties: &'static [Property], cx: &mut Context<Self>) {
+    fn toggle_keys(&mut self, id: NodeId, properties: &'static [Channel], cx: &mut Context<Self>) {
         let Some(page) = self.session.document().page(self.page) else {
             return;
         };
@@ -831,18 +864,31 @@ impl Shell {
         };
         let all = (properties.iter()).all(|property| self.key_state(id, *property).1);
         let operations: Vec<Operation> = (properties.iter())
-            .filter_map(|property| {
-                if all {
+            .filter_map(|channel| match *channel {
+                Channel::Property(property) if all => {
                     let place = (self.page, sequence, id);
-                    Some(timeline_view::removed_key(place, *property, time_ms))
-                } else {
-                    let value = crate::timeline::value(node, *property);
-                    self.key_operation(id, *property, value)
+                    Some(timeline_view::removed_key(place, property, time_ms))
                 }
+                Channel::Property(property) => {
+                    let value = self.moment_value(page, node, property);
+                    self.key_operation(id, property, value)
+                }
+                Channel::Paint(part) if all => Some(Operation::RemovePaintKeyframe {
+                    page: self.page,
+                    sequence,
+                    node: id,
+                    part,
+                    time_ms,
+                }),
+                Channel::Paint(part) => {
+                    let value = designer_core::PaintValue::of(node, part);
+                    Some(self.paint_key_at((sequence, time_ms), id, value))
+                }
+                Channel::Shape => None,
             })
             .collect();
         if let Some(property) = properties.first() {
-            self.animation.channel = crate::timeline::Channel::Property(*property);
+            self.animation.channel = *property;
         }
         self.animation_commands(&operations, cx);
     }
@@ -863,8 +909,12 @@ impl Shell {
 
     /// When a layer begins and ends to move, and when all of it ends.
     fn move_span(&self, id: NodeId) -> Option<(u32, u32, u32)> {
-        let (tracks, shapes, end) = self.active_tracks()?;
-        span(tracks, shapes, id).map(|(from, to)| (from, to, end))
+        let animation = &self.session.document().page(self.page)?.animation;
+        let sequence = self.animation.active_sequence;
+        let own = sequence.and_then(|id| animation.sequence(id));
+        let end = own.map_or(animation.duration_ms, |own| own.duration_ms);
+        let (from, to) = span(animation, own.map(|own| own.id), id)?;
+        Some((from, to, end))
     }
 
     /// Make what a layer does last another time.
@@ -872,11 +922,13 @@ impl Shell {
         let Some((tracks, shapes, _)) = self.active_tracks() else {
             return;
         };
-        let Some(whole) = span(tracks, shapes, id) else {
+        let Some(page) = self.session.document().page(self.page) else {
             return;
         };
-        let page = self.session.document().page(self.page);
-        let sequence = page.and_then(|page| self.playhead(page).0);
+        let sequence = self.playhead(page).0;
+        let Some(whole) = span(&page.animation, sequence, id) else {
+            return;
+        };
         let place = (self.page, sequence, id);
         let (mut gone, mut kept) = (Vec::new(), Vec::new());
         for track in tracks.iter().filter(|track| track.node == id) {
@@ -913,6 +965,38 @@ impl Shell {
                     key.easing,
                 ));
             }
+        }
+        for track in (page.animation.paints(sequence).iter()).filter(|track| track.node == id) {
+            let times: Vec<u32> = track.keys.iter().map(|key| key.time_ms).collect();
+            let Some(moved) = retimed(&times, whole, wanted) else {
+                return;
+            };
+            for (key, time_ms) in track.keys.iter().zip(moved) {
+                gone.push(Operation::RemovePaintKeyframe {
+                    page: self.page,
+                    sequence,
+                    node: id,
+                    part: track.part,
+                    time_ms: key.time_ms,
+                });
+                let value = key.value.clone();
+                kept.push(timeline_view::paint_operation(
+                    place, time_ms, value, key.easing,
+                ));
+            }
+        }
+        if let Some(route) = page.animation.route(sequence, id) {
+            let times: Vec<u32> = route.bends.iter().map(|bend| bend.time_ms).collect();
+            let moved = retimed(&times, whole, wanted).unwrap_or_default();
+            let bends = (route.bends.iter().zip(moved))
+                .map(|(bend, time_ms)| designer_core::Bend { time_ms, ..*bend });
+            kept.push(Operation::SetRoute {
+                page: self.page,
+                sequence,
+                node: id,
+                bends: bends.collect(),
+                faces: route.faces,
+            });
         }
         gone.extend(kept);
         self.animation_commands(&gone, cx);

@@ -36,6 +36,7 @@ mod project_bar;
 mod project_names;
 mod projects;
 mod prototype_view;
+mod route_view;
 mod selection_view;
 mod sides;
 mod space_view;
@@ -350,6 +351,8 @@ pub struct Shell {
     benchmark: Option<benchmark_run::BenchmarkRun>,
     easing_target: Option<timeline_view::EasingTarget>,
     easing_fields: Vec<designer_ui::Entity<crate::text_field::view::FieldView>>,
+    /// Something of a route being dragged.
+    route_drag: Option<route_view::RouteDrag>,
     easing_draft: Option<(usize, Easing, Point<Pixels>)>,
     fields: Vec<(
         crate::inspector::Field,
@@ -690,6 +693,7 @@ impl Shell {
             session,
             easing_target: None,
             easing_fields: Vec::new(),
+            route_drag: None,
             easing_draft: None,
             fields: Vec::new(),
             field_target: None,
@@ -1460,6 +1464,7 @@ impl Shell {
             || self.bar_drag.take().is_some()
             || self.zoom_drag.take().is_some()
             || self.cancel_turn()
+            || self.cancel_route(cx)
             || std::mem::take(&mut self.interface_menu)
             || self.all_pages.take().is_some()
             || self.cancel_piece()
@@ -1680,6 +1685,19 @@ impl Shell {
                 Err(error) => status = Some(strings::image_failed(path, &error)),
             }
         }
+        self.place_images(&images, at, status, cx);
+    }
+
+    /// Put some loaded images in the page, and tell what went wrong with
+    /// others.
+    pub(super) fn place_images(
+        &mut self,
+        images: &[(String, designer_engine::images::ImportedImage)],
+        at: Option<(f64, f64)>,
+        mut status: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::image_insert;
         let viewport = self.canvas.borrow().visible_page_rect();
         if let (false, Some(page)) = (images.is_empty(), self.current_page().cloned()) {
             let viewport = viewport.unwrap_or(Rect::new(0.0, 0.0, 1000.0, 800.0));
@@ -1692,7 +1710,7 @@ impl Shell {
                 &page,
                 self.page,
                 self.selection,
-                &images,
+                images,
                 viewport,
                 center,
             );
@@ -2133,6 +2151,9 @@ impl Shell {
                 return;
             }
         }
+        if designs && self.press_route(point, cx) {
+            return;
+        }
         self.drag = match self.tool {
             Tool::Move => self
                 .press_handle(event)
@@ -2162,7 +2183,7 @@ impl Shell {
         }
         self.live_follow(event, true, cx);
         if let Some(point) = self.pointer(event.position)
-            && self.path_motion(point, cx)
+            && (self.route_motion(point, event.modifiers.alt, cx) || self.path_motion(point, cx))
         {
             return;
         }
@@ -2262,7 +2283,7 @@ impl Shell {
         if let Some(point) = self.pointer(event.position) {
             self.path_motion(point, cx);
         }
-        if self.path_up(cx) {
+        if self.path_up(cx) || self.route_up(cx) {
             return;
         }
         if self.end_selection_box(cx) {
@@ -3392,6 +3413,7 @@ impl Shell {
             // Its handles are where the state chosen has it.
             if !self.live_away() {
                 self.transform_overlay(&mut overlay);
+                self.route_overlay(&mut overlay);
             }
         }
         self.text_overlay(&mut overlay);

@@ -225,10 +225,40 @@ impl Shell {
             paste_operations(&value, &self.document_mark(), page, middle)
         });
         let Some(operations) = operations.filter(|operations| !operations.is_empty()) else {
+            if self.paste_pictures(cx) {
+                return;
+            }
             self.status = Some(strings::nothing_to_paste().into());
             return cx.notify();
         };
         self.add_layers(&operations, cx);
+    }
+
+    /// Paste the image files or the picture copied in another program.
+    /// Returns whether there was something.
+    fn paste_pictures(&mut self, cx: &mut Context<Self>) -> bool {
+        let files = cx.read_files_from_clipboard();
+        if !files.is_empty() {
+            self.insert_images(files, None, cx);
+            return true;
+        }
+        let Some(picture) = cx.read_picture_from_clipboard() else {
+            return false;
+        };
+        let image = picture.and_then(|data| {
+            designer_engine::images::import_image_data(data).map_err(|error| error.to_string())
+        });
+        match image {
+            Ok(image) => {
+                let name = strings::pasted_image().to_owned();
+                self.place_images(&[(name, image)], None, None, cx);
+            }
+            Err(error) => {
+                self.status = Some(Notice::lasting(strings::paste_image_failed(&error)));
+                cx.notify();
+            }
+        }
+        true
     }
 
     fn commands_here(&self) -> bool {

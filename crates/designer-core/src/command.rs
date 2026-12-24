@@ -548,6 +548,53 @@ pub enum Operation {
         /// Time of the keyframe.
         time_ms: u32,
     },
+    /// Add or replace a keyframe of a fill, an outline or the effects.
+    SetPaintKeyframe {
+        /// Target page.
+        page: PageId,
+        /// Sequence it goes in, or the page itself.
+        #[serde(default)]
+        sequence: Option<SequenceId>,
+        /// Animated node.
+        node: NodeId,
+        /// Time from the start of the animation or sequence.
+        time_ms: u32,
+        /// How it is at that time.
+        value: crate::PaintValue,
+        /// Interpolation towards the next keyframe.
+        #[serde(default)]
+        easing: Easing,
+    },
+    /// Remove a keyframe of a fill, an outline or the effects.
+    RemovePaintKeyframe {
+        /// Target page.
+        page: PageId,
+        /// Sequence it is in, or the page itself.
+        #[serde(default)]
+        sequence: Option<SequenceId>,
+        /// Animated node.
+        node: NodeId,
+        /// What it is of.
+        part: crate::PaintPart,
+        /// Time of the keyframe.
+        time_ms: u32,
+    },
+    /// Choose how a node moves between its position keyframes, replacing all
+    /// that it had. Without bends it goes in straight lines.
+    SetRoute {
+        /// Target page.
+        page: PageId,
+        /// Sequence with the keyframes, or the page itself.
+        #[serde(default)]
+        sequence: Option<SequenceId>,
+        /// Animated node.
+        node: NodeId,
+        /// Handles of the curves at the keyframes.
+        bends: Vec<crate::Bend>,
+        /// Whether the node turns to face where it goes.
+        #[serde(default)]
+        faces: bool,
+    },
     /// Change the length of the page animation.
     SetDuration {
         /// Target page.
@@ -678,7 +725,7 @@ impl Operation {
 
 impl Operation {
     /// The `op` tag of every operation, as serialized.
-    pub const NAMES: [&'static str; 57] = [
+    pub const NAMES: [&'static str; 60] = [
         "add_color_style",
         "add_preset",
         "update_preset",
@@ -727,6 +774,9 @@ impl Operation {
         "remove_keyframe",
         "set_morph_keyframe",
         "remove_morph_keyframe",
+        "set_paint_keyframe",
+        "remove_paint_keyframe",
+        "set_route",
         "set_duration",
         "set_prototype",
         "add_sequence",
@@ -769,6 +819,8 @@ pub enum CommandError {
     UnknownKeyframe(NodeId, Property, u32),
     /// There is no path morph keyframe to remove at that time.
     UnknownMorphKeyframe(NodeId, u32),
+    /// There is no keyframe of that part of the look at that time.
+    UnknownPaintKeyframe(NodeId, crate::PaintPart, u32),
     /// An operation names a sequence that does not exist.
     UnknownSequence(SequenceId),
     /// A name or text is too long.
@@ -805,6 +857,9 @@ impl fmt::Display for CommandError {
                 "node {} has no {property:?} keyframe at {time} ms",
                 node.0
             ),
+            Self::UnknownPaintKeyframe(node, part, time) => {
+                write!(f, "node {} has no {part:?} keyframe at {time} ms", node.0)
+            }
             Self::UnknownMorphKeyframe(node, time) => {
                 write!(f, "node {} has no path morph keyframe at {time} ms", node.0)
             }
@@ -1589,6 +1644,54 @@ impl Document {
                 }
                 affected.push(*node);
             }
+            Operation::SetPaintKeyframe {
+                page,
+                sequence,
+                node,
+                time_ms,
+                value,
+                easing,
+            } => {
+                self.node_mut(*page, *node)?;
+                let own = self.tracks_mut(*page, *sequence)?;
+                let key = crate::PaintKeyframe {
+                    time_ms: *time_ms,
+                    value: value.clone(),
+                    easing: *easing,
+                };
+                crate::paints::set_key(own.paints, *node, key);
+                affected.push(*node);
+            }
+            Operation::RemovePaintKeyframe {
+                page,
+                sequence,
+                node,
+                part,
+                time_ms,
+            } => {
+                let own = self.tracks_mut(*page, *sequence)?;
+                if !crate::paints::remove_key(own.paints, *node, *part, *time_ms) {
+                    return Err(CommandError::UnknownPaintKeyframe(*node, *part, *time_ms));
+                }
+                affected.push(*node);
+            }
+            Operation::SetRoute {
+                page,
+                sequence,
+                node,
+                bends,
+                faces,
+            } => {
+                self.node_mut(*page, *node)?;
+                let own = self.tracks_mut(*page, *sequence)?;
+                let route = crate::Route {
+                    node: *node,
+                    bends: bends.clone(),
+                    faces: *faces,
+                };
+                crate::paints::set_route(own.routes, route);
+                affected.push(*node);
+            }
             Operation::SetDuration { page, duration_ms } => {
                 let page = self.page_mut(*page).ok_or(UnknownPage(*page))?;
                 page.animation.duration_ms = *duration_ms;
@@ -1626,6 +1729,8 @@ impl Document {
                     duration_ms: *duration_ms,
                     tracks: Vec::new(),
                     morph_tracks: Vec::new(),
+                    paint_tracks: Vec::new(),
+                    routes: Vec::new(),
                     children: Vec::new(),
                 };
                 page.animation
@@ -1740,6 +1845,17 @@ impl Document {
             }
         }
         Ok(())
+    }
+
+    /// The tracks of a sequence of a page, or those of the page itself.
+    fn tracks_mut(
+        &mut self,
+        page: PageId,
+        sequence: Option<SequenceId>,
+    ) -> Result<crate::animation::Owned<'_>, CommandError> {
+        let page = self.page_mut(page).ok_or(CommandError::UnknownPage(page))?;
+        let unknown = CommandError::UnknownSequence(sequence.unwrap_or(SequenceId(0)));
+        page.animation.owned_by(sequence).ok_or(unknown)
     }
 
     fn node_mut(&mut self, page: PageId, node: NodeId) -> Result<&mut Node, CommandError> {
@@ -2377,6 +2493,9 @@ impl Operation {
         "remove_sequence_keyframe",
         "set_sequence_morph_keyframe",
         "remove_sequence_morph_keyframe",
+        "set_paint_keyframe",
+        "remove_paint_keyframe",
+        "set_route",
         "set_corner_radius",
         "set_visible",
         "set_locked",
@@ -2478,6 +2597,9 @@ impl Operation {
             Self::RemoveKeyframe { .. } => Self::DISCRIMINATORS[7],
             Self::SetMorphKeyframe { .. } => Self::DISCRIMINATORS[8],
             Self::RemoveMorphKeyframe { .. } => Self::DISCRIMINATORS[9],
+            Self::SetPaintKeyframe { .. } => "set_paint_keyframe",
+            Self::RemovePaintKeyframe { .. } => "remove_paint_keyframe",
+            Self::SetRoute { .. } => "set_route",
             Self::SetDuration { .. } => Self::DISCRIMINATORS[10],
             Self::SetPrototype { .. } => Self::DISCRIMINATORS[11],
             Self::AddSequence { .. } => Self::DISCRIMINATORS[12],
@@ -2961,12 +3083,9 @@ mod tests {
                     id: PrototypeStateId(1),
                     name: "Hover".into(),
                     overrides: vec![NodeOverride {
-                        rotation: None,
-                        node: NodeId(1),
-                        bounds: None,
                         fill: Some(FillOverride::Set(Color::rgb(10, 20, 30))),
                         opacity: Some(0.5),
-                        visible: None,
+                        ..NodeOverride::new(NodeId(1))
                     }],
                 },
             ],
@@ -3007,14 +3126,7 @@ mod tests {
                 PrototypeState {
                     id: PrototypeStateId(1),
                     name: "Missing".into(),
-                    overrides: vec![NodeOverride {
-                        rotation: None,
-                        node: NodeId(999),
-                        bounds: None,
-                        fill: None,
-                        opacity: None,
-                        visible: None,
-                    }],
+                    overrides: vec![NodeOverride::new(NodeId(999))],
                 },
             ],
             transitions: Vec::new(),
@@ -3339,6 +3451,28 @@ mod tests {
                 page: PAGE,
                 node: NodeId(1),
                 time_ms: 0,
+            },
+            Operation::SetPaintKeyframe {
+                page: PAGE,
+                sequence: Some(SequenceId(1)),
+                node: NodeId(1),
+                time_ms: 0,
+                value: crate::PaintValue::Stroke { stroke: None },
+                easing: Easing::EaseOut,
+            },
+            Operation::RemovePaintKeyframe {
+                page: PAGE,
+                sequence: None,
+                node: NodeId(1),
+                part: crate::PaintPart::Fill,
+                time_ms: 0,
+            },
+            Operation::SetRoute {
+                page: PAGE,
+                sequence: None,
+                node: NodeId(1),
+                bends: vec![crate::Bend::default()],
+                faces: true,
             },
             Operation::SetDuration {
                 page: PAGE,

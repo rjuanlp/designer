@@ -3,7 +3,8 @@ use super::pieces::Section;
 use super::*;
 use crate::inspector::{self, Field};
 use crate::text_field::view::FieldView;
-use designer_core::Property;
+use crate::timeline::Channel;
+use designer_core::{PaintPart, Property};
 use designer_engine::preferences::PanelKind;
 
 /// Where a field's label starts, inside the field.
@@ -87,17 +88,23 @@ fn label_inset(field: Field, label: &str) -> f32 {
     LABEL_LEFT + label.chars().count() as f32 * 6.6 + metrics::SPACE_S
 }
 
-/// The property a field animates.
-fn animated_property(field: Field) -> Option<Property> {
-    Some(match field {
+/// What a field animates.
+fn animated(field: Field) -> Option<Channel> {
+    let property = match field {
         Field::X => Property::X,
         Field::Y => Property::Y,
         Field::Width => Property::Width,
         Field::Height => Property::Height,
         Field::Opacity => Property::Opacity,
         Field::Rotation => Property::Rotation,
+        Field::Radius => Property::Radius,
+        Field::Fill => return Some(Channel::Paint(PaintPart::Fill)),
+        Field::StrokeColor | Field::StrokeWidth => {
+            return Some(Channel::Paint(PaintPart::Stroke));
+        }
         _ => return None,
-    })
+    };
+    Some(Channel::Property(property))
 }
 
 impl Field {
@@ -402,14 +409,11 @@ impl Shell {
         let field = match scrub.what {
             Scrubbed::Field(field) => field,
             Scrubbed::Effect(index, part) => {
-                let page = self.session.document().page(scrub.page)?;
+                let page = self.staged().filter(|page| page.id == scrub.page)?;
                 let step = inspector::scrub_step(shift, alt);
-                return Some(effects_view::scrubbed(
-                    page,
-                    &scrub.starts,
-                    (index, part),
-                    delta * step,
-                ));
+                let place = (index, part);
+                let moved = effects_view::scrubbed(&page, &scrub.starts, place, delta * step);
+                return Some(self.kept(moved));
             }
         };
         let values = inspector::adjusted_texts(field, &scrub.starts, delta, shift, alt);
@@ -527,16 +531,17 @@ impl Shell {
         }
         let nodes = self.edited_with(id);
         let result = self
-            .current_page()
+            .staged()
             .ok_or(())
             .and_then(|page| {
                 // Of several layers, those without the choice stay the same.
                 let operations: Vec<_> = nodes
                     .iter()
-                    .filter_map(|id| choice.operation(page, *id).ok())
+                    .filter_map(|id| choice.operation(&page, *id).ok())
                     .collect();
                 (!operations.is_empty()).then_some(operations).ok_or(())
             })
+            .map(|ops| self.kept(ops))
             .and_then(|ops| self.session.apply(&ops).map(|_| ()).map_err(|_| ()));
         self.status = result.err().map(|()| strings::invalid_property().into());
         self.redraw(cx);
@@ -640,11 +645,19 @@ impl Shell {
         value: &str,
         reset: bool,
     ) -> Result<Vec<Operation>, ()> {
+        let seen = self.showing_moment() && page_id == self.page;
+        // It is written as it is seen, with what its route turns it.
+        let turned = seen
+            && field == Field::Rotation
+            && crate::stage::facing(page, self.animation.time_ms, id) != 0.0;
+        let channel = animated(field).filter(|channel| seen && self.is_animated(id, *channel));
+        if turned || matches!(channel, Some(Channel::Paint(_))) {
+            // An outline is given in parts, and the others are those seen.
+            let shown = page.at_time(self.animation.time_ms);
+            return Ok(self.kept(vec![inspector::operation(&shown, id, field, value)?]));
+        }
         let operations = inspector::edit_operation(page, id, state, field, value, reset)?;
-        let animated = animated_property(field).filter(|property| {
-            self.showing_moment() && page_id == self.page && self.is_animated(id, *property)
-        });
-        let Some(property) = animated else {
+        let Some(Channel::Property(property)) = channel else {
             return Ok(operations);
         };
         let value = operations
@@ -658,10 +671,23 @@ impl Shell {
                 }),
                 Operation::SetOpacity { opacity, .. } => Some(*opacity),
                 Operation::SetRotation { rotation, .. } => Some(*rotation),
+                Operation::SetCornerRadius { corner_radius, .. } => Some(*corner_radius),
                 _ => None,
             })
             .ok_or(())?;
-        Ok(vec![self.moment_key(id, property, value).ok_or(())?])
+        let mut keys = vec![self.moment_key(id, property, value).ok_or(())?];
+        // A route goes through places, that have both coordinates.
+        let other = match property {
+            Property::X => Property::Y,
+            Property::Y => Property::X,
+            _ => return Ok(keys),
+        };
+        if self.is_animated(id, Channel::Property(other)) {
+            let shown = page.at_time(self.animation.time_ms);
+            let value = crate::timeline::value(shown.node(id).ok_or(())?, other);
+            keys.extend(self.moment_key(id, other, value));
+        }
+        Ok(crate::route::splitting(page, keys))
     }
 
     /// The operations that give each layer its value.
@@ -1301,8 +1327,9 @@ impl Shell {
                 .hover(|style| style.bg(rgb(palette.hover)))
         };
         if self.screen == Screen::Animate && enabled {
-            let property = animated_property(field)?;
-            let (animated, here) = self.key_state(id, property);
+            // The width of an outline goes with its color.
+            let channel = animated(field).filter(|_| field != Field::StrokeWidth)?;
+            let (animated, here) = self.key_state(id, channel);
             let icon = if here { Icon::KeyFull } else { Icon::KeyEmpty };
             let color = if animated {
                 palette.accent
@@ -1318,12 +1345,16 @@ impl Shell {
                             .when(!animated, |this| this.opacity(0.6)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_key(id, property, cx);
+                        this.toggle_key(id, channel, cx);
                     }))
                     .into_any_element(),
             );
         }
-        if self.edit_state().is_some() && enabled && self.overridden(id, field) {
+        if field != Field::StrokeWidth
+            && self.edit_state().is_some()
+            && enabled
+            && self.overridden(id, field)
+        {
             let shown = field.value(node);
             return Some(
                 place(div().id(("reset-property", field as u64)))
@@ -1338,22 +1369,23 @@ impl Shell {
         None
     }
 
+    /// What the prototype state shown changes of a layer.
+    pub(super) fn state_change(&self, id: NodeId) -> Option<&designer_core::NodeOverride> {
+        let state = self.edit_state()?;
+        let changes = &self.current_page()?.prototype.state(state)?.overrides;
+        changes.iter().find(|change| change.node == id)
+    }
+
     /// Whether the prototype state shown changes this property.
     fn overridden(&self, id: NodeId, field: Field) -> bool {
-        let change = self.edit_state().and_then(|state| {
-            self.current_page()?
-                .prototype
-                .state(state)?
-                .overrides
-                .iter()
-                .find(|change| change.node == id)
-        });
-        change.is_some_and(|change| match field {
+        self.state_change(id).is_some_and(|change| match field {
             Field::X | Field::Y | Field::Width | Field::Height => change.bounds.is_some(),
             Field::Fill => change.fill.is_some(),
             Field::Opacity => change.opacity.is_some(),
             Field::Rotation => change.rotation.is_some(),
             Field::Visible => change.visible.is_some(),
+            Field::StrokeColor | Field::StrokeWidth => change.stroke.is_some(),
+            Field::Radius => change.corner_radius.is_some(),
             _ => false,
         })
     }
@@ -1622,6 +1654,7 @@ impl Shell {
         let mut rows = self.field_pairs(node, &place, palette, cx);
         rows.push(self.turn_row(node, palette, cx));
         rows.extend(self.field_pairs(node, &look, palette, cx));
+        rows.extend(self.route_row(node, palette, cx).into_iter().flatten());
         if all && Field::Clips.available(node) {
             rows.push(self.field_toggle(node, Field::Clips, palette, cx));
         }
@@ -1670,8 +1703,21 @@ impl Shell {
                 paint(Field::Fill, rows, cx)
             })
         };
+        let stroke = |cx: &mut Context<Self>| {
+            Field::StrokeColor.available(node).then(|| {
+                let rows = if node.stroke.is_some() {
+                    let fields = [Field::StrokeColor, Field::StrokeWidth];
+                    self.field_pairs(node, &fields, palette, cx)
+                } else {
+                    Vec::new()
+                };
+                paint(Field::StrokeColor, rows, cx)
+            })
+        };
         if !all {
             sections.extend(fill(cx));
+            sections.extend(stroke(cx));
+            sections.extend(self.effects_section(node, palette, cx));
             return sections;
         }
 
@@ -1799,15 +1845,7 @@ impl Shell {
             ));
         }
         sections.extend(fill(cx));
-        if Field::StrokeColor.available(node) {
-            let rows = if node.stroke.is_some() {
-                let fields = [Field::StrokeColor, Field::StrokeWidth];
-                self.field_pairs(node, &fields, palette, cx)
-            } else {
-                Vec::new()
-            };
-            sections.push(paint(Field::StrokeColor, rows, cx));
-        }
+        sections.extend(stroke(cx));
         sections.extend(self.effects_section(node, palette, cx));
         let resizing: Vec<AnyElement> = [
             (strings::layout_width(), &Choice::WIDTHS[..]),

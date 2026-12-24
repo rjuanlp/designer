@@ -387,10 +387,7 @@ impl Shell {
         let Some(page) = self.session.document().page(self.page) else {
             return false;
         };
-        let animation = &page.animation;
-        !(animation.tracks.is_empty()
-            && animation.morph_tracks.is_empty()
-            && animation.sequences.is_empty())
+        crate::stage::moves(&page.animation)
     }
 
     /// Which face the export window opens with.

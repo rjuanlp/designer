@@ -581,6 +581,21 @@ impl App {
             })
     }
 
+    /// The files that were copied, as in the file explorer.
+    pub fn read_files_from_clipboard(&mut self) -> Vec<std::path::PathBuf> {
+        (self.with_clipboard(|clipboard| clipboard.get().file_list())).unwrap_or_default()
+    }
+
+    /// The picture that was copied, as a PNG. Nothing if there is none.
+    pub fn read_picture_from_clipboard(&mut self) -> Option<Result<Vec<u8>, String>> {
+        let picture = match self.with_clipboard(arboard::Clipboard::get_image) {
+            Ok(picture) => picture,
+            Err(arboard::Error::ContentNotAvailable) => return None,
+            Err(error) => return Some(Err(error.to_string())),
+        };
+        Some(png(picture.width, picture.height, &picture.bytes))
+    }
+
     fn with_clipboard<R>(
         &mut self,
         f: impl FnOnce(&mut arboard::Clipboard) -> Result<R, arboard::Error>,
@@ -591,6 +606,20 @@ impl App {
         };
         f(clipboard)
     }
+}
+
+/// Some pixels as a PNG file, made fast rather than small.
+fn png(width: usize, height: usize, pixels: &[u8]) -> Result<Vec<u8>, String> {
+    use image::{ImageEncoder as _, codecs::png};
+    let mut data = Vec::new();
+    let to = png::PngEncoder::new_with_quality(
+        &mut data,
+        png::CompressionType::Fast,
+        png::FilterType::Adaptive,
+    );
+    let color = image::ExtendedColorType::Rgba8;
+    (to.write_image(pixels, width as u32, height as u32, color)).map_err(|e| e.to_string())?;
+    Ok(data)
 }
 
 /// Text for the clipboard.

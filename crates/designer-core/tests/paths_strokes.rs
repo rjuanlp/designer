@@ -139,6 +139,8 @@ fn invalid_easing_rejected_by_page_and_sequence_operations() {
         duration_ms: 1000,
         tracks: vec![],
         morph_tracks: vec![],
+        paint_tracks: Vec::new(),
+        routes: Vec::new(),
         children: vec![],
     });
     let easing = Easing::CubicBezier {

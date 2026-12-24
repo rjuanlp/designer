@@ -136,7 +136,7 @@ fn writer_marks_the_schema_with_the_current_version() {
         .read_to_string(&mut manifest)
         .expect("manifest text");
     let manifest: serde_json::Value = serde_json::from_str(&manifest).expect("manifest json");
-    assert_eq!(manifest["schema_version"], 12);
+    assert_eq!(manifest["schema_version"], 13);
 }
 
 #[test]
@@ -148,12 +148,11 @@ fn non_empty_interactive_states_round_trip_without_losing_transition_data() {
         id: PrototypeStateId(1),
         name: "Hover".to_owned(),
         overrides: vec![NodeOverride {
-            rotation: None,
-            node,
             bounds: Some(Rect::new(12.0, 15.0, 140.0, 42.0)),
             fill: Some(FillOverride::Clear),
             opacity: Some(0.75),
             visible: Some(false),
+            ..NodeOverride::new(node)
         }],
     });
     page.prototype.transitions.push(PrototypeTransition {
@@ -287,13 +286,13 @@ fn damaged_and_foreign_files_are_refused() {
     let future = archive(&[
         (
             "manifest.json",
-            br#"{"format":"designer-dsg","schema_version":13}"#,
+            br#"{"format":"designer-dsg","schema_version":14}"#,
         ),
         ("document.json", &good),
     ]);
     assert!(matches!(
         dsg::from_bytes(&future),
-        Err(DsgError::UnsupportedVersion(13))
+        Err(DsgError::UnsupportedVersion(14))
     ));
 }
 
@@ -388,7 +387,7 @@ fn version_four_defaults_strokes_and_writes_the_current_version() {
         .unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&manifest).unwrap()["schema_version"],
-        12
+        13
     );
 }
 
