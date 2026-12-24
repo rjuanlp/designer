@@ -109,14 +109,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(page) = self.session.document().page(self.page) else {
+        let Some(page) = self.staged() else {
             return false;
         };
         if !crate::inspector::editable(&page.nodes, id) {
             return false;
         }
         let Some(edit) =
-            (page.placement(id)).and_then(|place| TextEdit::existing(page, id, place.area))
+            (page.placement(id)).and_then(|place| TextEdit::existing(&page, id, place.area))
         else {
             return false;
         };
@@ -145,7 +145,7 @@ impl Shell {
                         (Some(id), _) => Some(id),
                     }
                 }
-                Err(error) => self.status = Some(strings::change_failed(&error).into()),
+                Err(error) => self.status = Some(Notice::lasting(strings::change_failed(&error))),
             },
             None if edit.node.is_none() => self.selection = None,
             None => {}

@@ -155,7 +155,7 @@ impl Shell {
             .children(self.history_buttons(palette, cx))
             .child(interface)
             .child(settings);
-        let status = self.status.clone().map(|status| {
+        let status = self.notice_view(palette, cx).map(|status| {
             div()
                 .absolute()
                 .left(px(stage.0.0))

@@ -658,12 +658,15 @@ fn view_round_trips_and_zoom_preserves_the_pointer_anchor() {
     let screen = view.to_screen(80.0, 60.0);
     assert_eq!(view.to_page(screen.0, screen.1), (80.0, 60.0));
     let anchor = view.to_page(321.0, 123.0);
-    for scale in [0.001, 0.5, 2.0, 100.0] {
+    for scale in [1.0e-9, 0.001, 0.5, 2.0, 256.0, 1.0e9] {
         view.zoom_about(scale, 321.0, 123.0);
         let actual = view.to_page(321.0, 123.0);
         assert!((actual.0 - anchor.0).abs() < 1e-9);
         assert!((actual.1 - anchor.1).abs() < 1e-9);
-        assert!((0.05..=64.0).contains(&view.scale));
+        assert!((1.0e-4..=4096.0).contains(&view.scale));
+        if (0.001..=256.0).contains(&scale) {
+            assert_eq!(view.scale, scale);
+        }
     }
 }
 
@@ -1641,4 +1644,37 @@ fn many_large_pictures_are_all_drawn() {
         let ink = [200 - index as u8 * 20, 40 + index as u8 * 20, 90];
         assert_eq!(pixels[at..at + 3], ink, "picture {index}");
     }
+}
+
+#[test]
+fn a_thin_line_is_hit_from_near_but_the_border_of_something_filled_is_not() {
+    use designer_render::document::hit_near;
+    let line = |id, fill| {
+        let kind = NodeKind::Path {
+            path: PathData {
+                start: PathPoint { x: 0.0, y: 0.5 },
+                segments: vec![PathSegment::LineTo {
+                    end: PathPoint { x: 1.0, y: 0.5 },
+                }],
+                closed: false,
+                more: Vec::new(),
+                even_odd: false,
+            },
+        };
+        let mut path = node(id, kind, Rect::new(10.0, 10.0, 80.0, 20.0), vec![]);
+        path.fill = fill;
+        path.stroke = Some(designer_core::Stroke {
+            color: Color::rgb(0, 0, 0),
+            width: 1.0,
+            align: Default::default(),
+            sides: Default::default(),
+        });
+        page(vec![path])
+    };
+    let thin = line(2, None);
+    assert_eq!(hit_near(&thin, 50.0, 25.0, 0.0), None);
+    assert_eq!(hit_near(&thin, 50.0, 25.0, 6.0), Some(NodeId(2)));
+    assert_eq!(hit_near(&thin, 50.0, 27.0, 6.0), None);
+    let filled = line(3, Some(Color::rgb(1, 2, 3)));
+    assert_eq!(hit_near(&filled, 50.0, 25.0, 6.0), None);
 }

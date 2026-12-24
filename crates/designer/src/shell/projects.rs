@@ -466,7 +466,7 @@ impl Shell {
         if let Err((path, error)) = self.read_project(index) {
             // It may be open in another window.
             if !self.show_elsewhere(&path) {
-                self.status = Some(strings::open_failed(&path, &error).into());
+                self.status = Some(Notice::lasting(strings::open_failed(&path, &error)));
             }
             cx.notify();
             return false;
@@ -627,7 +627,7 @@ impl Shell {
             let next = others.find(|next| match self.read_project(*next) {
                 Ok(()) => true,
                 Err((path, error)) => {
-                    self.status = Some(strings::open_failed(&path, &error).into());
+                    self.status = Some(Notice::lasting(strings::open_failed(&path, &error)));
                     false
                 }
             });
@@ -848,14 +848,14 @@ impl Shell {
                 this.request_recovery_clear();
             } else if let Err(error) = result {
                 this.autosave_clock.record(None, Instant::now());
-                this.status = Some(strings::recovery_save_failed(&error).into());
+                this.status = Some(Notice::lasting(strings::recovery_save_failed(&error)));
             }
         });
         if open.is_none() {
             let leaving = &mut self.projects.leaving;
             for (_, mut recovery) in leaving.extract_if(.., |(own, _)| *own == id) {
                 if let Err(error) = recovery.clear() {
-                    self.status = Some(strings::recovery_failed(&error).into());
+                    self.status = Some(Notice::lasting(strings::recovery_failed(&error)));
                 }
             }
         }

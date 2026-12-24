@@ -367,15 +367,11 @@ impl Shell {
 
     /// The page as the canvas shows it.
     fn export_page(&self) -> Option<SharedPage> {
+        if self.showing_moment() {
+            return self.staged();
+        }
         let mut pages = self.session.document().pages.iter();
-        let page = pages.find(|page| page.id == self.page)?;
-        Some(
-            if self.screen == Screen::Animate && self.animation.preview {
-                page.at_time(self.animation.time_ms).into()
-            } else {
-                page.clone()
-            },
-        )
+        pages.find(|page| page.id == self.page).cloned()
     }
 
     /// The name of the files of the page, or of the document.

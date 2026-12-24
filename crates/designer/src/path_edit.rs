@@ -133,6 +133,8 @@ impl Draft {
     pub fn down(&mut self, point: PathPoint, zoom: f64) -> bool {
         if self.anchors.len() >= 3 && distance(self.anchors[0].point, point) * zoom <= 8.0 {
             self.closed = true;
+            self.pressed = true;
+            self.pointer = None;
             return true;
         }
         self.anchors.push(Anchor::corner(point));
@@ -141,7 +143,16 @@ impl Draft {
         false
     }
     pub fn motion(&mut self, point: PathPoint, zoom: f64) {
-        if self.pressed {
+        if self.pressed && self.closed {
+            // Only the line that closes it is curved: the first one was drawn
+            // already.
+            let a = &mut self.anchors[0];
+            let smooth = distance(a.point, point) * zoom > 3.0;
+            a.in_handle = smooth.then_some(PathPoint {
+                x: 2.0 * a.point.x - point.x,
+                y: 2.0 * a.point.y - point.y,
+            });
+        } else if self.pressed {
             if let Some(a) = self.anchors.last_mut() {
                 let smooth = distance(a.point, point) * zoom > 3.0;
                 a.out_handle = smooth.then_some(point);
@@ -157,6 +168,7 @@ impl Draft {
     pub fn backspace(&mut self) {
         self.anchors.pop();
         self.pressed = false;
+        self.closed = false;
     }
     pub fn bounds(&self) -> Option<Rect> {
         let points: Vec<_> = self
@@ -467,6 +479,22 @@ mod tests {
         assert_eq!(d.anchors.len(), 2);
         d.anchors[1].point = d.anchors[0].point;
         assert_eq!(d.bounds(), Some(Rect::new(9.5, 19.5, 1.0, 1.0)));
+    }
+    #[test]
+    fn dragging_after_closing_curves_only_the_last_line() {
+        let mut d = draft();
+        d.down(p(60.0, 20.0), 1.0);
+        d.pressed = false;
+        assert!(d.down(p(10.0, 20.0), 1.0));
+        d.motion(p(0.0, 10.0), 1.0);
+        assert_eq!(d.anchors.len(), 3);
+        assert_eq!(d.anchors[0].in_handle, Some(p(20.0, 30.0)));
+        let path = d.path(d.bounds().unwrap()).unwrap();
+        assert!(matches!(path.segments[0], PathSegment::LineTo { .. }));
+        assert!(matches!(path.segments[2], PathSegment::CubicTo { .. }));
+        // Back at the point it is straight again.
+        d.motion(p(10.0, 21.0), 1.0);
+        assert_eq!(d.anchors[0].in_handle, None);
     }
     #[test]
     fn anchor_translates_handles_and_handle_drag_is_independent() {

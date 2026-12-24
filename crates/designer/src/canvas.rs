@@ -45,10 +45,11 @@ pub struct Gpu {
     pub(crate) driver: String,
 }
 
-/// Smallest zoom: 5%.
-pub const MIN_ZOOM: f64 = 0.05;
-/// Largest zoom: 6400%.
-pub const MAX_ZOOM: f64 = 64.0;
+/// Smallest zoom: 0.1%, where a page of a million units still fits.
+pub const MIN_ZOOM: f64 = 0.001;
+/// Largest zoom: 25600%. The GPU places things with 24 bits, and with more
+/// zoom what is far from the origin of the page starts to shake.
+pub const MAX_ZOOM: f64 = 256.0;
 
 /// Everything that determines the pixels of a frame.
 #[derive(Clone, Copy, PartialEq, Eq)]

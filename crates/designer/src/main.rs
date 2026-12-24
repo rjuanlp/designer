@@ -32,6 +32,7 @@ mod inspector;
 mod layers;
 mod path_edit;
 mod prototype_preview;
+mod stage;
 mod strings;
 #[cfg(any(windows, test))]
 mod text_edit;
@@ -194,8 +195,8 @@ pub fn parse_options(arguments: impl IntoIterator<Item = String>) -> Result<Laun
                 zoom = Some(
                     text.parse::<f64>()
                         .ok()
-                        .filter(|percent| (5.0..=6400.0).contains(percent))
-                        .ok_or_else(|| format!("--zoom needs 5 to 6400 percent, got {text}"))?,
+                        .filter(|percent| (0.1..=25600.0).contains(percent))
+                        .ok_or_else(|| format!("--zoom needs 0.1 to 25600 percent, got {text}"))?,
                 );
             }
             "--report" => report = Some(value("--report")?.into()),
@@ -355,6 +356,7 @@ mod app {
                     KeyBinding::new("ctrl-tab", shell::NextProject, context),
                     KeyBinding::new("ctrl-shift-tab", shell::PreviousProject, context),
                     KeyBinding::new("ctrl-w", shell::CloseProject, context),
+                    KeyBinding::new("ctrl-f4", shell::CloseProject, context),
                     KeyBinding::new("delete", DeleteSelection, context),
                     KeyBinding::new("backspace", DeleteSelection, context),
                     KeyBinding::new("escape", Cancel, context),

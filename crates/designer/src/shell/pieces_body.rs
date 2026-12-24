@@ -79,7 +79,8 @@ impl Source {
 enum SampleOf {
     Saved(u8, u64),
     Component(NodeId),
-    Map,
+    /// Of this size.
+    Map(u16, u16),
     Page(PageId),
     State(PageId, designer_core::PrototypeStateId),
     Piece(NodeId),
@@ -413,7 +414,7 @@ impl Shell {
 
     /// Whether the panels may change the design now.
     fn pieces_edit(&self) -> bool {
-        self.screen.edits() && !self.covered() && !self.showing_moment()
+        self.screen.edits() && !self.covered()
     }
 
     fn use_saved(&mut self, saved: Saved, cx: &mut Context<Self>) {
@@ -582,7 +583,7 @@ impl Shell {
         let hit = self
             .pointer(carry.at)
             .filter(|_| self.over_canvas(carry.at))
-            .and_then(|point| hit_test(page?, point.0, point.1));
+            .and_then(|point| self.hit(&*self.staged()?, point));
         match (page, hit) {
             (Some(page), Some(id)) => dropped_on(&page.nodes, &self.selected_nodes(), id),
             _ => Vec::new(),
@@ -752,7 +753,7 @@ impl Shell {
             designer_engine::preferences::Preferences::load(&data_dir).preferences;
         change(&mut preferences);
         if let Err(error) = preferences.save(&data_dir) {
-            self.status = Some(strings::preferences_save_failed(&error).into());
+            self.status = Some(Notice::lasting(strings::preferences_save_failed(&error)));
         } else {
             self.pieces.inside.mine = preferences.mine;
             self.shelf.kept = preferences.kept_arrangements.0;
@@ -1009,6 +1010,10 @@ impl Shell {
             return Some(kept.thumbnail.clone());
         }
         let thumbnail = Arc::new(make(&source)?.with_pictures(&inside.pictures));
+        if let SampleOf::Map(..) = of {
+            // Only the size it has now is worth keeping.
+            samples.retain(|of, _| !matches!(of, SampleOf::Map(..)));
+        }
         let kept = Kept {
             source,
             background,
@@ -2125,17 +2130,25 @@ impl Shell {
         let content = designer_render::document::content_bounds(page)
             .or(view)
             .unwrap_or(Rect::new(0.0, 0.0, 400.0, 300.0));
-        let (width, most) = (186.0_f64, 220.0_f64);
-        let height = (width * content.height / content.width.max(1.0)).clamp(70.0, most);
+        let (wide, tall) = (self.room_inside(PanelKind::Map)).unwrap_or((186.0, None));
+        let width = f64::from(wide.max(60.0));
+        // As tall as what it shows, or as the panel was made.
+        let height = match tall {
+            Some(tall) => f64::from(tall.max(40.0)),
+            None => (width * content.height / content.width.max(1.0)).clamp(70.0, 220.0),
+        };
         let region = framed(content, width / height, 0.04);
         let source = Source::Page(page.clone());
         let back = {
             let color = page.background;
             u32::from_be_bytes([0, color.r, color.g, color.b])
         };
-        let thumbnail = self.sample(SampleOf::Map, source, back, |_| {
-            Some(Thumbnail::of(Some(page), region, page.background))
-        });
+        let thumbnail = self.sample(
+            SampleOf::Map(width as u16, height as u16),
+            source,
+            back,
+            |_| Some(Thumbnail::of(Some(page), region, page.background)),
+        );
         let place = self.pieces.inside.map_place.clone();
         let scale = width / region.width;
         let marker = view.map(|view| {

@@ -80,8 +80,8 @@ Left/Right moves between the top-level sections.
 In the timeline, select a layer and property, seek to a time, then add or
 adjust a keyframe. The curve button cycles through constant, linear, ease-in,
 ease-out, and ease-in-out presets; the adjacent graph shows the curve, and its
-handles and numeric fields edit it. Playback loops for the page duration. `Editar base` returns the canvas
-to its unanimated values. Nested sequences can be added at the current playhead
+handles and numeric fields edit it. Playback loops for the page duration. What is changed on the
+canvas gets a key if it is animated, and changes the design if it is not. Nested sequences can be added at the current playhead
 and selected from the timeline. A child sequence uses an offset and duration
 relative to its parent, plays once, then holds its last values. The
 Shape channel sets morph keys between paths with matching segment topology;

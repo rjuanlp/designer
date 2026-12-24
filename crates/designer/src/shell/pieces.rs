@@ -220,6 +220,9 @@ fn gives(wants: &[(f32, f32)], room: f32) -> f32 {
     }
 }
 
+/// What the sides of a panel take from what it shows.
+const INSIDE: f32 = 22.0;
+
 /// What floats, with its place and the height of each of its groups.
 struct Laid {
     stack: Stack,
@@ -294,6 +297,8 @@ pub(super) enum Landing {
     Join(PanelKind),
     /// In the stack of another one, under it or over it.
     Attach(PanelKind, bool),
+    /// The curves go back beside the timeline.
+    Timeline,
     /// At a side, before the group in that position.
     Beside(Side, usize),
 }
@@ -313,6 +318,8 @@ pub(super) struct Pieces {
     pub areas: Places,
     /// Where the tabs are painted.
     tabs: Places,
+    /// Where the timeline is painted, in the window.
+    pub timeline: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// Where the sections and what is docked are, in the properties.
     column: Places,
     /// Where the properties are, while they are shown.
@@ -681,6 +688,20 @@ impl Shell {
         fixed.map(|area| area.moved(away)).collect()
     }
 
+    /// Whether no panel is over a place of the canvas.
+    pub(super) fn is_free(&self, place: Area) -> bool {
+        (self.laid(self.panels(), true).iter()).all(|laid| !laid.area.near(place, GAP))
+    }
+
+    /// The room inside a panel, and its height when it was given one.
+    pub(super) fn room_inside(&self, kind: PanelKind) -> Option<(f32, Option<f32>)> {
+        let area = self.pieces.area(kind)?;
+        let own = self.panels();
+        let given = own.stack(kind).is_none()
+            || (own.groups()).any(|group| group.tabs.contains(&kind) && group.size.is_some());
+        Some((area.w - INSIDE, given.then_some(area.h - HEAD - INSIDE)))
+    }
+
     /// What is over the canvas, other than a panel.
     fn canvas_taken(&self, except: Option<PanelKind>) -> Vec<Area> {
         let mut taken = self.fixed_among_pieces();
@@ -916,6 +937,7 @@ impl Shell {
         match landing {
             None => return,
             Some(Landing::Home) => self.panels_mut().take_all(stack),
+            Some(Landing::Timeline) => self.panels_mut().close(PanelKind::Curves),
             Some(Landing::Dock(after)) => self.panels_mut().dock(drag.kind, after),
             Some(Landing::Float(x, y)) => {
                 let Some((_, canvas)) = self.pieces.canvas.get() else {
@@ -950,7 +972,25 @@ impl Shell {
         Some((at, canvas))
     }
 
+    /// Where the curves are beside the timeline, in the window.
+    pub(super) fn curves_home(&self) -> Option<Area> {
+        let area = Area::from(
+            self.pieces
+                .timeline
+                .get()
+                .filter(|_| self.screen == Screen::Animate)?,
+        );
+        let width = (area.w * 0.4).min(timeline_view::CURVE_WIDTH);
+        Some(Area::new((area.right() - width, area.y), (width, area.h)))
+    }
+
     fn piece_landing(&self, drag: &PieceDrag) -> Option<Landing> {
+        let at = (f32::from(drag.at.x), f32::from(drag.at.y));
+        if drag.stack.kinds() == [PanelKind::Curves]
+            && self.curves_home().is_some_and(|area| area.holds(at))
+        {
+            return Some(Landing::Timeline);
+        }
         if self.at_hand() {
             if let Some(landing) = self.hand_landing(drag.at, &drag.stack) {
                 return Some(landing);

@@ -144,7 +144,7 @@ fn larger_duration(duration: u32, maximum: u32) -> u32 {
 const NAMES_WIDE: f32 = 268.0;
 const NAMES_NARROW: f32 = 120.0;
 /// Width of the curve at the right.
-const CURVE_WIDTH: f32 = 272.0;
+pub(super) const CURVE_WIDTH: f32 = 272.0;
 /// Height of a row.
 const TRACK_HEIGHT: f32 = 30.0;
 /// Side of the area that takes the clicks of a key.
@@ -653,7 +653,7 @@ impl Shell {
         let succeeded = result.is_ok();
         self.status = result
             .err()
-            .map(|error| strings::change_failed(&error).into());
+            .map(|error| Notice::lasting(strings::change_failed(&error)));
         self.settle(cx);
         succeeded
     }
@@ -714,10 +714,16 @@ impl Shell {
 
     /// The active sequence and the playhead's time within it.
     pub(super) fn playhead(&self, page: &Page) -> (Option<SequenceId>, u32) {
-        let timing = self
-            .animation
-            .active_sequence
-            .and_then(|id| Some((id, page.animation.sequence_timing(id)?)));
+        self.time_in(page, self.animation.active_sequence)
+    }
+
+    /// A sequence that is still there and the playhead's time within it.
+    pub(super) fn time_in(
+        &self,
+        page: &Page,
+        sequence: Option<SequenceId>,
+    ) -> (Option<SequenceId>, u32) {
+        let timing = sequence.and_then(|id| Some((id, page.animation.sequence_timing(id)?)));
         match timing {
             Some((id, (offset, duration, _))) => (
                 Some(id),
@@ -754,7 +760,18 @@ impl Shell {
         value: f64,
     ) -> Option<Operation> {
         let page = self.session.document().page(self.page)?;
-        let (sequence, time_ms) = self.playhead(page);
+        self.key_at(self.playhead(page), id, property, value)
+    }
+
+    /// The same, at a time of a sequence.
+    pub(super) fn key_at(
+        &self,
+        (sequence, time_ms): (Option<SequenceId>, u32),
+        id: NodeId,
+        property: Property,
+        value: f64,
+    ) -> Option<Operation> {
+        let page = self.session.document().page(self.page)?;
         let track = match sequence.and_then(|id| page.animation.sequence(id)) {
             Some(sequence) => sequence.track(id, property),
             None => page.animation.track(id, property),
@@ -826,7 +843,6 @@ impl Shell {
             }
         };
         if let Some(operation) = operation {
-            self.animation.preview = true;
             self.animation_command(operation, cx);
         }
     }
@@ -854,7 +870,7 @@ impl Shell {
             .and_then(|id| page.animation.sequence_timing(id))
             .map_or((0, page.animation.duration_ms), |(o, d, _)| (o, d));
         let time = offset + ruler_time(x, left, width, duration);
-        if time != self.animation.time_ms || !self.animation.preview {
+        if time != self.animation.time_ms || self.animation.is_playing() {
             self.seek_animation(time, cx);
         }
     }
@@ -868,8 +884,14 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        let place = self.pieces.timeline.clone();
+        let place = canvas(
+            move |bounds, _, _| place.set(Some(bounds)),
+            |_, (), _, _| (),
+        );
         let panel = div()
             .relative()
+            .child(place.absolute().size_full())
             .flex()
             .flex_none()
             .h(px(height))
@@ -1070,7 +1092,7 @@ impl Shell {
                                 )
                             }),
                     )
-                    .when(self.animation.preview, |this| this.child(playhead)),
+                    .child(playhead),
             )
             .child(self.sequence_bar(page, offset, duration, palette, cx));
         panel
@@ -1155,20 +1177,6 @@ impl Shell {
                         .child(muted(strings::of_duration(duration), palette)),
                 )
             })
-            .child(
-                icon_button(
-                    "animation-base",
-                    Icon::Pencil,
-                    strings::base_values(),
-                    palette,
-                    !self.animation.preview,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.animation.pause();
-                    this.animation.preview = false;
-                    this.redraw(cx);
-                })),
-            )
     }
 
     /// A layer's heading, or one of its properties with its keys.
@@ -1209,7 +1217,7 @@ impl Shell {
             .iter()
             .map(|key| {
                 let moment = offset.saturating_add(*key);
-                let current = self.animation.preview && *key == time;
+                let current = *key == time;
                 div()
                     .id((name.clone(), *key as usize))
                     .absolute()

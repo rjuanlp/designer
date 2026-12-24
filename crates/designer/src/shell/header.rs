@@ -149,10 +149,11 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_center()
+                    .flex()
+                    .justify_center()
                     .text_size(px(metrics::TEXT_S))
                     // The narrow layout keeps its own row for messages.
-                    .children(self.status.clone().filter(|_| wide)),
+                    .children(self.notice_view(&band, cx).filter(|_| wide)),
             )
             .children(self.history_buttons(&band, cx))
             .child(interface)

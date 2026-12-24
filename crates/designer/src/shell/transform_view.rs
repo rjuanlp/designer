@@ -35,17 +35,16 @@ pub(super) struct Dragged {
 impl Shell {
     /// The rectangle with handles, when the selection can be resized.
     fn handles(&self) -> Option<Placement> {
-        let ready = self.screen.edits()
+        let ready = self.handles_layers()
             && self.tool == Tool::Move
             && !self.editing_text()
             && self.path_edit.is_none()
-            && !self.animation.preview
             && self.selection_box.is_none()
             && self.selection.is_some();
         if !ready {
             return None;
         }
-        transform::frame(self.current_page()?, &self.selected_set())
+        transform::frame(&*self.staged_now()?, &self.selected_set())
     }
 
     /// What the selection can be grabbed for at a position of the window.
@@ -86,10 +85,10 @@ impl Shell {
     /// Gather what a drag of the selection needs.
     pub(super) fn begin_drag(&mut self) {
         let chosen = self.selected_set();
-        self.dragged = match self.session.document().page(self.page) {
-            Some(page) if self.drag.is_some() => Dragged {
-                place: transform::frame(page, &chosen),
-                magnets: Magnets::new(page, &chosen),
+        self.dragged = match self.staged().filter(|_| self.drag.is_some()) {
+            Some(page) => Dragged {
+                place: transform::frame(&page, &chosen),
+                magnets: Magnets::new(&page, &chosen),
                 ..Dragged::default()
             },
             _ => Dragged::default(),
@@ -187,25 +186,29 @@ impl Shell {
         let place = self.dragged.place?;
         if let Drag::Turn { .. } = self.drag? {
             let by = self.turned_by(point)?;
-            let page = self.session.document().page(self.page)?;
-            let turned = transform::turn(page, &self.selected_set(), place.area.center(), by);
+            let page = self.staged()?;
+            let turned = transform::turn(&page, &self.selected_set(), place.area.center(), by);
+            let turned = self.kept(turned);
             return (!turned.is_empty()).then_some(turned);
         }
         let to = self.drag_target(point)?;
         let operations = match self.drag? {
             Drag::Move { node, .. } => {
                 let from = place.around();
-                let page = self.session.document().page(self.page)?;
+                let page = self.staged()?;
                 let chosen = self.edited_with(node).into_iter().collect();
                 let mut operations = self.move_operations(to.x - from.x, to.y - from.y, node);
-                operations.extend(crate::layers::rehome(page, &chosen, point));
+                if !self.is_held(&chosen) {
+                    operations.extend(crate::layers::rehome(&page, &chosen, point));
+                }
                 operations
             }
             _ => {
-                let page = self.session.document().page(self.page)?;
-                transform::resize(page, &self.selected_set(), place, to)
+                let page = self.staged()?;
+                transform::resize(&page, &self.selected_set(), place, to)
             }
         };
+        let operations = self.kept(operations);
         (!operations.is_empty()).then_some(operations)
     }
 

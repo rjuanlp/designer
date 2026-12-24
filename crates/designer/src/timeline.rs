@@ -28,7 +28,6 @@ impl Channel {
 
 pub(crate) struct Timeline {
     pub time_ms: u32,
-    pub preview: bool,
     pub channel: Channel,
     pub easing: Easing,
     pub active_sequence: Option<SequenceId>,
@@ -39,7 +38,6 @@ impl Default for Timeline {
     fn default() -> Self {
         Self {
             time_ms: 0,
-            preview: false,
             channel: Channel::Property(Property::X),
             easing: Easing::Linear,
             active_sequence: None,
@@ -55,7 +53,6 @@ impl Timeline {
 
     pub fn seek(&mut self, time_ms: u32, duration: u32) {
         self.playing = None;
-        self.preview = true;
         self.time_ms = time_ms.min(duration);
     }
 
@@ -68,7 +65,6 @@ impl Timeline {
             if self.time_ms >= duration {
                 self.time_ms = 0;
             }
-            self.preview = true;
             self.playing = Some((now, self.time_ms));
         }
     }
@@ -113,7 +109,6 @@ mod tests {
         timeline.pause();
         timeline.tick(start + Duration::from_secs(10), 2000);
         assert_eq!(timeline.time_ms, 750);
-        assert!(timeline.preview);
     }
 
     #[test]

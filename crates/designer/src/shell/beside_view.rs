@@ -203,16 +203,10 @@ impl Shell {
 
     /// The page as the canvas shows it.
     fn page_on_canvas(&self) -> Option<SharedPage> {
-        if self.screen == Screen::Preview {
+        if self.screen == Screen::Preview && self.prototype_preview.has_transition() {
             return self.preview_page_at(Instant::now()).map(SharedPage::from);
         }
-        let mut pages = self.document().pages.iter();
-        let page = pages.find(|page| page.id == self.page)?;
-        Some(if self.showing_moment() {
-            page.at_time(self.animation.time_ms).into()
-        } else {
-            page.clone()
-        })
+        self.staged_now()
     }
 
     fn colors_beside(&self) -> Vec<Color> {
@@ -251,7 +245,7 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Option<AnyElement>)> {
-        let (id, since) = self.beside.shown?;
+        let (id, since) = self.beside.shown.filter(|_| !self.testing)?;
         let page = self.page_on_canvas()?;
         let node = self.effective_node(id)?;
         let bounds = absolute_bounds(&page, id)?;
@@ -858,7 +852,6 @@ impl Shell {
         if let Some(property) = properties.first() {
             self.animation.channel = crate::timeline::Channel::Property(*property);
         }
-        self.animation.preview = true;
         self.animation_commands(&operations, cx);
     }
 

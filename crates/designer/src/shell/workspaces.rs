@@ -404,7 +404,7 @@ impl Shell {
             state.list.put(workspace, &open)
         };
         if changed && let Some(problem) = self.desktop.windows.save() {
-            self.status = Some(problem);
+            self.status = Some(Notice::lasting(problem));
         }
     }
 
@@ -608,7 +608,7 @@ impl Shell {
 
     fn list_changed(&mut self, cx: &mut Context<Self>) {
         if let Some(problem) = self.desktop.windows.save() {
-            self.status = Some(problem);
+            self.status = Some(Notice::lasting(problem));
         }
         let windows = &self.desktop.windows;
         windows.tell_others(self.desktop.id, || Errand::Refresh);

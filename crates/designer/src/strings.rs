@@ -555,9 +555,6 @@ pub fn playing() -> &'static str {
 pub fn pause() -> &'static str {
     pick("Pausar", "Pause")
 }
-pub fn base_values() -> &'static str {
-    pick("Editar base", "Edit base")
-}
 pub fn time_back() -> &'static str {
     pick("Retroceder 100 ms", "Back 100 ms")
 }
@@ -612,10 +609,56 @@ pub fn animation_select() -> &'static str {
         "Select a layer to create keys.",
     )
 }
-pub fn animation_edit_hint() -> &'static str {
+pub fn shape_between_keys() -> &'static str {
     pick(
-        "Estás viendo un momento de la animación. Usa Editar base para dibujar o mover capas.",
-        "You are seeing a moment of the animation. Use Edit base to draw or move layers.",
+        "Esta forma está animada: ve a una de sus claves, o crea una aquí, para cambiar sus puntos.",
+        "This shape is animated: go to one of its keys, or make one here, to change its points.",
+    )
+}
+/// What a layer does when its frame changes size.
+pub fn resizing_told(
+    h: designer_core::HorizontalConstraint,
+    v: designer_core::VerticalConstraint,
+) -> String {
+    use designer_core::{HorizontalConstraint as H, VerticalConstraint as V};
+    let across = match h {
+        H::Left => pick("sigue pegada a la izquierda", "it stays by the left"),
+        H::Right => pick("sigue pegada a la derecha", "it stays by the right"),
+        H::LeftRight => pick("se estira a lo ancho", "it stretches across"),
+        H::Center => pick("sigue centrada a lo ancho", "it stays centered across"),
+        H::Scale => pick("se escala a lo ancho", "it scales across"),
+    };
+    let down = match v {
+        V::Top => pick("pegada arriba", "by the top"),
+        V::Bottom => pick("pegada abajo", "by the bottom"),
+        V::TopBottom => pick("se estira a lo alto", "stretches down"),
+        V::Center => pick("centrada a lo alto", "centered down"),
+        V::Scale => pick("se escala a lo alto", "scales down"),
+    };
+    say!(
+        "Si cambia el tamaño del marco, la capa {across} y {down}.",
+        "When the frame changes size, {across} and {down}."
+    )
+}
+pub fn zoom_handle() -> &'static str {
+    pick(
+        "Mover el zoom. Doble clic: a su esquina",
+        "Move the zoom. Double-click: to its corner",
+    )
+}
+pub fn curves_back() -> &'static str {
+    pick("Junto a la línea de tiempo", "Beside the timeline")
+}
+pub fn try_prototype() -> &'static str {
+    pick("Probar el prototipo", "Try the prototype")
+}
+pub fn stop_trying() -> &'static str {
+    pick("Dejar de probar (Esc)", "Stop trying (Esc)")
+}
+pub fn testing_prototype() -> &'static str {
+    pick(
+        "Probando el prototipo. Pulsa Esc para volver a editar.",
+        "Trying the prototype. Press Esc to edit again.",
     )
 }
 pub fn main_sequence() -> &'static str {
@@ -659,8 +702,8 @@ pub fn prototype_trigger_exists() -> &'static str {
 }
 pub fn prototype_state_created() -> &'static str {
     pick(
-        "Se añadió el estado interactivo.",
-        "The interactive state was added.",
+        "Estás en el estado nuevo. Cambia este objeto, o cualquier otro, y se verá al activarlo.",
+        "You are in the new state. Change this object, or any other, and it will show when triggered.",
     )
 }
 pub fn prototype_state_removed() -> &'static str {
@@ -1675,7 +1718,10 @@ pub fn shortcut_groups() -> [(&'static str, Vec<(&'static str, &'static str)>); 
                     pick("Proyecto anterior", "Previous project"),
                     pick("Ctrl+Mayús+Tab", "Ctrl+Shift+Tab"),
                 ),
-                (pick("Cerrar el proyecto", "Close the project"), "Ctrl+W"),
+                (
+                    pick("Cerrar el proyecto", "Close the project"),
+                    "Ctrl+W / Ctrl+F4",
+                ),
                 (pick("Deshacer", "Undo"), "Ctrl+Z"),
                 (pick("Rehacer", "Redo"), "Ctrl+Y"),
                 (pick("Seleccionar todo", "Select all"), "Ctrl+A"),
@@ -1942,6 +1988,7 @@ pub fn zoom_reset() -> &'static str {
 /// The zoom as a whole percentage, or a dash before the first frame.
 pub fn zoom_percent(zoom: Option<f64>) -> String {
     match zoom {
+        Some(zoom) if zoom < 0.01 => say!("{:.1} %", "{:.1}%", zoom * 100.0),
         Some(zoom) => say!("{} %", "{}%", (zoom * 100.0).round()),
         None => "—".to_owned(),
     }
@@ -2377,10 +2424,10 @@ pub fn layout_position() -> &'static str {
     pick("Posición", "Position")
 }
 pub fn constraint_h() -> &'static str {
-    pick("Restr. horiz.", "Horiz. constr.")
+    pick("A lo ancho", "Across")
 }
 pub fn constraint_v() -> &'static str {
-    pick("Restr. vert.", "Vert. constr.")
+    pick("A lo alto", "Down")
 }
 pub fn gap() -> &'static str {
     pick("Espacio", "Gap")

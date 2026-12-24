@@ -19,7 +19,7 @@ impl Shell {
             && self
                 .status
                 .as_ref()
-                .is_some_and(|status| AsRef::<str>::as_ref(status) == strings::path_hint())
+                .is_some_and(|status| status.says(strings::path_hint()))
         {
             self.status = None;
         }
@@ -38,7 +38,11 @@ impl Shell {
         }
     }
     fn enter_path(&mut self) {
-        let Some(page) = self.session.document().page(self.page) else {
+        if self.selection.is_some_and(|id| self.shape_between_keys(id)) {
+            self.status = Some(strings::shape_between_keys().into());
+            return;
+        }
+        let Some(page) = self.staged() else {
             return;
         };
         let Some(node) = self.selection.and_then(|id| page.node(id)) else {
@@ -50,7 +54,7 @@ impl Shell {
         let NodeKind::Path { path } = &node.kind else {
             return;
         };
-        let path = crate::path_edit::morph_key(page, node.id, self.animation.time_ms)
+        let path = crate::path_edit::morph_key(&page, node.id, self.animation.time_ms)
             .map_or(path, |(_, k)| &k.path);
         let Some(place) = page.placement(node.id) else {
             return;
@@ -77,46 +81,13 @@ impl Shell {
                     self.pen = Draft::default();
                     self.tool = Tool::Move;
                 }
-                Err(e) => self.status = Some(strings::change_failed(&e).into()),
+                Err(e) => self.status = Some(Notice::lasting(strings::change_failed(&e))),
             }
         }
         self.redraw(cx);
     }
-    /// Whether `node` has a shape (morph) key exactly at the playhead, so its
-    /// path can be edited while the animation is being previewed.
-    fn shape_key_at_playhead(&self, node: NodeId) -> bool {
-        self.session.document().page(self.page).is_some_and(|page| {
-            crate::path_edit::morph_key(page, node, self.animation.time_ms).is_some()
-        })
-    }
-    /// While previewing, only shape keys at the playhead can be edited on the
-    /// canvas: an active path edit, or a double click on such a path.
-    pub(super) fn path_edit_allowed_in_preview(&self, point: (f64, f64), clicks: usize) -> bool {
-        if self.tool != Tool::Move {
-            return false;
-        }
-        if self.path_edit.is_some() {
-            return true;
-        }
-        clicks >= 2
-            && self
-                .session
-                .document()
-                .page(self.page)
-                .and_then(|page| hit_test(page, point.0, point.1))
-                .is_some_and(|node| self.shape_key_at_playhead(node))
-    }
     pub(super) fn path_enter(&mut self, cx: &mut Context<Self>) {
         if !self.screen.edits() {
-            return;
-        }
-        if self.animation.preview
-            && !(self.tool == Tool::Move
-                && self
-                    .selection
-                    .is_some_and(|node| self.shape_key_at_playhead(node)))
-        {
-            self.status = Some(strings::animation_edit_hint().into());
             return;
         }
         if self.tool == Tool::Pen {
@@ -132,24 +103,25 @@ impl Shell {
             self.redraw(cx);
             return true;
         }
+        let Some(page) = self.staged() else {
+            return self.path_edit.is_some();
+        };
         let Some(edit) = self.path_edit.as_mut() else {
             return false;
         };
-        let Some(page) = self.session.document().page(self.page) else {
-            return true;
-        };
-        if crate::path_edit::has_morph(page, edit.node) {
+        if crate::path_edit::has_morph(&page, edit.node) {
             self.status = Some(strings::path_topology().into());
         } else if edit.draft.anchors.len() > 2
             && let Some(i) = edit.selected.take()
         {
             edit.draft.anchors.remove(i);
-            if let Some(ops) =
+            let ops =
                 edit.draft
-                    .edit_operations(page, edit.node, self.animation.time_ms, edit.place)
+                    .edit_operations(&page, edit.node, self.animation.time_ms, edit.place);
+            if let Some(ops) = ops.map(|ops| self.kept(ops))
                 && let Err(e) = self.session.apply(&ops)
             {
-                self.status = Some(strings::change_failed(&e).into());
+                self.status = Some(Notice::lasting(strings::change_failed(&e)));
             }
         }
         self.redraw(cx);
@@ -167,13 +139,13 @@ impl Shell {
             y: point.1,
         };
         if self.tool == Tool::Pen {
-            if self.pen.down(p, zoom) {
-                self.commit_pen(cx);
-            } else {
-                self.redraw(cx);
-            }
+            // Closing it waits for the release, as its last line can still be
+            // curved.
+            self.pen.down(p, zoom);
+            self.redraw(cx);
             return true;
         }
+        let under = self.staged().and_then(|page| self.hit(&page, point));
         if let Some(edit) = &mut self.path_edit {
             let view = ViewTransform {
                 scale: zoom,
@@ -189,13 +161,7 @@ impl Shell {
                 self.redraw(cx);
                 return true;
             }
-            if self
-                .session
-                .document()
-                .page(self.page)
-                .and_then(|p| hit_test(p, point.0, point.1))
-                == Some(edit.node)
-            {
+            if under == Some(edit.node) {
                 return true;
             }
             self.leave_path_edit();
@@ -203,7 +169,7 @@ impl Shell {
         if self.tool == Tool::Move && clicks >= 2 {
             // Inside a group, a double click goes in one step at a time.
             let path = self.session.document().page(self.page).and_then(|page| {
-                let id = hit_test(page, point.0, point.1)?;
+                let id = under?;
                 let picked = crate::layers::pick(page, id, &self.selected_set(), true);
                 let node = page.node(id).filter(|_| picked == id)?;
                 matches!(node.kind, NodeKind::Path { .. }).then_some(id)
@@ -219,9 +185,6 @@ impl Shell {
         false
     }
     pub(super) fn path_motion(&mut self, point: (f64, f64), cx: &mut Context<Self>) -> bool {
-        if self.animation.preview && self.path_edit.is_none() {
-            return false;
-        }
         let p = PathPoint {
             x: point.0,
             y: point.1,
@@ -232,6 +195,10 @@ impl Shell {
             self.redraw(cx);
             return true;
         }
+        let dragging = (self.path_edit.as_ref()).is_some_and(|edit| edit.drag.is_some());
+        let Some(page) = dragging.then(|| self.staged()).flatten() else {
+            return false;
+        };
         let Some(edit) = &mut self.path_edit else {
             return false;
         };
@@ -241,19 +208,14 @@ impl Shell {
         edit.draft = original.clone();
         let (x, y) = edit.place.turn().undo().apply(point);
         edit.draft.move_target(*target, PathPoint { x, y });
-        if let Some(page) = self.session.document().page(self.page)
-            && crate::path_edit::has_morph(page, edit.node)
-        {
+        if crate::path_edit::has_morph(&page, edit.node) {
             edit.draft.clamp(edit.place.area);
         }
-        self.preview = self
-            .session
-            .document()
-            .page(self.page)
-            .and_then(|page| {
-                edit.draft
-                    .edit_operations(page, edit.node, self.animation.time_ms, edit.place)
-            })
+        let ops = edit
+            .draft
+            .edit_operations(&page, edit.node, self.animation.time_ms, edit.place);
+        self.preview = ops
+            .map(|ops| self.kept(ops))
             .and_then(|ops| self.session.document().transact(&ops).ok())
             .map(|(d, _)| d);
         self.redraw(cx);
@@ -262,6 +224,9 @@ impl Shell {
     pub(super) fn path_up(&mut self, cx: &mut Context<Self>) -> bool {
         if self.tool == Tool::Pen {
             self.pen.pressed = false;
+            if self.pen.closed {
+                self.commit_pen(cx);
+            }
             self.redraw(cx);
             return true;
         }
@@ -271,17 +236,15 @@ impl Shell {
         let Some((_, original)) = edit.drag.take() else {
             return false;
         };
-        if edit.draft != original
-            && let Some(ops) = self.session.document().page(self.page).and_then(|page| {
-                edit.draft
-                    .edit_operations(page, edit.node, self.animation.time_ms, edit.place)
-            })
-            && let Err(e) = self.session.apply(&ops)
+        let (selected, node, place) = (edit.selected, edit.node, edit.place);
+        let draft = (edit.draft != original).then(|| edit.draft.clone());
+        let time = self.animation.time_ms;
+        if let (Some(draft), Some(page)) = (draft, self.staged())
+            && let Some(ops) = draft.edit_operations(&page, node, time, place)
+            && let Err(e) = self.session.apply(&self.kept(ops))
         {
-            edit.draft = original;
-            self.status = Some(strings::change_failed(&e).into());
+            self.status = Some(Notice::lasting(strings::change_failed(&e)));
         }
-        let selected = edit.selected;
         self.preview = None;
         self.enter_path();
         if let Some(edit) = &mut self.path_edit {
@@ -321,7 +284,7 @@ impl Shell {
                 .collect();
             if self.tool == Tool::Pen {
                 let mut rubber = draft.clone();
-                if let Some(p) = rubber.pointer {
+                if let Some(p) = rubber.pointer.filter(|_| !rubber.closed) {
                     overlay.closing = rubber.anchors.len() >= 3
                         && rubber.anchors.first().is_some_and(|a| {
                             (a.point.x - p.x).hypot(a.point.y - p.y)
@@ -344,8 +307,8 @@ impl Shell {
                     .page(self.page)
                     .and_then(|p| p.node(e.node))
                     .is_none()
-                // Previewing shows the animated shape; only a key there is editable.
-                || (self.animation.preview && !self.shape_key_at_playhead(e.node))
+                // Between its keys the shape is made up; only a key can change.
+                || self.shape_between_keys(e.node)
         }) {
             self.leave_path_edit();
         }

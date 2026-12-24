@@ -202,9 +202,10 @@ impl Shell {
         modifiers: &designer_ui::Modifiers,
         inside: bool,
     ) -> Option<Drag> {
-        let page = self.session.document().page(self.page)?;
+        let page = &*self.staged()?;
         let selected = self.selected_nodes();
-        let hit = hit_test(page, point.0, point.1)
+        let hit = self
+            .hit(page, point)
             .map(|id| {
                 let whole = layers::pick(page, id, &self.selected_set(), inside);
                 // Ctrl takes the very object pressed, also inside a group,
@@ -251,7 +252,7 @@ impl Shell {
         let zoom = self.canvas.borrow().zoom().unwrap_or(1.0);
         if let Some(point) = self.pointer(event.position)
             && event.dragging()
-            && let Some(page) = self.session.document().page(self.page)
+            && let Some(page) = self.staged()
         {
             let (x, y) = selecting.start;
             let far = (point.0 - x).hypot(point.1 - y) * zoom >= 3.0;
@@ -263,7 +264,7 @@ impl Shell {
                     (point.1 - y).abs(),
                 );
                 let mut nodes = selecting.base.clone();
-                nodes.extend(layers::in_box(page, area, selecting.start));
+                nodes.extend(layers::in_box(&page, area, selecting.start));
                 selecting.area = Some(area);
                 self.set_selected(nodes);
                 self.redraw(cx);
@@ -308,7 +309,7 @@ impl Shell {
 
     /// Moving any selected layer moves them all by the same distance.
     pub(super) fn move_operations(&self, dx: f64, dy: f64, node: NodeId) -> Vec<Operation> {
-        let Some(page) = self.session.document().page(self.page) else {
+        let Some(page) = self.staged() else {
             return Vec::new();
         };
         let chosen = self.edited_with(node).into_iter().collect();
@@ -317,7 +318,7 @@ impl Shell {
             .map(|node| Operation::SetBounds {
                 page: page.id,
                 node: node.id,
-                bounds: crate::transform::moved(page, node, dx, dy),
+                bounds: crate::transform::moved(&page, node, dx, dy),
             })
             .collect()
     }
@@ -766,7 +767,7 @@ impl Shell {
             .session
             .apply(operations)
             .err()
-            .map(|error| strings::change_failed(&error).into());
+            .map(|error| Notice::lasting(strings::change_failed(&error)));
         self.settle(cx);
     }
 
@@ -807,7 +808,7 @@ impl Shell {
                 }
             }
             Err(error) => {
-                self.status = Some(strings::change_failed(&error).into());
+                self.status = Some(Notice::lasting(strings::change_failed(&error)));
                 cx.notify();
             }
         }
@@ -971,9 +972,9 @@ impl Shell {
             return;
         };
         window.focus(&self.focus);
-        let hit = self.current_page().and_then(|page| {
-            let id = hit_test(page, point.0, point.1)?;
-            Some(layers::pick(page, id, &self.selected_set(), false))
+        let hit = self.staged().and_then(|page| {
+            let id = self.hit(&page, point)?;
+            Some(layers::pick(&page, id, &self.selected_set(), false))
         });
         match hit {
             Some(id) if !self.selected_nodes().contains(&id) => {

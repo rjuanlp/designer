@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Animate without leaving the moment you see: choose and move layers on the canvas at any
+  time. What has keys gets a key there; what has none changes in the design. The button to
+  edit the base is gone, as it is not needed.
+- In prototypes the canvas chooses and moves layers too, in the state shown. A button beside
+  the zoom tries the prototype, and Escape goes back to editing. A new interaction starts like
+  the design and leaves you in its state, to change that layer or any other. In the initial
+  state you change the design itself.
+- Drag a number of the properties to change it, not only its name.
+- Drags no longer stop over a floating panel: the marker of the timeline follows the pointer.
+- Drop the curves on the right of the timeline to have them there again.
+- When the pen closes a path, keep the button down and drag to curve the last line.
+- Lines without a fill can be picked from 6 pixels away, at any zoom.
+- The map grows with its panel. The zoom goes from 0.1% to 25600%; its controls can be moved
+  by their handle, use the corner under a short panel, and are not covered by one.
+- Notices have a button to close them. The ones that only inform leave by themselves; errors
+  stay.
+- The properties say what a layer does when its frame changes size.
+- Ctrl+F4 closes the project, like Ctrl+W.
 - Find layers in the tree by a part of their name, with or without accents, or by their
   kind: frames, texts, images and components.
 - Mark layers with one of five colors from their menu, and see only the marked ones. The

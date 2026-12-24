@@ -123,7 +123,7 @@ impl Shell {
         self.show_document(session, window, cx);
         match created {
             Ok(nodes) => self.selection = nodes.first().copied(),
-            Err(error) => self.status = Some(strings::change_failed(&error).into()),
+            Err(error) => self.status = Some(Notice::lasting(strings::change_failed(&error))),
         }
         // At once: the project was not seen in another mode.
         self.select_screen(mode, cx);
@@ -603,7 +603,7 @@ impl Shell {
                     .py(px(metrics::SPACE_M))
                     .truncate()
                     .map(|this| match self.status.clone() {
-                        Some(status) => this.child(status),
+                        Some(status) => this.child(status.text),
                         None => this.text_color(rgb(palette.text_muted)).child(hint),
                     }),
             )

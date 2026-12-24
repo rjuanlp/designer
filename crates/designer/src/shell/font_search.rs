@@ -473,7 +473,7 @@ impl Shell {
             this.session.replace_document(document)
         });
         if let Some(Err(error)) = changed {
-            self.status = Some(strings::change_failed(&error).into());
+            self.status = Some(Notice::lasting(strings::change_failed(&error)));
         }
         self.redraw(cx);
     }

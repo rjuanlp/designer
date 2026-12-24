@@ -61,7 +61,7 @@ impl Shell {
                     self.pages_scroll.scroll_to_item(last);
                 }
             }
-            Err(error) => self.status = Some(strings::change_failed(&error).into()),
+            Err(error) => self.status = Some(Notice::lasting(strings::change_failed(&error))),
         }
         self.redraw(cx);
     }
@@ -77,7 +77,7 @@ impl Shell {
                 self.select_page(next, cx);
                 self.status = Some(strings::page_deleted().into());
             }
-            Err(error) => self.status = Some(strings::change_failed(&error).into()),
+            Err(error) => self.status = Some(Notice::lasting(strings::change_failed(&error))),
         }
         self.redraw(cx);
     }
@@ -148,7 +148,7 @@ impl Shell {
                     name: name.to_owned(),
                 }])
                 .err()
-                .map(|error| strings::change_failed(&error).into());
+                .map(|error| Notice::lasting(strings::change_failed(&error)));
         }
         self.redraw(cx);
         text.to_owned()
@@ -303,7 +303,7 @@ impl Shell {
         let done = result.is_ok();
         self.status = result
             .err()
-            .map(|error| strings::change_failed(&error).into());
+            .map(|error| Notice::lasting(strings::change_failed(&error)));
         self.redraw(cx);
         done
     }

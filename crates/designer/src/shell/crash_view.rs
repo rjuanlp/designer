@@ -114,7 +114,7 @@ impl Shell {
                         match opened {
                             Ok(_) => this.crash = None,
                             Err(error) => {
-                                this.status = Some(strings::dialog_failed(&error).into());
+                                this.status = Some(Notice::lasting(strings::dialog_failed(&error)));
                             }
                         }
                         cx.notify();

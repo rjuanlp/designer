@@ -10,8 +10,9 @@ use std::{
 use crate::{
     AnyView, App, Bounds, ClickEvent, Context, DispatchPhase, ExternalPaths, FocusHandle,
     IntoElement, KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseUpEvent, NoAction, Pixels, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent, Window,
-    anchored, canvas, div, events::DropEvent, point, prelude::*, px, size, task::Tasks,
+    MouseMoveEvent, MouseUpEvent, NoAction, Pixels, Render, ScrollDelta, ScrollHandle,
+    ScrollWheelEvent, Window, anchored, canvas, div, events::DropEvent, point, prelude::*, px,
+    size, task::Tasks,
 };
 
 mod commands {
@@ -415,4 +416,29 @@ fn a_key_can_ask_where_the_focus_is() {
     window.draw(&mut app);
     press(&mut window, &mut app, "a");
     assert_eq!(log.take(), ["inside"]);
+}
+
+#[test]
+fn a_drag_is_followed_over_what_covers_the_one_that_follows_it() {
+    let (mut app, log) = (app(), Log::default());
+    let seen = log.clone();
+    let mut window = open(&mut app, move |_, _| {
+        let (over, any) = (seen.clone(), seen.clone());
+        div()
+            .size_full()
+            .on_mouse_move(move |_, _, _| write(&over, "over"))
+            .on_any_mouse_move(move |_, _, _| write(&any, "any"))
+            .child(div().size(px(50.0)).occlude())
+    });
+    for x in [10.0, 90.0] {
+        let position = point(px(x), px(10.0));
+        window.move_mouse(position);
+        let event = MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        };
+        window.dispatch_mouse(&event, &mut app);
+    }
+    assert_eq!(log.take(), ["any", "any", "over"]);
 }

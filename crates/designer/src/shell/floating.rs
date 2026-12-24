@@ -13,8 +13,11 @@ const RULE: f32 = 9.0;
 /// Length of the bar.
 const LENGTH: f32 =
     metrics::TOOLBAR_HANDLE + metrics::TOOL_PITCH * TOOLS as f32 + RULE + metrics::SPACE_S;
-/// Size of the zoom controls.
-const ZOOM: (f32, f32) = (164.0, 32.0);
+/// Size of the zoom controls, and what the button to try the prototype adds.
+const ZOOM: (f32, f32) = (180.0, 32.0);
+const TRY: f32 = 32.0;
+/// Width of the handle of the zoom.
+const ZOOM_HANDLE: f32 = 16.0;
 /// How close to an edge the pointer must be to rest the bar there.
 const SNAP: f32 = 72.0;
 /// How close to the middle of an edge the bar is centered on it.
@@ -188,9 +191,9 @@ impl BarDrag {
 
 /// Where the zoom goes: the bottom left corner, or another one if the bar is
 /// there.
-fn zoom_place(bar: Spot, canvas: (f32, f32)) -> (f32, f32) {
+fn zoom_place(bar: Spot, canvas: (f32, f32), size: (f32, f32)) -> (f32, f32) {
     let margin = metrics::FLOAT_MARGIN;
-    let (right, bottom) = (canvas.0 - ZOOM.0 - margin, canvas.1 - ZOOM.1 - margin);
+    let (right, bottom) = (canvas.0 - size.0 - margin, canvas.1 - size.1 - margin);
     let corners = [
         (margin, bottom),
         (margin, margin),
@@ -199,11 +202,125 @@ fn zoom_place(bar: Spot, canvas: (f32, f32)) -> (f32, f32) {
     ];
     corners
         .into_iter()
-        .find(|corner| !bar.overlaps(*corner, ZOOM))
+        .find(|corner| !bar.overlaps(*corner, size))
         .unwrap_or(corners[1])
 }
 
+/// The zoom while the pointer carries it.
+#[derive(Clone, Copy)]
+pub(super) struct ZoomDrag {
+    /// Where the pointer holds it.
+    grab: (f32, f32),
+    /// Pointer in the window.
+    pointer: (f32, f32),
+    moved: bool,
+}
+
 impl Shell {
+    fn zoom_size(&self) -> (f32, f32) {
+        let more = if self.screen == Screen::Preview {
+            TRY
+        } else {
+            0.0
+        };
+        (ZOOM.0 + more, ZOOM.1)
+    }
+
+    /// Where the zoom is, from the corner of what the panels leave.
+    fn zoom_spot(&self, bar: Spot, stage: (f32, f32)) -> (f32, f32) {
+        let size = self.zoom_size();
+        let (Some((yard, room)), Some((corner, _))) =
+            (self.pieces.canvas.get(), self.pieces.stage.get())
+        else {
+            return zoom_place(bar, stage, size);
+        };
+        let away = (corner.0 - yard.0, corner.1 - yard.1);
+        let inside = |(x, y): (f32, f32)| {
+            let keep = |at: f32, length: f32, room: f32| at.min(room - length).max(0.0);
+            (
+                keep(x, size.0, room.0) - away.0,
+                keep(y, size.1, room.1) - away.1,
+            )
+        };
+        if let Some(drag) = self.zoom_drag.filter(|drag| drag.moved) {
+            return inside((
+                drag.pointer.0 - drag.grab.0 - yard.0,
+                drag.pointer.1 - drag.grab.1 - yard.1,
+            ));
+        }
+        if let Some((x, y)) = self
+            .zoom_at
+            .filter(|at| at.0.is_finite() && at.1.is_finite())
+        {
+            return inside((x * room.0 - size.0 / 2.0, y * room.1 - size.1 / 2.0));
+        }
+        let usual = zoom_place(bar, stage, size);
+        if self.interface == Interface::Focus {
+            return usual;
+        }
+        // Under a short panel there is room too, and none may cover it.
+        let margin = metrics::FLOAT_MARGIN;
+        let below = room.1 - size.1 - margin;
+        let (left, right) = (margin, stage.0 - size.0 - margin);
+        let bottom = stage.1 - size.1 - margin;
+        [
+            (margin - away.0, below - away.1),
+            (room.0 - size.0 - margin - away.0, below - away.1),
+            (left, bottom),
+            (right, bottom),
+            (left, margin),
+            (right, margin),
+        ]
+        .into_iter()
+        .find(|(x, y)| {
+            !bar.overlaps((*x, *y), size) && self.is_free(Area::new((x + away.0, y + away.1), size))
+        })
+        .unwrap_or(usual)
+    }
+
+    /// Follow a drag of the zoom.
+    pub(super) fn zoom_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = &mut self.zoom_drag else {
+            return;
+        };
+        if !event.dragging() {
+            return self.zoom_release(window, cx);
+        }
+        let at = (f32::from(event.position.x), f32::from(event.position.y));
+        drag.moved |= (at.0 - drag.pointer.0).hypot(at.1 - drag.pointer.1) >= 3.0;
+        if drag.moved {
+            drag.pointer = at;
+            cx.notify();
+        }
+    }
+
+    /// Leave the zoom where it is.
+    pub(super) fn zoom_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.zoom_drag.filter(|drag| drag.moved) else {
+            self.zoom_drag = None;
+            return;
+        };
+        if let (Some((yard, room)), Some((corner, stage))) =
+            (self.pieces.canvas.get(), self.pieces.stage.get())
+        {
+            let size = self.zoom_size();
+            let (x, y) = self.zoom_spot(rest(self.toolbar, stage), stage);
+            debug_assert!(drag.moved);
+            self.zoom_at = Some((
+                (x + corner.0 - yard.0 + size.0 / 2.0) / room.0.max(1.0),
+                (y + corner.1 - yard.1 + size.1 / 2.0) / room.1.max(1.0),
+            ));
+        }
+        self.zoom_drag = None;
+        self.save_preferences(window);
+        cx.notify();
+    }
+
     /// Whether the bar is still moving to its place.
     pub(super) fn bar_moving(&mut self) -> bool {
         let total = motion::DROP + motion::LAG[1];
@@ -254,7 +371,7 @@ impl Shell {
         let bar = rest(self.toolbar, canvas);
         vec![
             Area::new((bar.x, bar.y), bar.size()),
-            Area::new(zoom_place(bar, canvas), ZOOM),
+            Area::new(self.zoom_spot(bar, canvas), self.zoom_size()),
         ]
     }
 
@@ -267,8 +384,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let resting = rest(self.toolbar, size);
-        let zoom = zoom_place(resting, size);
-        let mut views = vec![self.zoom_view(zoom, palette, cx)];
+        let zoom = self.zoom_spot(resting, size);
+        let mut views = vec![self.zoom_view(zoom, origin, palette, cx)];
         if let Some(drag) = self.bar_drag {
             let target = drag.dock();
             for dock in [Dock::Top, Dock::Bottom, Dock::Left, Dock::Right] {
@@ -503,15 +620,82 @@ impl Shell {
     fn zoom_view(
         &self,
         (x, y): (f32, f32),
+        origin: (f32, f32),
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let corner = (origin.0 + x, origin.1 + y);
+        let size = self.zoom_size();
+        let handle = div()
+            .id("zoom-handle")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h_full()
+            .w(px(ZOOM_HANDLE))
+            .cursor(if self.zoom_drag.is_some() {
+                designer_ui::CursorStyle::ClosedHand
+            } else {
+                designer_ui::CursorStyle::OpenHand
+            })
+            .when(self.zoom_drag.is_none(), |this| {
+                this.tooltip(tooltip(strings::zoom_handle(), palette))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(3.0))
+                    .w(px(9.0))
+                    .children((0..6).map(|_| {
+                        div()
+                            .size(px(3.0))
+                            .rounded_full()
+                            .bg(rgb(palette.text_muted))
+                    })),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    if event.click_count >= 2 {
+                        this.zoom_drag = None;
+                        this.zoom_at = None;
+                        this.save_preferences(window);
+                    } else {
+                        let at = (f32::from(event.position.x), f32::from(event.position.y));
+                        this.zoom_drag = Some(ZoomDrag {
+                            grab: (at.0 - corner.0, at.1 - corner.1),
+                            pointer: at,
+                            moved: false,
+                        });
+                    }
+                    cx.notify();
+                }),
+            );
+        let testing = self.testing;
+        let try_it = (self.screen == Screen::Preview).then(|| {
+            icon_button(
+                "try-prototype",
+                if testing { Icon::Stop } else { Icon::Play },
+                if testing {
+                    strings::stop_trying()
+                } else {
+                    strings::try_prototype()
+                },
+                palette,
+                testing,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.set_testing(!testing, cx)))
+        });
         div()
             .absolute()
             .left(px(x))
             .top(px(y))
-            .w(px(ZOOM.0))
-            .h(px(ZOOM.1))
+            .w(px(size.0))
+            .h(px(size.1))
             .occlude()
             .flex()
             .items_center()
@@ -520,6 +704,8 @@ impl Shell {
             .rounded(px(7.0))
             .bg(rgb(palette.raised))
             .shadow(vec![raised_shadow(palette, 0.75)])
+            .child(handle)
+            .children(try_it)
             .child(command(
                 "zoom-out",
                 Icon::ZoomOut,
@@ -641,11 +827,14 @@ mod tests {
             for x in [0.0, 0.5, 1.0] {
                 for canvas in [CANVAS, (390.0, 400.0)] {
                     let bar = rest(ToolbarPlace { dock, x, y: x }, canvas);
-                    assert!(!bar.overlaps(zoom_place(bar, canvas), ZOOM), "{dock:?} {x}");
+                    assert!(
+                        !bar.overlaps(zoom_place(bar, canvas, ZOOM), ZOOM),
+                        "{dock:?} {x}"
+                    );
                 }
             }
         }
         let bar = rest(at(Dock::Bottom), CANVAS);
-        assert_eq!(zoom_place(bar, CANVAS), (16.0, 804.0));
+        assert_eq!(zoom_place(bar, CANVAS, ZOOM), (16.0, 804.0));
     }
 }

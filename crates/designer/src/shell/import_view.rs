@@ -385,7 +385,7 @@ impl Shell {
                 Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(error)) => {
                     this.update(cx, |this, cx| {
-                        this.status = Some(strings::dialog_failed(&error).into());
+                        this.status = Some(Notice::lasting(strings::dialog_failed(&error)));
                         cx.notify();
                     })
                     .ok();

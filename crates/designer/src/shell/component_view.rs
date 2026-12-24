@@ -28,7 +28,7 @@ impl Shell {
                 true
             }
             Err(error) => {
-                self.status = Some(strings::change_failed(&error).into());
+                self.status = Some(Notice::lasting(strings::change_failed(&error)));
                 false
             }
         };
@@ -394,7 +394,7 @@ pub(super) fn inspector_row(
 impl Shell {
     fn style_ops(&mut self, ops: Vec<Operation>, cx: &mut Context<Self>) {
         if let Err(error) = self.session.apply(&ops) {
-            self.status = Some(strings::change_failed(&error).into());
+            self.status = Some(Notice::lasting(strings::change_failed(&error)));
         }
         self.redraw(cx);
     }

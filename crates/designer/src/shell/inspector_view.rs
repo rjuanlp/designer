@@ -348,6 +348,28 @@ impl Shell {
         }
     }
 
+    /// Press the number of a field that is not being typed in: dragging it
+    /// changes it, and letting go at once starts typing.
+    pub(super) fn scrub_value(
+        &mut self,
+        view: &designer_ui::Entity<FieldView>,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        start: impl FnOnce(&mut Self, f32),
+    ) {
+        if event.button != MouseButton::Left || view.read(cx).focus.is_focused(window) {
+            return;
+        }
+        // What was being typed in another field is kept.
+        self.settle_text(window, cx);
+        start(self, f32::from(event.position.x));
+        if self.scrub.is_some() {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
     /// Start dragging a number of an effect.
     pub(super) fn scrub_effect(
         &mut self,
@@ -465,7 +487,7 @@ impl Shell {
             if let Some(ops) = ops
                 && let Err(error) = self.session.apply(&ops)
             {
-                self.status = Some(strings::change_failed(&error).into());
+                self.status = Some(Notice::lasting(strings::change_failed(&error)));
             }
         } else {
             let view = match scrub.what {
@@ -474,6 +496,7 @@ impl Shell {
             };
             if let Some(view) = view {
                 window.focus(&view.read(cx).focus);
+                view.update(cx, |view, cx| view.select_all(cx));
             }
         }
         self.redraw(cx);
@@ -527,7 +550,7 @@ impl Shell {
         let mut preferences = Preferences::load(&data_dir).preferences;
         preferences.proportional = self.proportional;
         if let Err(error) = preferences.save(&data_dir) {
-            self.status = Some(strings::preferences_save_failed(&error).into());
+            self.status = Some(Notice::lasting(strings::preferences_save_failed(&error)));
         }
         cx.notify();
     }
@@ -583,8 +606,15 @@ impl Shell {
                 .is_none_or(|families| families.iter().any(|f| f.eq_ignore_ascii_case(family)))
     }
 
+    /// The state that an edit changes. The first one is the design itself,
+    /// so that the others start from it, unless the file has changes there.
     pub(super) fn edit_state(&self) -> Option<PrototypeStateId> {
-        (self.screen == Screen::Preview).then_some(self.prototype_preview.state())
+        let state = self.prototype_preview.state();
+        let own = state != INITIAL_STATE
+            || self.current_page().is_some_and(|page| {
+                (page.prototype.state(state)).is_some_and(|state| !state.overrides.is_empty())
+            });
+        (self.screen == Screen::Preview && own).then_some(state)
     }
     /// The layer with the values shown: those of the prototype state, or of
     /// the moment the animation is stopped at.
@@ -597,7 +627,7 @@ impl Shell {
     }
     /// Whether the canvas shows a moment of the animation.
     pub(super) fn showing_moment(&self) -> bool {
-        self.screen == Screen::Animate && self.animation.preview
+        self.screen == Screen::Animate
     }
 
     /// The operations of an edit. While a moment is shown, an animated
@@ -612,7 +642,7 @@ impl Shell {
     ) -> Result<Vec<Operation>, ()> {
         let operations = inspector::edit_operation(page, id, state, field, value, reset)?;
         let animated = animated_property(field).filter(|property| {
-            self.showing_moment() && page_id == self.page && self.key_state(id, *property).0
+            self.showing_moment() && page_id == self.page && self.is_animated(id, *property)
         });
         let Some(property) = animated else {
             return Ok(operations);
@@ -631,7 +661,7 @@ impl Shell {
                 _ => None,
             })
             .ok_or(())?;
-        Ok(vec![self.key_operation(id, property, value).ok_or(())?])
+        Ok(vec![self.moment_key(id, property, value).ok_or(())?])
     }
 
     /// The operations that give each layer its value.
@@ -710,7 +740,7 @@ impl Shell {
             let result = self.session.apply(operations);
             result
                 .err()
-                .map(|error| strings::change_failed(&error).into())
+                .map(|error| Notice::lasting(strings::change_failed(&error)))
         };
         self.redraw(cx);
     }
@@ -1073,7 +1103,7 @@ impl Shell {
             .session
             .apply(&[Operation::SetPageBackground { page, background }])
             .err()
-            .map(|error| strings::change_failed(&error).into());
+            .map(|error| Notice::lasting(strings::change_failed(&error)));
         self.redraw(cx);
     }
 
@@ -1211,6 +1241,19 @@ impl Shell {
                     )
             });
         let value = match self.field_view(field).filter(|_| enabled) {
+            Some(view) if field.is_numeric() => {
+                let own = view.clone();
+                div()
+                    .child(view)
+                    .capture_any_mouse_down(cx.listener(
+                        move |this, event: &MouseDownEvent, window, cx| {
+                            this.scrub_value(&own, event, window, cx, |this, x| {
+                                this.scrub_start(field, x);
+                            });
+                        },
+                    ))
+                    .into_any_element()
+            }
             Some(view) => view.into_any_element(),
             None => div()
                 .flex()
@@ -1595,7 +1638,7 @@ impl Shell {
                         page: this.page,
                         node: id,
                     }]) {
-                        this.status = Some(strings::change_failed(&error).into());
+                        this.status = Some(Notice::lasting(strings::change_failed(&error)));
                     }
                     this.redraw(cx);
                 }),
@@ -1776,6 +1819,16 @@ impl Shell {
         .into_iter()
         .filter_map(|(label, group)| self.choice_row(node, parent, label, group, palette, cx))
         .collect();
+        let mut resizing = resizing;
+        let layout = &node.layout;
+        if Choice::Horizontal(layout.horizontal).available_in(node, parent) {
+            let told = strings::resizing_told(layout.horizontal, layout.vertical);
+            resizing.push(
+                muted(told, palette)
+                    .text_size(px(metrics::TEXT_S))
+                    .into_any_element(),
+            );
+        }
         if !resizing.is_empty() {
             sections.push(part(
                 PanelKind::Resizing,

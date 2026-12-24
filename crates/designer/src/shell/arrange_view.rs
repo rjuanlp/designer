@@ -21,10 +21,7 @@ impl Shell {
 
     /// Whether the selection could be arranged now.
     fn can_arrange(&self) -> bool {
-        self.selection.is_some()
-            && self.screen.edits()
-            && !self.showing_moment()
-            && !self.editing_text()
+        self.selection.is_some() && self.screen.edits() && !self.editing_text()
     }
 
     fn arrange(
@@ -33,8 +30,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let chosen = self.arranged();
-        let operations = match self.session.document().page(self.page) {
-            Some(page) => operations(page, &chosen),
+        let operations = match self.staged() {
+            Some(page) => self.kept(operations(&page, &chosen)),
             None => return,
         };
         self.apply_edit(&operations, cx);
@@ -44,9 +41,9 @@ impl Shell {
     fn shown_gap(&self) -> f64 {
         let chosen = self.arranged();
         let current = self
-            .current_page()
+            .staged_now()
             .filter(|_| chosen.len() <= MOST_MEASURED)
-            .and_then(|page| arrange::current(page, &chosen));
+            .and_then(|page| arrange::current(&page, &chosen));
         match current {
             Some((_, Some(gap))) => gap,
             _ => self.arrange_gap,

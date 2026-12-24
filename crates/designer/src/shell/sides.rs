@@ -694,6 +694,9 @@ impl Shell {
 
     /// The place lit for what is carried, in the window, and its name.
     fn lit_place(&self, landing: Landing, stack: &Stack) -> Option<(Area, &'static str)> {
+        if landing == Landing::Timeline {
+            return Some((self.curves_home()?, strings::curves_back()));
+        }
         if !self.at_hand() {
             return self.join_place(landing, stack);
         }

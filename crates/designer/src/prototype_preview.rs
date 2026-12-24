@@ -44,6 +44,11 @@ impl PrototypePreview {
         self.state
     }
 
+    /// End at once the transition in progress.
+    pub fn stop(&mut self) {
+        self.transition = None;
+    }
+
     /// Whether a transition still needs animation frames.
     pub fn is_animating(&self, now: Instant) -> bool {
         self.transition.as_ref().is_some_and(|transition| {

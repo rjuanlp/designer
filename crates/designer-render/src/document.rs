@@ -212,7 +212,8 @@ impl ViewTransform {
             return;
         }
         let point = self.to_page(x, y);
-        self.scale = scale.clamp(0.05, 64.0);
+        // The limits of each program are narrower; these keep it a number.
+        self.scale = scale.clamp(1.0e-4, 4096.0);
         self.offset_x = x - point.0 * self.scale;
         self.offset_y = y - point.1 * self.scale;
     }
@@ -679,6 +680,7 @@ fn hit(
     parent: Placement,
     inherited_opacity: f64,
     point: (f64, f64),
+    reach: f64,
 ) -> Option<NodeId> {
     if !node.visible || node.locked {
         return None;
@@ -697,7 +699,11 @@ fn hit(
                 fill_with_opacity(stroke.color, opacity).is_some() && {
                     let (shape, bounds) = stroked(shape, bounds, &stroke);
                     let outline = stroke_outline(&shape, bounds, stroke.sides);
-                    outline_hit(&outline, x, y, stroke.width / 2.0)
+                    // A line is hard to press; the border of what is filled
+                    // would take what is inside it.
+                    let line = paint_with_opacity(node, opacity).is_none();
+                    let reach = if line { reach } else { 0.0 };
+                    outline_hit(&outline, x, y, (stroke.width / 2.0).max(reach))
                 }
             })
     });
@@ -718,7 +724,7 @@ fn hit(
         node.children
             .iter()
             .rev()
-            .find_map(|child| hit(child, place, opacity, point))
+            .find_map(|child| hit(child, place, opacity, point, reach))
     };
     child.or_else(|| {
         let shape = shape_of(node)?;
@@ -734,10 +740,16 @@ fn hit(
 /// Only what is drawn can be hit: hidden nodes, nodes without a fill or stroke, groups
 /// are skipped, except text and images use their bounds. A locked node protects its whole subtree.
 pub fn hit_test(page: &Page, x: f64, y: f64) -> Option<NodeId> {
+    hit_near(page, x, y, 0.0)
+}
+
+/// Like [`hit_test`], but a line with nothing inside it is also hit from this
+/// far away, in page units.
+pub fn hit_near(page: &Page, x: f64, y: f64, reach: f64) -> Option<NodeId> {
     page.nodes
         .iter()
         .rev()
-        .find_map(|node| hit(node, Placement::PAGE, 1.0, (x, y)))
+        .find_map(|node| hit(node, Placement::PAGE, 1.0, (x, y), reach))
 }
 
 /// Smallest rectangle containing every top-level node, if the page has any.

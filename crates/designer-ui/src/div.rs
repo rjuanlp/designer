@@ -487,6 +487,20 @@ pub trait InteractiveElement: Sized {
             });
         self
     }
+    /// Know when the pointer moves, over it or not. For what follows a drag,
+    /// that goes on over what covers the element.
+    fn on_any_mouse_move(
+        mut self,
+        listener: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity()
+            .on_mouse(move |event, phase, _, window, cx| {
+                if phase.bubble() {
+                    listener(event, window, cx);
+                }
+            });
+        self
+    }
     /// Know when the wheel turns over it.
     fn on_scroll_wheel(
         mut self,

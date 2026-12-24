@@ -1768,3 +1768,41 @@ What it does not prove: that every old document looks the same, only that its da
 there. There is no picture of how each version drew them.
 
 `verify.ps1`: exit 0, 549 passed, 0 failed, 17 ignored.
+
+## 2026-12-23: what the owner found trying the panels
+
+By Claude. The owner tried the seven steps of the panels and sent 22 notes. These are the
+ones that were faults or small changes; the brush, the grid, changes by resolution and a
+library of interactions wait for after the alpha.
+
+- **Drags over floating panels.** The root of the window followed them only while nothing
+  covered it, and a floating panel covers it. So in clear the marker of the timeline and the
+  numbers of the properties did not move. `on_any_mouse_move` of `designer-ui` hears them
+  always. The new test names both cases.
+- **Animate.** Moving the marker turned on a mode in which the canvas refused every press.
+  The mode and its button are gone. `stage.rs` turns what is done on the moment shown into
+  keys for what is animated, in the sequence whose track is seen, and changes of the design
+  for the rest. An animated shape between two keys says that it needs one.
+- **Prototype.** The canvas works like in the other modes, on the state shown, and `testing`
+  is the mode in which it answers as the design would. Decided by the owner. Decided here:
+  the initial state changes the design itself, unless the file already has changes in that
+  state, because the other states start from the design.
+- **New states** no longer change the color by themselves.
+- **Zoom.** 0.1% to 25600%, as `document.rs` had a second limit. At 25600% a curved edge at
+  about 1,100 units from the origin was sharp and moved evenly. It was not tried much further
+  from the origin, where 24 bits place things worse.
+- The rest: the pen, the lines, the map, the notices, the curves, the numbers and Ctrl+F4.
+
+Tried in the real program, by messages to its window: clear in Spanish and dark, at hand in
+Spanish and dark, focus in English and light. The marker, keys made by moving a layer, numbers
+dragged and typed, the curves out and back in clear and at hand, a hover on one layer that
+moves another, Escape out of the trial, a path closed with a curve, a line picked beside it,
+the map wider and taller, the zoom moved and back to its corner, both ends of the zoom, a
+notice that left, and Ctrl+F4 with unsaved changes. Not tried: a screen reader with the new
+buttons, and nested sequences by hand, which only a test covers.
+
+Benchmark of 10,000 layers, step 7 and now, three runs each in turns: 20.6 ms on average
+before and 20.7 now. The same.
+
+`verify.ps1 -Gpu`: exit 0, 571 passed, 0 failed, 17 ignored. Before that it failed once, in
+the test that fixed the old limits of the zoom, which now has the new ones.

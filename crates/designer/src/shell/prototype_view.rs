@@ -99,7 +99,7 @@ impl Shell {
                 prototype,
             }])
             .err()
-            .map(|error| strings::change_failed(&error).into());
+            .map(|error| Notice::lasting(strings::change_failed(&error)));
         self.reset_prototype_preview();
         if let Some(page) = self.session.document().page(self.page) {
             self.prototype_preview.select_state(page, state);

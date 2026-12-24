@@ -151,7 +151,7 @@ pub(super) fn at(
 
 impl Shell {
     fn shows_effects(&self) -> bool {
-        self.screen.edits() && !self.showing_moment() && self.edit_state().is_none()
+        self.screen.edits() && self.edit_state().is_none()
     }
 
     fn effect(&self, id: NodeId, index: usize) -> Option<Effect> {
@@ -440,7 +440,19 @@ impl Shell {
             );
         let cell = |part: Part| {
             let value = match self.effect_fields.fields.get(&(index, part)) {
-                Some(view) => view.clone().into_any_element(),
+                Some(view) => {
+                    let own = view.clone();
+                    div()
+                        .child(view.clone())
+                        .capture_any_mouse_down(cx.listener(
+                            move |this, event: &MouseDownEvent, window, cx| {
+                                this.scrub_value(&own, event, window, cx, |this, x| {
+                                    this.scrub_effect(id, index, part, x);
+                                });
+                            },
+                        ))
+                        .into_any_element()
+                }
                 None => muted(inspector::number(part.get(&effect)), palette)
                     .flex()
                     .items_center()

@@ -494,6 +494,10 @@ pub struct Preferences {
     /// Position of the floating tool bar.
     #[serde(default)]
     pub toolbar: ToolbarPlace,
+    /// Where the zoom controls were left, as fractions of the canvas; in the
+    /// corner that is free if they never moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<(f32, f32)>,
     /// Where the bar with the open projects is.
     #[serde(default)]
     pub project_bar: ProjectBar,
@@ -540,6 +544,7 @@ impl Default for Preferences {
             accent: Accent::Plum,
             language: Language::Spanish,
             toolbar: ToolbarPlace::default(),
+            zoom: None,
             project_bar: ProjectBar::default(),
             proportional: false,
             interface: Interface::default(),

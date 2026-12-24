@@ -24,6 +24,7 @@ mod inspector_view;
 mod layer_search;
 mod library_view;
 mod marks;
+mod notice;
 mod pages_view;
 mod panels;
 mod path_view;
@@ -38,6 +39,7 @@ mod selection_view;
 mod sides;
 mod space_view;
 mod splash;
+mod stage_view;
 mod text_view;
 mod thumbnails;
 mod timeline_view;
@@ -45,6 +47,7 @@ mod transform_view;
 mod wheel_view;
 pub mod workspaces;
 
+use notice::Notice;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -441,7 +444,10 @@ pub struct Shell {
     generation: u64,
     /// Changes whenever the canvas view must be fitted again.
     view_epoch: u64,
-    status: Option<SharedString>,
+    status: Option<Notice>,
+    /// Which notice has a timer already, and where it is painted.
+    notice_waits: Option<Instant>,
+    notice_area: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     importing: import_view::Importing,
     /// The fonts of the documents that were imported.
     font_searches: Vec<font_search::FontSearch>,
@@ -521,6 +527,12 @@ pub struct Shell {
     interaction: Option<prototype_view::InteractionKey>,
     /// Left edge and width of the ruler while the playhead is dragged.
     playhead_drag: Option<(f32, f32)>,
+    /// Whether the prototype is being tried: then the canvas answers as the
+    /// design would, and nothing is chosen.
+    testing: bool,
+    /// Where the zoom was left, or in the corner that is free.
+    zoom_at: Option<(f32, f32)>,
+    zoom_drag: Option<floating::ZoomDrag>,
     tool: Tool,
     animation: crate::timeline::Timeline,
     prototype_preview: PrototypePreview,
@@ -578,8 +590,8 @@ impl Shell {
         let mut status = preferences
             .problem
             .as_ref()
-            .map(|error| strings::preferences_load_failed(error).into())
-            .or_else(|| desktop.problem());
+            .map(|error| Notice::lasting(strings::preferences_load_failed(error)))
+            .or_else(|| desktop.problem().map(Notice::lasting));
         let benchmark = options.benchmark.as_ref().and_then(|options| {
             benchmark_run::BenchmarkRun::new(options)
                 .inspect_err(|error| eprintln!("{error}"))
@@ -593,7 +605,7 @@ impl Shell {
                     .expect("a benchmark"),
             ),
             Some(path) => Session::open(path).unwrap_or_else(|error| {
-                status = Some(strings::open_failed(path, &error).into());
+                status = Some(Notice::lasting(strings::open_failed(path, &error)));
                 Session::new(Document::empty(strings::untitled()))
             }),
             // Its files are opened below.
@@ -620,7 +632,7 @@ impl Shell {
         if let Some(path) = session.path() {
             preferences.preferences.remember(path);
             if let Err(error) = preferences.preferences.save(&data_dir) {
-                status = Some(strings::preferences_save_failed(&error).into());
+                status = Some(Notice::lasting(strings::preferences_save_failed(&error)));
             }
         }
         let document = session.document();
@@ -790,6 +802,11 @@ impl Shell {
             bar_drop: None,
             interaction: None,
             playhead_drag: None,
+            testing: false,
+            notice_waits: None,
+            notice_area: Default::default(),
+            zoom_at: preferences.preferences.zoom,
+            zoom_drag: None,
             tool: Tool::Move,
             animation: crate::timeline::Timeline::default(),
             prototype_preview,
@@ -940,7 +957,10 @@ impl Shell {
         if screen != Screen::Animate {
             // The other modes show the base values, not a moment.
             self.animation.pause();
-            self.animation.preview = false;
+        }
+        self.testing = false;
+        if screen == Screen::Preview {
+            self.tool = Tool::Move;
         }
     }
 
@@ -1433,6 +1453,7 @@ impl Shell {
             || self.cancel_tab_drag()
             || self.cancel_list_drag()
             || self.bar_drag.take().is_some()
+            || self.zoom_drag.take().is_some()
             || self.cancel_turn()
             || std::mem::take(&mut self.interface_menu)
             || self.all_pages.take().is_some()
@@ -1452,6 +1473,9 @@ impl Shell {
         }
         if self.cancel_pick(window, cx) || self.scrub_cancel(cx) {
             return;
+        }
+        if self.testing {
+            return self.set_testing(false, cx);
         }
         if self.path_edit.is_some() || !self.pen.anchors.is_empty() {
             self.discard_paths();
@@ -1496,7 +1520,7 @@ impl Shell {
                 }
             }
             Ok(false) => return self.save_as_and(then, window, cx),
-            Err(error) => self.status = Some(strings::save_failed(&error).into()),
+            Err(error) => self.status = Some(Notice::lasting(strings::save_failed(&error))),
         }
         cx.notify();
     }
@@ -1542,7 +1566,7 @@ impl Shell {
                     Ok(Ok(Some(path))) => with_extension(path),
                     Ok(Ok(None)) | Err(_) => return,
                     Ok(Err(error)) => {
-                        this.status = Some(strings::dialog_failed(&error).into());
+                        this.status = Some(Notice::lasting(strings::dialog_failed(&error)));
                         return cx.notify();
                     }
                 };
@@ -1554,7 +1578,7 @@ impl Shell {
                         true
                     }
                     Err(error) => {
-                        this.status = Some(strings::save_failed(&error).into());
+                        this.status = Some(Notice::lasting(strings::save_failed(&error)));
                         false
                     }
                 });
@@ -1585,7 +1609,7 @@ impl Shell {
                 }
                 Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(error)) => {
-                    this.status = Some(strings::dialog_failed(&error).into());
+                    this.status = Some(Notice::lasting(strings::dialog_failed(&error)));
                     cx.notify();
                 }
             })
@@ -1618,7 +1642,7 @@ impl Shell {
                 }
                 Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(error)) => {
-                    this.status = Some(strings::dialog_failed(&error).into());
+                    this.status = Some(Notice::lasting(strings::dialog_failed(&error)));
                     cx.notify();
                 }
             })
@@ -1696,7 +1720,7 @@ impl Shell {
             }
             // The open projects stay as they are.
             Err(error) => {
-                self.status = Some(strings::open_failed(path, &error).into());
+                self.status = Some(Notice::lasting(strings::open_failed(path, &error)));
                 cx.notify();
             }
         }
@@ -1854,7 +1878,6 @@ impl Shell {
             });
             if let Some(id) = text
                 && self.screen.edits()
-                && !self.animation.preview
                 && self.edit_text_node(id, window, cx)
             {
                 return;
@@ -1917,12 +1940,12 @@ impl Shell {
         let Some(page) = self.session.document().page(self.page).cloned() else {
             return;
         };
-        let Some(node) = page.node(node_id) else {
+        if page.node(node_id).is_none() {
             self.selection = None;
             self.status = Some(strings::preview_select_node().into());
             cx.notify();
             return;
-        };
+        }
         if page.prototype.states.len() >= MAX_PROTOTYPE_STATES {
             self.status = Some(strings::prototype_state_limit().into());
             cx.notify();
@@ -1951,33 +1974,13 @@ impl Shell {
             return;
         }
         let state = PrototypeStateId(id);
-        // A gradient has no single color to change: it fades instead.
-        let plain = node.fill.filter(|_| node.gradient.is_none());
-        let fill = plain.map(|mut color| {
-            let shift: i16 = if trigger == PrototypeTrigger::Hover {
-                36
-            } else {
-                -36
-            };
-            color.r = (i16::from(color.r) + shift).clamp(0, 255) as u8;
-            color.g = (i16::from(color.g) + shift).clamp(0, 255) as u8;
-            color.b = (i16::from(color.b) + shift).clamp(0, 255) as u8;
-            FillOverride::Set(color)
-        });
-        let opacity = plain.is_none().then_some((node.opacity * 0.72).max(0.12));
         let mut prototype = page.prototype.clone();
         let name = strings::state_name(trigger, id);
         prototype.states.push(PrototypeState {
             id: state,
             name,
-            overrides: vec![NodeOverride {
-                rotation: None,
-                node: node_id,
-                bounds: None,
-                fill,
-                opacity,
-                visible: None,
-            }],
+            // It starts like the first one, to change this layer or others.
+            overrides: Vec::new(),
         });
         let transition = PrototypeTransition {
             node: node_id,
@@ -2013,11 +2016,15 @@ impl Shell {
         }]) {
             Ok(_) => {
                 self.status = Some(strings::prototype_state_created().into());
+                self.testing = false;
                 self.reset_prototype_preview();
+                if let Some(page) = self.session.document().page(self.page) {
+                    self.prototype_preview.select_state(page, state);
+                }
                 self.redraw(cx);
             }
             Err(error) => {
-                self.status = Some(strings::change_failed(&error).into());
+                self.status = Some(Notice::lasting(strings::change_failed(&error)));
                 cx.notify();
             }
         }
@@ -2048,7 +2055,7 @@ impl Shell {
                 self.redraw(cx);
             }
             Err(error) => {
-                self.status = Some(strings::change_failed(&error).into());
+                self.status = Some(Notice::lasting(strings::change_failed(&error)));
                 cx.notify();
             }
         }
@@ -2071,27 +2078,16 @@ impl Shell {
             self.pan = Some((f32::from(event.position.x), f32::from(event.position.y)));
             return;
         }
-        if self.screen == Screen::Preview {
+        if self.testing {
             let hit = self.preview_hit(event.position);
             if let Some(page) = self.session.document().page(self.page) {
                 self.prototype_preview.pointer_down(page, hit);
             }
             return;
         }
-        if self.animation.preview {
-            self.animation.pause();
-            // Shape keys at the playhead stay editable on the canvas.
-            let point = self.pointer(event.position);
-            if let Some(point) = point
-                && self.path_edit_allowed_in_preview(point, event.click_count)
-                && self.path_down(point, event.click_count, cx)
-            {
-                return;
-            }
-            self.status = Some(strings::animation_edit_hint().into());
-            cx.notify();
-            return;
-        }
+        // What moves by itself stops to be touched.
+        self.animation.pause();
+        self.prototype_preview.stop();
         let Some(point) = self.pointer(event.position) else {
             return;
         };
@@ -2101,12 +2097,15 @@ impl Shell {
         self.status = None;
         self.preview = None;
         self.page_card = false;
-        if self.path_down(point, event.click_count, cx) {
+        // A state changes where things are and how they look, not what they
+        // are.
+        let designs = self.screen.edits();
+        if designs && self.path_down(point, event.click_count, cx) {
             return;
         }
-        if self.tool == Tool::Move && event.click_count >= 2 {
-            let text = self.session.document().page(self.page).and_then(|page| {
-                let node = page.node(hit_test(page, point.0, point.1)?)?;
+        if designs && self.tool == Tool::Move && event.click_count >= 2 {
+            let text = self.staged().and_then(|page| {
+                let node = page.node(self.hit(&page, point)?)?;
                 matches!(node.kind, NodeKind::Text { .. }).then_some(node.id)
             });
             if let Some(id) = text
@@ -2139,7 +2138,7 @@ impl Shell {
         if self.pan_move(event, cx) {
             return;
         }
-        if self.screen == Screen::Preview {
+        if self.testing {
             let page = self.session.document().page(self.page).cloned();
             if let Some(page) = page
                 && self.prototype_preview.pointer_moved(
@@ -2249,7 +2248,7 @@ impl Shell {
             self.start_text_edit(edit, window, cx);
             return;
         }
-        if self.screen == Screen::Preview {
+        if self.testing {
             let page = self.session.document().page(self.page).cloned();
             if let Some(page) = page
                 && self.prototype_preview.pointer_up(
@@ -2288,7 +2287,7 @@ impl Shell {
                         self.tool = Tool::Move;
                     }
                 }
-                Err(error) => self.status = Some(strings::change_failed(&error).into()),
+                Err(error) => self.status = Some(Notice::lasting(strings::change_failed(&error))),
             }
             if let Some(id) = self.selection {
                 self.reveal_layer(id);
@@ -2376,6 +2375,7 @@ impl Shell {
         preferences.accent = self.accent;
         preferences.language = designer_engine::language::current();
         preferences.toolbar = self.toolbar;
+        preferences.zoom = self.zoom_at;
         preferences.proportional = self.proportional;
         preferences.project_bar = self.projects.bar;
         preferences.timeline_open = self.screen == Screen::Animate;
@@ -2386,7 +2386,7 @@ impl Shell {
             height: f32::from(viewport.height),
         });
         if let Err(error) = preferences.save(&data_dir) {
-            self.status = Some(strings::preferences_save_failed(&error).into());
+            self.status = Some(Notice::lasting(strings::preferences_save_failed(&error)));
         } else if look(&preferences) != before {
             self.desktop.look_changed();
         }
@@ -2399,7 +2399,7 @@ impl Shell {
         preferences.remember(path);
         self.recent_documents.clone_from(&preferences.recent);
         if let Err(error) = preferences.save(&data_dir) {
-            self.status = Some(strings::preferences_save_failed(&error).into());
+            self.status = Some(Notice::lasting(strings::preferences_save_failed(&error)));
         }
     }
 
@@ -2409,7 +2409,7 @@ impl Shell {
             return;
         }
         if let Err(error) = self.recovery.clear() {
-            self.status = Some(strings::recovery_failed(&error).into());
+            self.status = Some(Notice::lasting(strings::recovery_failed(&error)));
         } else {
             self.autosave_clock.reset();
         }
@@ -2438,7 +2438,7 @@ impl Shell {
             Ok(target) => target,
             Err(error) => {
                 self.autosave_clock.record(None, now);
-                self.status = Some(strings::recovery_save_failed(&error).into());
+                self.status = Some(Notice::lasting(strings::recovery_save_failed(&error)));
                 cx.notify();
                 return false;
             }
@@ -2547,20 +2547,24 @@ impl Shell {
                                 self.autosave_clock
                                     .record(Some(self.session.revision()), Instant::now());
                                 if let Err(error) = self.recovery.discard(&orphan.id) {
-                                    self.status = Some(strings::recovery_failed(&error).into());
+                                    self.status =
+                                        Some(Notice::lasting(strings::recovery_failed(&error)));
                                 }
                             }
                             Err(error) => {
-                                self.status = Some(strings::recovery_save_failed(&error).into());
+                                self.status =
+                                    Some(Notice::lasting(strings::recovery_save_failed(&error)));
                             }
                         }
                     }
-                    Err(error) => self.status = Some(strings::recovery_failed(&error).into()),
+                    Err(error) => {
+                        self.status = Some(Notice::lasting(strings::recovery_failed(&error)))
+                    }
                 }
             }
             (false, Some(1)) | (true, Some(0)) => {
                 if let Err(error) = self.recovery.discard(&orphan.id) {
-                    self.status = Some(strings::recovery_failed(&error).into());
+                    self.status = Some(Notice::lasting(strings::recovery_failed(&error)));
                 }
             }
             _ => {}
@@ -3106,7 +3110,7 @@ fn flatten<'a>(nodes: &'a [SharedNode], depth: usize, rows: &mut Vec<(usize, &'a
 
 impl Shell {
     /// Keep a fixed status row so messages cannot shift pointer coordinates.
-    fn status_bar(&self, palette: &Palette) -> Div {
+    fn status_bar(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         div()
             .flex_none()
             .h(px(metrics::STATUS_HEIGHT))
@@ -3119,7 +3123,7 @@ impl Shell {
             .text_size(px(metrics::TEXT_S))
             .text_color(rgb(palette.text_muted))
             .truncate()
-            .child(self.status.clone().unwrap_or_default())
+            .children(self.notice_view(palette, cx))
     }
     /// The rows of the layers, filling what is left of their panel.
     fn layer_list(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -3376,26 +3380,20 @@ impl Shell {
                 muted(strings::canvas_preparing(), palette).into_any_element(),
             ]));
         }
-        let Some(page) = (if self.screen == Screen::Preview {
+        // Without a transition, also what is being moved now.
+        let running = self.testing || self.prototype_preview.has_transition();
+        let Some(mut page) = (if self.screen == Screen::Preview && running {
             self.preview_page_at(Instant::now()).map(SharedPage::from)
         } else {
             // Shared, not copied: a page can hold thousands of layers.
-            let mut pages = self.document().pages.iter();
-            pages.find(|page| page.id == self.page).cloned()
+            self.staged_now()
         }) else {
             return panel;
-        };
-        let mut page = if self.screen == Screen::Animate && self.animation.preview {
-            page.at_time(self.animation.time_ms).into()
-        } else {
-            page
         };
         if self.path_edit.is_some() {
             self.show_path_edit(&mut page);
         }
-        let selection = (self.screen != Screen::Preview)
-            .then(|| self.shown_selection())
-            .flatten();
+        let selection = (!self.testing).then(|| self.shown_selection()).flatten();
         let mut overlay = self.path_overlay(selection);
         if selection == self.selection {
             self.selection_overlay(&mut overlay);
@@ -3527,7 +3525,7 @@ impl Shell {
                             .bg(rgb(palette.band))
                             .child(self.mode_switch(&palette.on_band(), cx)),
                     )
-                    .child(self.status_bar(palette))
+                    .child(self.status_bar(palette, cx))
                     .child(self.panel_switch(palette, cx))
                     .child(div().flex_1().min_h_0().child(panel))
             }
@@ -3608,6 +3606,7 @@ impl Render for Shell {
             }
         });
         self.preview_drags();
+        self.follow_notice(window, cx);
         self.follow_row_drag(window);
         self.follow_page_drag(window);
         let accessibility_began = Instant::now();
@@ -3776,10 +3775,11 @@ impl Render for Shell {
                     this.toggle_auto_layout(id, cx);
                 }
             }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            .on_any_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.resize_move(event, window, cx);
                 this.scrub_move(event, cx);
                 this.bar_move(event, window, cx);
+                this.zoom_move(event, window, cx);
                 this.piece_move(event, cx);
                 this.stretch_move(event, cx);
                 this.carry_move(event, cx);
@@ -3796,6 +3796,7 @@ impl Render for Shell {
                     this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
+                    this.zoom_release(window, cx);
                     this.piece_release(cx);
                     this.stretch_end(cx);
                     this.carry_release(cx);
@@ -3820,6 +3821,7 @@ impl Render for Shell {
                     this.resize_end(window, cx);
                     this.scrub_end(event, window, cx);
                     this.bar_release(window, cx);
+                    this.zoom_release(window, cx);
                     this.piece_release(cx);
                     this.stretch_end(cx);
                     this.carry_release(cx);
