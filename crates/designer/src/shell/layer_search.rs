@@ -10,6 +10,8 @@ use crate::{
 const FIELD: f32 = 32.0;
 /// A filter: its width, and from one to the next.
 const BUTTON: (f32, f32) = (30.0, 34.0);
+/// Its width when the panel has no room for that.
+const NARROWEST: f32 = 24.0;
 /// Height of the search and the filters, with the space around them.
 pub(super) const HEAD: f32 =
     metrics::SPACE_S + FIELD + 6.0 + metrics::ROW_HEIGHT + metrics::SPACE_S;
@@ -303,6 +305,8 @@ impl Shell {
         control(("layer-filter", Kind::Marked as u64), palette, false)
             .ml(px(metrics::SPACE_XS))
             .w(px(BUTTON.0))
+            .min_w(px(NARROWEST))
+            .flex_shrink()
             .px(px(0.0))
             .when(active, |this| {
                 this.bg(rgb(palette.selected_soft))
@@ -342,6 +346,8 @@ impl Shell {
             control(("layer-filter", kind as u64), palette, active)
                 .justify_center()
                 .w(px(BUTTON.0))
+                .min_w(px(NARROWEST))
+                .flex_shrink()
                 .px(px(0.0))
                 .child(icon_image(icon, ink))
                 .tooltip(tooltip(strings::only_kind(kind), palette))

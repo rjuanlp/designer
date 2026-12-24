@@ -523,7 +523,10 @@ impl Shell {
         };
         let over = [at_left, top + high, at_right, bottom + below];
         self.canvas.borrow_mut().set_stage(over);
-        let notes = page
+        // Where the state or the moment seen have it.
+        let staged = self.page_on_canvas();
+        let notes = staged
+            .as_deref()
             .zip(self.focused.node)
             .filter(|_| self.drag.is_none() && !self.editing_text())
             .map(|(page, id)| {
@@ -707,6 +710,7 @@ impl Shell {
                     .gap(px(2.0))
                     .children(views),
             )
+            .children(self.focus_state(page, palette, cx))
             .child(
                 div()
                     .flex_none()
@@ -721,6 +725,51 @@ impl Shell {
                     .pr(px(metrics::SPACE_XS))
                     .text_size(px(metrics::TEXT_S)),
             )
+    }
+
+    /// The state seen, that opens their list, and the way back to the initial
+    /// one.
+    fn focus_state(
+        &self,
+        page: &Page,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if self.screen != Screen::Preview || page.prototype.states.len() < 2 {
+            return None;
+        }
+        let state = self.prototype_preview.state();
+        let initial = page.prototype.initial;
+        let name = prototype_view::state_name(&page.prototype, state);
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .ml(px(metrics::SPACE_S))
+                .child(
+                    control("focus-state", palette, state != initial)
+                        .child(div().max_w(px(120.0)).truncate().child(name))
+                        .tooltip(tooltip(strings::panel_name(PanelKind::States), palette))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_piece(PanelKind::States, cx);
+                        })),
+                )
+                .when(state != initial, |this| {
+                    this.child(
+                        icon_button(
+                            "focus-initial",
+                            Icon::Reset,
+                            strings::back_to_initial(),
+                            palette,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_prototype_state(initial, cx);
+                        })),
+                    )
+                }),
+        )
     }
 
     /// The notes around the piece, with a line from each to what it is about.

@@ -1848,3 +1848,20 @@ over the hover. The click outside was done, but nothing on screen told both stat
 Not tried: nested frames, a prototype with many layers, at hand and focus.
 
 `verify.ps1`: exit 0, 560 passed, 0 failed, without the tests of `-Gpu`.
+
+### What was left to try by hand before the alpha
+
+By Claude, in the real program. No fault: a text and a path edited while animating, keys of a
+shape and the notice between two of them, a layer moved from the main animation that is keyed
+in the sequence seen, the button that closes a notice, the live prototype at hand and in
+focus, the zoom kept after closing and opening, and a window of 900 by 640 in the three
+arrangements. Faults found and fixed:
+
+- In focus a new state left the person in it with no way back in sight. The path has it now.
+- States opened with the layers closed went to a side that clear and focus do not have, and
+  were lost. `Arrangement::put` uses the place of the closed one, and joins what is there.
+- The notes of focus pointed at the place of the design, not of the state or the moment.
+- An empty sequence said that the document had no animations.
+- In a narrow window the button that folds the tree was cut.
+- `scripts/verify.ps1`: exit 0, 561 passed, 0 failed, 17 ignored (hardware tests not repeated;
+  the renderer did not change).

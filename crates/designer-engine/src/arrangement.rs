@@ -603,6 +603,13 @@ impl Arrangement {
                 if let Some(group) = self.group_mut(other) {
                     group.tabs.push(kind);
                     group.show(kind);
+                } else if let Some(at) = (self.closed.iter())
+                    .find(|closed| closed.kind == other)
+                    .map(|closed| closed.place)
+                    .filter(|place| !matches!(place, Place::With(_)))
+                {
+                    // Alone, where the other one would be.
+                    self.put(kind, at, width);
                 } else {
                     let edge = &mut self.left;
                     edge.groups.push(Group::new(&[kind]));
@@ -617,6 +624,15 @@ impl Arrangement {
                 edge.groups.insert(at, Group::new(&[kind]));
             }
             Place::Over(x, y) => {
+                // It would hide one that is right there.
+                let there = |stack: &&mut Stack| (stack.x, stack.y) == (x, y);
+                if let Some(group) = (self.floating.iter_mut().find(there))
+                    .and_then(|stack| stack.groups.first_mut())
+                {
+                    group.tabs.push(kind);
+                    group.show(kind);
+                    return;
+                }
                 let mut stack = Stack::new(kind, x, y);
                 stack.width = width;
                 self.floating.push(stack);
@@ -1030,6 +1046,25 @@ mod tests {
         assert!((colors.x - 0.3575).abs() < 1e-5 && colors.y == 40.0);
         let focus = own.of(Interface::Focus, Mode::Design);
         assert_eq!(focus.stack(P::Colors).map(|own| own.x), Some(0.25));
+    }
+
+    #[test]
+    fn a_tab_of_a_closed_panel_opens_where_that_one_would() {
+        for interface in [Interface::Clear, Interface::Focus] {
+            let mut own = Arrangement::usual(interface, Mode::Prototype);
+            for kind in [P::States, P::Layers] {
+                if own.holds(kind) {
+                    own.close(kind);
+                }
+            }
+            assert!(own.reopen(P::States));
+            assert!(own.stack(P::States).is_some(), "{interface:?}");
+            assert!(own.left.groups.is_empty());
+            // And that one joins it, instead of hiding it.
+            assert!(own.reopen(P::Layers));
+            let stack = own.stack(P::States).expect("floats");
+            assert_eq!(stack.kinds(), [P::States, P::Layers]);
+        }
     }
 
     #[test]

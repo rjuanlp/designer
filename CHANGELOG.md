@@ -6,6 +6,10 @@
 
 - Opening a `.dsg` file from Windows works once it is told to use `designer.exe`. Before, the
   program left without a word.
+- In focus, the prototype says which state is seen, opens their list and goes back to the
+  initial one. The notes point at the layer where that state has it.
+- A panel that opens where another one is joins it in tabs, and the pages and the states are
+  not lost when they open with the layers closed.
 - Drag the curves out from beside the timeline by their tab.
 - Space plays and stops the animation wherever the focus is. Enter presses the focused button.
 - The points of a path are picked from 10 pixels away, and the blue line of a handle moves it.

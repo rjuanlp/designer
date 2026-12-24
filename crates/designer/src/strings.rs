@@ -541,8 +541,8 @@ pub fn timeline() -> &'static str {
 }
 pub fn no_animations() -> &'static str {
     pick(
-        "Este documento todavía no tiene animaciones.",
-        "This document has no animations yet.",
+        "Aquí todavía no hay animaciones. Selecciona una capa para crear claves.",
+        "Nothing is animated here yet. Select a layer to add keys.",
     )
 }
 pub fn play() -> &'static str {
@@ -645,6 +645,9 @@ pub fn zoom_handle() -> &'static str {
         "Mover el zoom. Doble clic: a su esquina",
         "Move the zoom. Double-click: to its corner",
     )
+}
+pub fn back_to_initial() -> &'static str {
+    pick("Volver a Inicial", "Back to Initial")
 }
 pub fn curves_back() -> &'static str {
     pick("Junto a la línea de tiempo", "Beside the timeline")
