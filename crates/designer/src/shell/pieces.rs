@@ -17,8 +17,6 @@ pub(super) const GAP: f32 = metrics::SPACE_S;
 const NEAR: f32 = 14.0;
 /// How far the pointer must go to carry something instead of pressing it.
 pub(super) const CARRY: f32 = 4.0;
-/// Tallest content of a panel before it scrolls.
-const TALLEST: f32 = 480.0;
 /// Usual height of what the layers have inside in focus.
 const FOCUS_TREE: f32 = 340.0;
 /// Tallest something is while it is carried.
@@ -144,6 +142,15 @@ pub(super) fn settle(
         keep(line(at.0, across), size.0, canvas.0),
         keep(line(at.1, down), size.1, canvas.1),
     )
+}
+
+/// Whether the timeline of an interface, this wide, has the curves at a side.
+fn curves_fit(interface: Interface, width: f32) -> bool {
+    match interface {
+        Interface::Clear => true,
+        Interface::Focus => false,
+        Interface::ByHand => crate::theme::layout_mode(width) == crate::theme::LayoutMode::Wide,
+    }
 }
 
 /// A free place for a panel: down the left side and then down the right one.
@@ -601,7 +608,8 @@ impl Shell {
             P::Layers => self.pieces.tree.get(),
             P::Pages | P::States => clear_view::STRIP,
             P::Properties | P::Interactions => inside().unwrap_or(420.0),
-            _ => inside().unwrap_or(144.0).min(TALLEST),
+            // Up to the room there is, as it is drawn.
+            _ => inside().unwrap_or(144.0),
         }
     }
 
@@ -728,7 +736,13 @@ impl Shell {
         };
         let away = (stage.0 - yard.0, stage.1 - yard.1);
         let fixed = self.fixed_over_canvas(size).into_iter();
-        fixed.map(|area| area.moved(away)).collect()
+        let mut fixed: Vec<Area> = fixed.map(|area| area.moved(away)).collect();
+        // The timeline of focus is among the panels, not under them.
+        if self.interface == Interface::Focus && self.screen == Screen::Animate {
+            let timeline = self.pieces.timeline.get().map(Area::from);
+            fixed.extend(timeline.map(|area| area.moved((-yard.0, -yard.1))));
+        }
+        fixed
     }
 
     /// The panels that float, in the place where they do.
@@ -1058,6 +1072,16 @@ impl Shell {
         Some((at, canvas))
     }
 
+    /// Whether the curves would be seen if they went back to the timeline.
+    /// In a short or narrow one they are under all the tracks, and whoever
+    /// lets them go there would think that they are lost.
+    fn curves_seen_beside(&self) -> bool {
+        self.pieces
+            .timeline
+            .get()
+            .is_some_and(|area| curves_fit(self.interface, f32::from(area.size.width)))
+    }
+
     /// Where the curves are beside the timeline, in the window.
     pub(super) fn curves_home(&self) -> Option<Area> {
         let area = Area::from(
@@ -1073,6 +1097,7 @@ impl Shell {
     fn piece_landing(&self, drag: &PieceDrag) -> Option<Landing> {
         let at = (f32::from(drag.at.x), f32::from(drag.at.y));
         if drag.stack.kinds() == [PanelKind::Curves]
+            && self.curves_seen_beside()
             && self.curves_home().is_some_and(|area| area.holds(at))
         {
             return Some(Landing::Timeline);
@@ -1836,6 +1861,14 @@ mod tests {
         // As tall as the canvas and with no room at its sides.
         let wide = Area::new((12.0, 12.0), (870.0, 676.0));
         assert_eq!(go(wide, &[zoom]), None);
+    }
+
+    #[test]
+    fn the_curves_only_go_back_to_where_they_are_seen() {
+        assert!(curves_fit(Interface::Clear, 700.0));
+        assert!(!curves_fit(Interface::Focus, 1400.0));
+        assert!(curves_fit(Interface::ByHand, 1400.0));
+        assert!(!curves_fit(Interface::ByHand, 300.0));
     }
 
     #[test]

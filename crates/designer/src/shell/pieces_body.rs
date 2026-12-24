@@ -573,7 +573,11 @@ impl Shell {
             let fixed = self.fixed_over_canvas(size).into_iter();
             fixed.map(|area| area.moved(stage)).collect()
         });
+        let timeline = (self.pieces.timeline.get())
+            .filter(|_| self.screen == Screen::Animate && self.interface == Interface::Focus)
+            .map(Area::from);
         Area::new(origin, canvas).holds(at)
+            && !timeline.is_some_and(|area| area.holds(at))
             && !(areas.iter().chain(&fixed)).any(|area| area.holds(at))
     }
 
@@ -1127,14 +1131,17 @@ impl Shell {
                 // Beside the curve where there is room, or under it.
                 let own =
                     (self.current_page()).map(|page| self.curve_parts(None, page, palette, cx));
-                let saved = div()
-                    .flex()
-                    .flex_1()
-                    .flex_col()
-                    .gap(px(GAP))
-                    .min_w(px(240.0));
+                // Chosen here: a row that wraps measures its height as if it
+                // did not.
+                let least = crate::easing_editor::OUTER.0 as f32 + metrics::SPACE_M + 240.0;
+                let beside = (self.room_inside(kind)).is_some_and(|(width, _)| width >= least);
+                let saved = div().flex().flex_col().gap(px(GAP));
                 let saved = saved.children(self.curves_inside(palette, cx));
-                let both = div().flex().flex_wrap().gap(px(metrics::SPACE_M));
+                let both = div()
+                    .flex()
+                    .gap(px(metrics::SPACE_M))
+                    .when(!beside, |this| this.flex_col());
+                let saved = saved.when(beside, |this| this.flex_1().min_w_0());
                 vec![both.children(own).child(saved).into_any_element()]
             }
             P::Live => self.live_inside(palette, cx),

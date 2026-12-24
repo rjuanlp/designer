@@ -1109,7 +1109,7 @@ impl Shell {
                 return;
             }
             Command::Cut => return self.cut_layers(cx),
-            Command::Paste => return self.paste_layers(cx),
+            Command::Paste => return self.paste_layers(window, cx),
             Command::Duplicate => return self.duplicate(&DuplicateSelection, window, cx),
             Command::Group => return self.group_layers(cx),
             Command::Ungroup => return self.ungroup_layers(cx),

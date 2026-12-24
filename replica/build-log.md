@@ -1890,3 +1890,22 @@ export of a film with them (it draws the same pages).
 - `scripts/verify.ps1`: exit 0, 573 passed, 0 failed, 17 ignored. Those of the hardware, as the
   drawing over the canvas changed: 15 passed on an RTX 4050, and `gpu_probe`. A first run
   failed when the computer ran out of memory while linking; with three jobs at once it passed.
+
+### After the owner tried that version
+
+Found by the owner with a picture and a video, reproduced and corrected by Claude:
+
+- In focus the timeline was drawn over the list of panels and the panels. It goes under them now,
+  in clear too, and a new panel looks for a place out of it.
+- The curves let go over the timeline of focus went back to it, where they are under all the
+  tracks and nobody sees them. They only go back to a timeline that has them at a side.
+- The panel of the curves had a gap inside the properties, as a row that wraps is measured
+  wrong, and it went over the timeline when it floated, as it was placed with a height of up to
+  480 and drawn with more.
+- What is pasted goes where the pointer is, and not in a chosen frame that would cut it.
+
+Tried in the real program: the list and the curves in focus, the curves docked and floating in
+clear, and Paste of the menu of the canvas. Ctrl+V uses the same place, but the simulated input
+cannot keep the pointer over a window that is out of the screen, so that was not seen.
+
+- `scripts/verify.ps1`: exit 0, 574 passed, 0 failed, 17 ignored (the renderer did not change).

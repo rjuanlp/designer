@@ -60,7 +60,12 @@ pub(crate) fn insert_operations(
     viewport: Rect,
     center: (f64, f64),
 ) -> Vec<Operation> {
-    let parent = insertion_parent(page, selection);
+    // What is put out of the frame would be cut, and nobody would see it.
+    let parent = insertion_parent(page, selection).filter(|(_, place)| {
+        let area = Rect::new(center.0, center.1, 0.0, 0.0);
+        let (at, _) = place.relative(Placement { area, angle: 0.0 });
+        (0.0..=place.area.width).contains(&at.x) && (0.0..=place.area.height).contains(&at.y)
+    });
     let mut operations = Vec::with_capacity(images.len() * 2);
     for (index, (name, image)) in images.iter().enumerate() {
         let offset = DROP_OFFSET * index as f64;
@@ -189,6 +194,9 @@ mod tests {
         };
         assert_eq!(*parent, Some(NodeId(1)));
         assert_eq!(*bounds, Rect::new(115.0, 165.0, 10.0, 10.0));
+        // Nor out of the frame, that would cut them.
+        let ops = insert_operations(&page, page.id, Some(NodeId(1)), &images, view, (40.0, 9.0));
+        assert!(matches!(&ops[1], Operation::AddNode { parent: None, .. }));
         // Without a selected frame the images are top level.
         let ops = insert_operations(&page, page.id, None, &images, view, (200.0, 200.0));
         assert!(

@@ -508,7 +508,21 @@ impl Shell {
         // The bar and the zoom go in what the panels leave.
         let top = EDGE + PATH;
         let stage = ((at_left, top), (room, (size.1 - top).max(1.0)));
-        let canvas = self.staged_canvas(origin, stage, size, Some(yard), window, palette, cx);
+        let under = animating.then(|| {
+            let width = TIMELINE.0.min(timeline_room - 2.0 * EDGE);
+            card(palette)
+                .left(px(timeline_left + (timeline_room - width) / 2.0))
+                .w(px(width))
+                .bottom(px(bottom - away))
+                .opacity(seen)
+                .child(
+                    self.timeline(LayoutMode::Narrow, TIMELINE.1, palette, cx)
+                        .border_color(rgb(palette.panel)),
+                )
+                .into_any_element()
+        });
+        let yard = Some(yard);
+        let canvas = self.staged_canvas(origin, stage, size, yard, under, window, palette, cx);
         // What is looked at goes between the path and what is below.
         // In a narrow room the zoom is over it too.
         let zoom = self.fixed_over_canvas(stage.1)[1];
@@ -571,20 +585,6 @@ impl Shell {
                         .bottom(px(bottom - away))
                         .opacity(seen)
                 }))
-            })
-            .when(animating, |this| {
-                let width = TIMELINE.0.min(timeline_room - 2.0 * EDGE);
-                this.child(
-                    card(palette)
-                        .left(px(timeline_left + (timeline_room - width) / 2.0))
-                        .w(px(width))
-                        .bottom(px(bottom - away))
-                        .opacity(seen)
-                        .child(
-                            self.timeline(LayoutMode::Narrow, TIMELINE.1, palette, cx)
-                                .border_color(rgb(palette.panel)),
-                        ),
-                )
             })
     }
 

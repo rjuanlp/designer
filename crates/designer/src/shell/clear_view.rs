@@ -174,6 +174,19 @@ impl Shell {
                         .child(status),
                 )
         });
+        let under = (timeline > 0.0).then(|| {
+            card(palette)
+                .left(px(EDGE))
+                .right(px(EDGE))
+                .bottom(px(EDGE - away))
+                .opacity(seen)
+                .child(
+                    self.timeline(LayoutMode::Wide, timeline, palette, cx)
+                        .border_color(rgb(palette.panel)),
+                )
+                .child(self.timeline_grip(timeline, palette, cx))
+                .into_any_element()
+        });
         div()
             .relative()
             .flex_1()
@@ -183,6 +196,7 @@ impl Shell {
                 stage,
                 (width, height),
                 Some(yard),
+                under,
                 window,
                 palette,
                 cx,
@@ -191,20 +205,6 @@ impl Shell {
             .child(project)
             .child(commands)
             .child(modes)
-            .when(timeline > 0.0, |this| {
-                this.child(
-                    card(palette)
-                        .left(px(EDGE))
-                        .right(px(EDGE))
-                        .bottom(px(EDGE - away))
-                        .opacity(seen)
-                        .child(
-                            self.timeline(LayoutMode::Wide, timeline, palette, cx)
-                                .border_color(rgb(palette.panel)),
-                        )
-                        .child(self.timeline_grip(timeline, palette, cx)),
-                )
-            })
     }
 
     /// The height of the whole tree of layers with what is over it.

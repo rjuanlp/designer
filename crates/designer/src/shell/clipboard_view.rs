@@ -212,7 +212,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn paste_layers(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn paste_layers(&mut self, window: &Window, cx: &mut Context<Self>) {
         let value: Option<Value> = cx
             .read_from_clipboard()
             .and_then(|item| serde_json::from_str(item.metadata()?).ok());
@@ -225,7 +225,7 @@ impl Shell {
             paste_operations(&value, &self.document_mark(), page, middle)
         });
         let Some(operations) = operations.filter(|operations| !operations.is_empty()) else {
-            if self.paste_pictures(cx) {
+            if self.paste_pictures(window.mouse_position(), cx) {
                 return;
             }
             self.status = Some(strings::nothing_to_paste().into());
@@ -235,11 +235,15 @@ impl Shell {
     }
 
     /// Paste the image files or the picture copied in another program.
-    /// Returns whether there was something.
-    fn paste_pictures(&mut self, cx: &mut Context<Self>) -> bool {
+    /// They go where the pointer is, or in the middle of what is seen if it is
+    /// not over the canvas. Returns whether there was something.
+    fn paste_pictures(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let at = (self.canvas.borrow())
+            .page_point(f32::from(pointer.x), f32::from(pointer.y))
+            .filter(|_| self.over_canvas(pointer));
         let files = cx.read_files_from_clipboard();
         if !files.is_empty() {
-            self.insert_images(files, None, cx);
+            self.insert_images(files, at, cx);
             return true;
         }
         let Some(picture) = cx.read_picture_from_clipboard() else {
@@ -251,7 +255,7 @@ impl Shell {
         match image {
             Ok(image) => {
                 let name = strings::pasted_image().to_owned();
-                self.place_images(&[(name, image)], None, None, cx);
+                self.place_images(&[(name, image)], at, None, cx);
             }
             Err(error) => {
                 self.status = Some(Notice::lasting(strings::paste_image_failed(&error)));
@@ -277,9 +281,9 @@ impl Shell {
         }
     }
 
-    pub(super) fn paste_action(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn paste_action(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if self.commands_here() {
-            self.paste_layers(cx);
+            self.paste_layers(window, cx);
         }
     }
 }

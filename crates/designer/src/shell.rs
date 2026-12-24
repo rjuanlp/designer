@@ -3280,7 +3280,8 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        self.staged_canvas(origin, ((0.0, 0.0), size), size, None, window, palette, cx)
+        let whole = ((0.0, 0.0), size);
+        self.staged_canvas(origin, whole, size, None, None, window, palette, cx)
     }
 
     /// The canvas, with what floats over it inside a part of it, the stage.
@@ -3292,6 +3293,8 @@ impl Shell {
         size: (f32, f32),
         // Where the panels float, in the window, if it is not the same.
         yard: Option<((f32, f32), (f32, f32))>,
+        // What the tools, their lists and the panels go over.
+        under: Option<AnyElement>,
         window: &Window,
         palette: &Palette,
         cx: &mut Context<Self>,
@@ -3309,6 +3312,7 @@ impl Shell {
         let [bar, list] = self.beside_views(inside, stage, palette, cx);
         self.canvas_view(palette, cx)
             .children(self.measures(origin, palette))
+            .children(under)
             .child(
                 div()
                     .absolute()

@@ -13,9 +13,13 @@
 - A state of a prototype can also change the gradient, the stroke, the corners and the
   effects, and the change is gradual.
 - Paste pictures: a screenshot, an image of the browser, or PNG and JPEG files copied in
-  Windows. They go in the middle of what you see, or in the chosen frame.
+  Windows. They go where the pointer is, or in the middle of what you see when it is not over
+  the canvas.
 - In focus, the note of a layer no longer jumps from side to side while the zoom moves, and
   the zoom goes to where the layer is at that moment of the animation.
+- In focus, the list of panels and the panels open over the timeline and not behind it. The
+  curves can be let go there without being lost.
+- The panel of the curves no longer has a gap in it, nor goes over the timeline.
 - MCP: `set_paint_keyframe`, `remove_paint_keyframe` and `set_route`. Files are written with
   schema 13.
 - Opening a `.dsg` file from Windows works once it is told to use `designer.exe`. Before, the
