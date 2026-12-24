@@ -81,8 +81,26 @@ app before each step.
 - **Components shared between documents**, without a cloud.
 - **Local version history** of a document.
 - **Saved actions**: a series of steps repeated with one button.
-- **Plugins**, isolated and with permissions, over the same operations as MCP;
-  first without a panel, then with panels that Designer draws.
+- **A grid** to lay out layers, and **changes by resolution**: what a frame does from a
+  given size on. An interface that people draw needs both to fit any window.
+- **A brush** that leaves a filled vector, with few and well placed points, and brushes that
+  can be edited; with the mouse at first.
+- **A box of interactions** to use the same ones in several buttons.
+- **An interface that each person builds, and plugins.** One piece of work, as both need a
+  list of functions with stable names. Asked by the owner on 2026-12-24.
+  - Designer provides the functions, and nobody can change what they do. How a bar looks
+    and how it behaves belong to the person: which functions it has, their order, icons and
+    shape, when it shows, where, and how it moves.
+  - It is made on the canvas, with the tools of the design and of the prototypes, and moments
+    of the program: a text is selected, a mode begins, something is dragged. Behavior is
+    chosen as "when this, do that", with no free code. The same thing can be seen and edited
+    as text, in a simple format, but nobody has to.
+  - A shortcut always brings back the original interface, and what is too small or cannot be
+    read is pointed out.
+  - Plugins add functions to that list, isolated and with permissions, over the same
+    operations as MCP. What they add can be put in any bar.
+  - In order: a bar of one's own, plugins without a panel, whole panels drawn by the person,
+    and plugins with panels.
 - **Export to Lottie**, with a report of what is lost.
 
 ## History
