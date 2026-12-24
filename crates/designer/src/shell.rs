@@ -23,6 +23,7 @@ mod import_view;
 mod inspector_view;
 mod layer_search;
 mod library_view;
+mod live_canvas;
 mod marks;
 mod notice;
 mod pages_view;
@@ -531,9 +532,8 @@ pub struct Shell {
     interaction: Option<prototype_view::InteractionKey>,
     /// Left edge and width of the ruler while the playhead is dragged.
     playhead_drag: Option<(f32, f32)>,
-    /// Whether the prototype is being tried: then the canvas answers as the
-    /// design would, and nothing is chosen.
-    testing: bool,
+    /// What the pointer brings in the canvas of the prototypes.
+    live: live_canvas::LiveCanvas,
     /// Where the zoom was left, or in the corner that is free.
     zoom_at: Option<(f32, f32)>,
     zoom_drag: Option<floating::ZoomDrag>,
@@ -807,7 +807,7 @@ impl Shell {
             bar_drop: None,
             interaction: None,
             playhead_drag: None,
-            testing: false,
+            live: Default::default(),
             notice_waits: None,
             notice_area: Default::default(),
             zoom_at: preferences.preferences.zoom,
@@ -963,7 +963,7 @@ impl Shell {
             // The other modes show the base values, not a moment.
             self.animation.pause();
         }
-        self.testing = false;
+        self.live = Default::default();
         if screen == Screen::Preview {
             self.tool = Tool::Move;
         }
@@ -1479,8 +1479,8 @@ impl Shell {
         if self.cancel_pick(window, cx) || self.scrub_cancel(cx) {
             return;
         }
-        if self.testing {
-            return self.set_testing(false, cx);
+        if self.live_back(cx) {
+            return;
         }
         if self.path_edit.is_some() || !self.pen.anchors.is_empty() {
             self.discard_paths();
@@ -1950,20 +1950,10 @@ impl Shell {
     }
 
     fn reset_prototype_preview(&mut self) {
+        self.live = Default::default();
         if let Some(page) = self.session.document().page(self.page) {
             self.prototype_preview = PrototypePreview::new(page);
         }
-    }
-
-    fn preview_page_at(&self, now: Instant) -> Option<Page> {
-        let page = self.session.document().page(self.page)?;
-        self.prototype_preview.page_at(page, now)
-    }
-
-    fn preview_hit(&self, position: Point<Pixels>) -> Option<NodeId> {
-        let point = self.pointer(position)?;
-        let page = self.preview_page_at(Instant::now())?;
-        hit_test(&page, point.0, point.1)
     }
 
     fn create_prototype_state(&mut self, trigger: PrototypeTrigger, cx: &mut Context<Self>) {
@@ -2051,7 +2041,6 @@ impl Shell {
         }]) {
             Ok(_) => {
                 self.status = Some(strings::prototype_state_created().into());
-                self.testing = false;
                 self.reset_prototype_preview();
                 if let Some(page) = self.session.document().page(self.page) {
                     self.prototype_preview.select_state(page, state);
@@ -2114,16 +2103,10 @@ impl Shell {
             self.pan = Some((f32::from(event.position.x), f32::from(event.position.y)));
             return;
         }
-        if self.testing {
-            let hit = self.preview_hit(event.position);
-            if let Some(page) = self.session.document().page(self.page) {
-                self.prototype_preview.pointer_down(page, hit);
-            }
-            return;
-        }
         // What moves by itself stops to be touched.
         self.animation.pause();
         self.prototype_preview.stop();
+        self.live_down(event, cx);
         let Some(point) = self.pointer(event.position) else {
             return;
         };
@@ -2174,19 +2157,10 @@ impl Shell {
         if self.pan_move(event, cx) {
             return;
         }
-        if self.testing {
-            let page = self.session.document().page(self.page).cloned();
-            if let Some(page) = page
-                && self.prototype_preview.pointer_moved(
-                    &page,
-                    self.preview_hit(event.position),
-                    Instant::now(),
-                )
-            {
-                self.redraw(cx);
-            }
+        if self.live_holds(event, cx) {
             return;
         }
+        self.live_follow(event, true, cx);
         if let Some(point) = self.pointer(event.position)
             && self.path_motion(point, cx)
         {
@@ -2284,19 +2258,7 @@ impl Shell {
             self.start_text_edit(edit, window, cx);
             return;
         }
-        if self.testing {
-            let page = self.session.document().page(self.page).cloned();
-            if let Some(page) = page
-                && self.prototype_preview.pointer_up(
-                    &page,
-                    self.preview_hit(event.position),
-                    Instant::now(),
-                )
-            {
-                self.redraw(cx);
-            }
-            return;
-        }
+        self.live_up(event, cx);
         if let Some(point) = self.pointer(event.position) {
             self.path_motion(point, cx);
         }
@@ -3416,24 +3378,21 @@ impl Shell {
                 muted(strings::canvas_preparing(), palette).into_any_element(),
             ]));
         }
-        // Without a transition, also what is being moved now.
-        let running = self.testing || self.prototype_preview.has_transition();
-        let Some(mut page) = (if self.screen == Screen::Preview && running {
-            self.preview_page_at(Instant::now()).map(SharedPage::from)
-        } else {
-            // Shared, not copied: a page can hold thousands of layers.
-            self.staged_now()
-        }) else {
+        // Shared, not copied: a page can hold thousands of layers.
+        let Some(mut page) = self.page_on_canvas() else {
             return panel;
         };
         if self.path_edit.is_some() {
             self.show_path_edit(&mut page);
         }
-        let selection = (!self.testing).then(|| self.shown_selection()).flatten();
+        let selection = self.shown_selection();
         let mut overlay = self.path_overlay(selection);
         if selection == self.selection {
             self.selection_overlay(&mut overlay);
-            self.transform_overlay(&mut overlay);
+            // Its handles are where the state chosen has it.
+            if !self.live_away() {
+                self.transform_overlay(&mut overlay);
+            }
         }
         self.text_overlay(&mut overlay);
         overlay.veil = self.veil(page.background);
@@ -3695,6 +3654,10 @@ impl Render for Shell {
                 self.prototype_preview.finish_transition(now);
             }
         }
+        if self.live_canvas_moving(now) {
+            self.generation += 1;
+            window.request_animation_frame();
+        }
         if window.is_window_active() {
             self.desktop.used();
         }
@@ -3817,6 +3780,9 @@ impl Render for Shell {
                 this.scrub_move(event, cx);
                 this.bar_move(event, window, cx);
                 this.zoom_move(event, window, cx);
+                if !this.over_canvas(event.position) {
+                    this.live_follow(event, false, cx);
+                }
                 this.piece_move(event, cx);
                 this.stretch_move(event, cx);
                 this.carry_move(event, cx);

@@ -46,8 +46,6 @@ pub enum Icon {
     Play,
     /// Pause playback.
     Pause,
-    /// Stop trying the prototype.
-    Stop,
     /// Add or increase.
     Plus,
     /// Decrease.
@@ -268,7 +266,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for tests.
-    pub const ALL: [Self; 127] = [
+    pub const ALL: [Self; 126] = [
         Self::Tiles,
         Self::PanelLeft,
         Self::PanelRight,
@@ -365,7 +363,6 @@ impl Icon {
         Self::ArrowDown,
         Self::Play,
         Self::Pause,
-        Self::Stop,
         Self::Plus,
         Self::Minus,
         Self::Trash,
@@ -513,7 +510,6 @@ impl Icon {
                 "icons/play.svg",
                 r#"<path d="M4.5 3 12.5 8 4.5 13Z" fill="black"/>"#,
             ),
-            Self::Stop => ("icons/stop.svg", r#"<path d="M4 4H12V12H4Z"/>"#),
             Self::Pause => (
                 "icons/pause.svg",
                 r#"<path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2.2"/>"#,

@@ -201,14 +201,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// The page as the canvas shows it.
-    fn page_on_canvas(&self) -> Option<SharedPage> {
-        if self.screen == Screen::Preview && self.prototype_preview.has_transition() {
-            return self.preview_page_at(Instant::now()).map(SharedPage::from);
-        }
-        self.staged_now()
-    }
-
     fn colors_beside(&self) -> Vec<Color> {
         let mut pages = self.session.document().pages.iter();
         let Some(page) = pages.find(|page| page.id == self.page) else {
@@ -245,7 +237,7 @@ impl Shell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Option<AnyElement>)> {
-        let (id, since) = self.beside.shown.filter(|_| !self.testing)?;
+        let (id, since) = self.beside.shown?;
         let page = self.page_on_canvas()?;
         let node = self.effective_node(id)?;
         let bounds = absolute_bounds(&page, id)?;

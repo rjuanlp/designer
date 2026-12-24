@@ -26,6 +26,9 @@ pub struct PrototypePreview {
     hovered: Vec<NodeId>,
     pressed: Vec<NodeId>,
     transition: Option<ActiveTransition>,
+    /// The state that a hover has changed. A click over there also has what
+    /// it does from that one.
+    under_hover: Option<PrototypeStateId>,
 }
 
 impl PrototypePreview {
@@ -36,6 +39,7 @@ impl PrototypePreview {
             hovered: Vec::new(),
             pressed: Vec::new(),
             transition: None,
+            under_hover: None,
         }
     }
 
@@ -88,6 +92,7 @@ impl PrototypePreview {
         }
         self.state = state;
         self.transition = None;
+        self.under_hover = None;
         true
     }
 
@@ -121,10 +126,16 @@ impl PrototypePreview {
     pub fn pointer_up(&mut self, page: &Page, node: Option<NodeId>, now: Instant) -> bool {
         let pressed = std::mem::take(&mut self.pressed);
         let released = node.map(|node| ancestry(page, node)).unwrap_or_default();
-        pressed
-            .into_iter()
-            .filter(|id| released.contains(id))
-            .any(|id| self.trigger(page, id, PrototypeTrigger::Click, now))
+        let both = pressed.into_iter().filter(|id| released.contains(id));
+        let from = [Some(self.state), self.under_hover];
+        let found = both.into_iter().find_map(|id| {
+            let of = |state| {
+                page.prototype
+                    .transition(id, state, PrototypeTrigger::Click)
+            };
+            from.into_iter().flatten().find_map(of)
+        });
+        found.is_some_and(|found| self.start_transition(page, found.clone(), now))
     }
 
     /// Show an interaction from the state it starts in.
@@ -159,6 +170,8 @@ impl PrototypePreview {
         let Some(from) = self.page_at(page, now) else {
             return false;
         };
+        self.under_hover = (transition.trigger == PrototypeTrigger::Hover)
+            .then(|| self.under_hover.unwrap_or(self.state));
         self.state = transition.to;
         self.transition = Some(ActiveTransition {
             from,
@@ -277,6 +290,21 @@ mod tests {
             animation: Animation::default(),
             prototype,
         }
+    }
+
+    #[test]
+    fn a_layer_with_a_hover_can_be_clicked_too() {
+        let page = page();
+        let mut preview = PrototypePreview::new(&page);
+        let now = Instant::now();
+        assert!(preview.pointer_moved(&page, Some(NodeId(1)), now));
+        assert_eq!(preview.state(), PrototypeStateId(1));
+        preview.pointer_down(&page, Some(NodeId(1)));
+        assert!(preview.pointer_up(&page, Some(NodeId(1)), now));
+        assert_eq!(preview.state(), PrototypeStateId(2));
+        // From there it is not under a hover any more.
+        preview.pointer_down(&page, Some(NodeId(1)));
+        assert!(!preview.pointer_up(&page, Some(NodeId(1)), now));
     }
 
     #[test]

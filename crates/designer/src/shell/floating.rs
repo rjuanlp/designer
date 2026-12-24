@@ -13,9 +13,8 @@ const RULE: f32 = 9.0;
 /// Length of the bar.
 const LENGTH: f32 =
     metrics::TOOLBAR_HANDLE + metrics::TOOL_PITCH * TOOLS as f32 + RULE + metrics::SPACE_S;
-/// Size of the zoom controls, and what the button to try the prototype adds.
+/// Size of the zoom controls.
 const ZOOM: (f32, f32) = (180.0, 32.0);
-const TRY: f32 = 32.0;
 /// Width of the handle of the zoom.
 const ZOOM_HANDLE: f32 = 16.0;
 /// How close to an edge the pointer must be to rest the bar there.
@@ -217,18 +216,9 @@ pub(super) struct ZoomDrag {
 }
 
 impl Shell {
-    fn zoom_size(&self) -> (f32, f32) {
-        let more = if self.screen == Screen::Preview {
-            TRY
-        } else {
-            0.0
-        };
-        (ZOOM.0 + more, ZOOM.1)
-    }
-
     /// Where the zoom is, from the corner of what the panels leave.
     fn zoom_spot(&self, bar: Spot, stage: (f32, f32)) -> (f32, f32) {
-        let size = self.zoom_size();
+        let size = ZOOM;
         let (Some((yard, room)), Some((corner, _))) =
             (self.pieces.canvas.get(), self.pieces.stage.get())
         else {
@@ -305,7 +295,7 @@ impl Shell {
         if let (Some((yard, room)), Some((corner, stage))) =
             (self.pieces.canvas.get(), self.pieces.stage.get())
         {
-            let size = self.zoom_size();
+            let size = ZOOM;
             let before = self.bar_rest(stage);
             let away = (corner.0 - yard.0, corner.1 - yard.1);
             let (x, y) = self.zoom_spot(before, stage);
@@ -341,7 +331,7 @@ impl Shell {
     /// carried.
     fn left_zoom(&self) -> Option<Area> {
         let (_, room) = self.pieces.canvas.get()?;
-        let size = self.zoom_size();
+        let size = ZOOM;
         let (x, y) = (self.zoom_at).filter(|at| at.0.is_finite() && at.1.is_finite())?;
         let keep = |at: f32, length: f32, room: f32| at.min(room - length).max(0.0);
         let at = (
@@ -368,7 +358,7 @@ impl Shell {
         let Some(((x, y), (_, room))) = self.zoom_at.zip(self.pieces.canvas.get()) else {
             return;
         };
-        let size = self.zoom_size();
+        let size = ZOOM;
         let at = (x * room.0 - size.0 / 2.0, y * room.1 - size.1 / 2.0);
         self.give_room(Area::new(at, size));
         match self.left_zoom() {
@@ -447,7 +437,7 @@ impl Shell {
         let bar = self.bar_rest(canvas);
         vec![
             Area::new((bar.x, bar.y), bar.size()),
-            Area::new(self.zoom_spot(bar, canvas), self.zoom_size()),
+            Area::new(self.zoom_spot(bar, canvas), ZOOM),
         ]
     }
 
@@ -701,7 +691,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let corner = (origin.0 + x, origin.1 + y);
-        let size = self.zoom_size();
+        let size = ZOOM;
         let handle = div()
             .id("zoom-handle")
             .flex()
@@ -751,21 +741,6 @@ impl Shell {
                     cx.notify();
                 }),
             );
-        let testing = self.testing;
-        let try_it = (self.screen == Screen::Preview).then(|| {
-            icon_button(
-                "try-prototype",
-                if testing { Icon::Stop } else { Icon::Play },
-                if testing {
-                    strings::stop_trying()
-                } else {
-                    strings::try_prototype()
-                },
-                palette,
-                testing,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.set_testing(!testing, cx)))
-        });
         div()
             .absolute()
             .left(px(x))
@@ -781,7 +756,6 @@ impl Shell {
             .bg(rgb(palette.raised))
             .shadow(vec![raised_shadow(palette, 0.75)])
             .child(handle)
-            .children(try_it)
             .child(command(
                 "zoom-out",
                 Icon::ZoomOut,

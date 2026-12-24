@@ -649,18 +649,6 @@ pub fn zoom_handle() -> &'static str {
 pub fn curves_back() -> &'static str {
     pick("Junto a la línea de tiempo", "Beside the timeline")
 }
-pub fn try_prototype() -> &'static str {
-    pick("Probar el prototipo", "Try the prototype")
-}
-pub fn stop_trying() -> &'static str {
-    pick("Dejar de probar (Esc)", "Stop trying (Esc)")
-}
-pub fn testing_prototype() -> &'static str {
-    pick(
-        "Probando el prototipo. Pulsa Esc para volver a editar.",
-        "Trying the prototype. Press Esc to edit again.",
-    )
-}
 pub fn main_sequence() -> &'static str {
     pick("Principal", "Main")
 }

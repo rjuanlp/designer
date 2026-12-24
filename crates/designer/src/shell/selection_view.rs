@@ -202,7 +202,7 @@ impl Shell {
         modifiers: &designer_ui::Modifiers,
         inside: bool,
     ) -> Option<Drag> {
-        let page = &*self.staged()?;
+        let page = &*self.page_on_canvas()?;
         let selected = self.selected_nodes();
         let hit = self
             .hit(page, point)

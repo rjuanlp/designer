@@ -35,8 +35,7 @@ pub(super) struct Dragged {
 impl Shell {
     /// The rectangle with handles, when the selection can be resized.
     fn handles(&self) -> Option<Placement> {
-        let ready = self.handles_layers()
-            && self.tool == Tool::Move
+        let ready = self.tool == Tool::Move
             && !self.editing_text()
             && self.path_edit.is_none()
             && self.selection_box.is_none()
@@ -48,7 +47,7 @@ impl Shell {
     }
 
     /// What the selection can be grabbed for at a position of the window.
-    fn grip_under(&self, position: Point<Pixels>) -> Option<Grip> {
+    pub(super) fn grip_under(&self, position: Point<Pixels>) -> Option<Grip> {
         let place = self.handles()?;
         let zoom = self.canvas.borrow().zoom()?;
         // In screen pixels, as if the selection were straight.

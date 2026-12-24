@@ -12,10 +12,12 @@
 - Animate without leaving the moment you see: choose and move layers on the canvas at any
   time. What has keys gets a key there; what has none changes in the design. The button to
   edit the base is gone, as it is not needed.
-- In prototypes the canvas chooses and moves layers too, in the state shown. A button beside
-  the zoom tries the prototype, and Escape goes back to editing. A new interaction starts like
-  the design and leaves you in its state, to change that layer or any other. In the initial
-  state you change the design itself.
+- In prototypes the canvas chooses and moves layers too, and it is always live: in the
+  initial state the pointer hovers and clicks as it would in the design. What is dragged or
+  changed is always the state chosen, and Escape or a click outside goes back to it. A new
+  interaction starts like the design and leaves you in its state, to change that layer or any
+  other. In the initial state you change the design itself.
+- A layer that changes on hover also answers to its click.
 - Drag a number of the properties to change it, not only its name.
 - Drags no longer stop over a floating panel: the marker of the timeline follows the pointer.
 - Drop the curves on the right of the timeline to have them there again.

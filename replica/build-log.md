@@ -1810,7 +1810,7 @@ the test that fixed the old limits of the zoom, which now has the new ones.
 ## 2026-12-24: the second trial of the owner
 
 By Claude. Six more notes; five are done, and the one about a prototype that is always live
-waits for an answer.
+is below.
 
 - **Curves.** Beside the timeline they had no tab, so nothing to drag. They have it now.
 - **Space.** The focused button took it. In animate it is a command that comes first, and it
@@ -1828,3 +1828,23 @@ alone with the release build. Focus was not tried again.
 
 `verify.ps1`: exit 0, 559 passed, 0 failed, 17 ignored, without the tests of `-Gpu`: the
 renderer did not change.
+
+### The canvas of the prototypes, always live
+
+By Claude. The owner asked to take away the button that tried the prototype. `testing` is gone.
+`live_canvas.rs` keeps a second `PrototypePreview` with what the pointer brings, only to be
+shown. The state chosen in the panels is still the one edited, so a drag that begins over a
+hovered button changes the design and not its hover. Other states hold still.
+
+- A press is a drag after 3 pixels, and what the pointer brought goes away then.
+- Over a handle nothing hovers, and handles are hidden while another state is seen, as they
+  are where the chosen one has them.
+- A click over a layer in its hover state did nothing if it was defined from the state before.
+  It works now, in the live panel too, with a test.
+
+Tried in the real program, clear, dark, in Spanish: a hover on one layer that moves another,
+with that one selected, a click with a hover on the same layer, Escape, and a drag that began
+over the hover. The click outside was done, but nothing on screen told both states apart.
+Not tried: nested frames, a prototype with many layers, at hand and focus.
+
+`verify.ps1`: exit 0, 560 passed, 0 failed, without the tests of `-Gpu`.

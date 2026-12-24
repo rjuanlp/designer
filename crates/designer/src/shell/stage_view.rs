@@ -9,12 +9,6 @@ use designer_core::Property;
 const REACH: f64 = 6.0;
 
 impl Shell {
-    /// Whether the layers of the canvas can be chosen and moved now: always,
-    /// except while the prototype is being tried.
-    pub(super) fn handles_layers(&self) -> bool {
-        !self.testing
-    }
-
     fn seen(&self, document: &Document) -> Option<SharedPage> {
         let page = document.pages.iter().find(|page| page.id == self.page)?;
         if self.showing_moment() && stage::moves(&page.animation) {
@@ -112,17 +106,5 @@ impl Shell {
                 crate::path_edit::has_morph(page, id)
                     && crate::path_edit::morph_key(page, id, self.animation.time_ms).is_none()
             })
-    }
-
-    /// Start or stop trying the prototype.
-    pub(super) fn set_testing(&mut self, testing: bool, cx: &mut Context<Self>) {
-        self.testing = testing && self.screen == Screen::Preview;
-        self.drag = None;
-        self.preview = None;
-        self.reset_prototype_preview();
-        self.status = self
-            .testing
-            .then(|| Notice::lasting(strings::testing_prototype()));
-        self.redraw(cx);
     }
 }
